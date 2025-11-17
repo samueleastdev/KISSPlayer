@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Kissplayer</title>
+  </head>
+  <body tabindex="0">
+    <video controls autoplay muted style="width: 100%; height: 100%"></video>
+    <script src="webOSTV.js"></script>
+    <script src="kissplayer.js"></script>
+    <script>
+      const video = document.querySelector('video');
+      const player = new KissPlayer.KissPlayer(video);
+
+      player.load(
+        'https://d25hd5yfabpc2n.cloudfront.net/d6546326_49e5_4f8f_aa63_ea3d2e66f8fb_dash/master.mpd'
+      );
+    </script>
+  </body>
+</html>

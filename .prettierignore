@@ -1,0 +1,4 @@
+node_modules
+audio-transcribe/
+deploy/
+public/kissplayer.js

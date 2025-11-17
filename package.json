@@ -1,0 +1,31 @@
+{
+  "name": "kissplayer",
+  "version": "1.0.0",
+  "main": "dist/kissplayer.cjs.js",
+  "module": "dist/kissplayer.esm.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "chokidar 'src/**/*' -c 'npm run build'",
+    "serve": "http-server public -p 3000",
+    "dev": "concurrently \"npm run watch\" \"npm run serve\"",
+    "format": "prettier --write \"src/**/*.{ts,js,json}\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "devDependencies": {
+    "@rollup/plugin-babel": "^6.0.4",
+    "chokidar-cli": "^3.0.0",
+    "concurrently": "^9.1.2",
+    "http-server": "^14.1.1",
+    "prettier": "^3.5.3",
+    "rollup": "^4.41.1",
+    "rollup-plugin-typescript2": "^0.36.0",
+    "typescript": "^5.8.3"
+  }
+}

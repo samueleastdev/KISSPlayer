@@ -1,3 +1,4 @@
+import { IAbrTracker } from './TrackerInterfaces';
 import { Representation } from './types';
 
 export interface SegReq {
@@ -5,45 +6,65 @@ export interface SegReq {
   type: 'audio' | 'video';
 }
 
-export class VodSegmentTracker {
+export class VodSegmentTracker implements IAbrTracker {
   private videoRep: Representation;
   private audioRep: Representation;
   private baseUrl: string;
 
-  private videoList: { number: number; url: string }[] = [];
-  private audioList: { number: number; url: string }[] = [];
+  private videoList: { number: number; url: string; start: number; end: number }[] = [];
+  private audioList: { number: number; url: string; start: number; end: number }[] = [];
+
+  private allVideoReps: Representation[];
 
   private videoPos = 0;
   private audioPos = 0;
 
-  constructor(video: Representation, audio: Representation, baseUrl: string) {
+  constructor(
+    video: Representation,
+    audio: Representation,
+    baseUrl: string,
+    allVideos?: Representation[]
+  ) {
     this.videoRep = video;
     this.audioRep = audio;
     this.baseUrl = baseUrl;
+    this.allVideoReps = allVideos || [video];
 
     this.videoList = this.expand(video);
     this.audioList = this.expand(audio);
-
-    console.log('[VOD] Total video segments:', this.videoList.length);
-    console.log('[VOD] Total audio segments:', this.audioList.length);
   }
 
   private expand(rep: Representation) {
     const tmpl = rep.segmentTemplate;
     const timeline = tmpl.timeline || [];
 
-    const out: { number: number; url: string }[] = [];
+    // timescale is correct on template
+    const timescale = Number(tmpl.timescale);
+
+    console.log('[VOD] expand(): timescale=', timescale);
+
+    const out: { number: number; url: string; start: number; end: number }[] = [];
+
     let number = tmpl.startNumber;
+    let currentTime = 0;
 
     for (const entry of timeline) {
-      const repeatCount = (entry.r ?? 0) + 1;
+      const repeat = (entry.r ?? 0) + 1;
+      const entryStart = entry.t !== undefined ? Number(entry.t) / timescale : currentTime;
 
-      for (let i = 0; i < repeatCount; i++) {
-        out.push({
-          number,
-          url: this.baseUrl + tmpl.media.replace('$Number$', String(number)),
-        });
+      const segDuration = Number(entry.d) / timescale;
 
+      currentTime = entryStart;
+
+      for (let i = 0; i < repeat; i++) {
+        const start = currentTime;
+        const end = start + segDuration;
+
+        const url = this.baseUrl + tmpl.media.replace('$Number$', String(number));
+
+        out.push({ number, url, start, end });
+
+        currentTime = end;
         number++;
       }
     }
@@ -79,6 +100,37 @@ export class VodSegmentTracker {
     }
 
     return out;
+  }
+
+  getVideoRepresentations() {
+    return this.allVideoReps;
+  }
+
+  getCurrentRep() {
+    return this.videoRep;
+  }
+
+  resetTo(time: number) {
+    const epsilon = 0.001;
+
+    let index = this.videoList.findIndex(
+      (s) => time + epsilon >= s.start && time < s.end + epsilon
+    );
+
+    if (index === -1) {
+      console.warn('[VOD] Could not find segment for time', time, 'using last segment');
+      index = this.videoList.length - 1;
+    }
+
+    this.videoPos = index;
+    this.audioPos = index;
+
+    console.log('[VOD] Reset to time:', time, 'segment index:', index);
+  }
+
+  switchTo(rep: Representation) {
+    this.videoRep = rep;
+    this.videoList = this.expand(rep);
   }
 
   forceLowest() {}

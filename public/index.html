@@ -10,11 +10,37 @@
     <script src="kissplayer.js"></script>
     <script>
       const video = document.querySelector('video');
-      const player = new KissPlayer.KissPlayer(video);
+      const player = new KissPlayer.KissPlayer(video, {
+        logLevel: 'none',
+        bufferStrategy: {
+          vod: 'lowbuffer',
+          live: 'interval',
+        },
+      });
 
       player.load(
         'https://d25hd5yfabpc2n.cloudfront.net/d6546326_49e5_4f8f_aa63_ea3d2e66f8fb_dash/master.mpd'
       );
+
+      player.abr.on('decision', (info) => {
+        console.log('[Player] ABR decision:', info);
+      });
+
+      player.abr.on('download', (d) => {
+        console.log('[Player] segment downloaded:', d.bytes, 'bytes', d.seconds, 'sec');
+      });
+
+      player.bufferManager.on('buffer:append:start', (ev) => {
+        console.log('[Player] append start', ev.type, ev.sizeBytes);
+      });
+
+      player.bufferManager.on('buffer:update', (ev) => {
+        console.log('[Player] buffer update', ev.type, ev.bufferedRanges);
+      });
+
+      player.bufferManager.on('buffer:clear:end', (ev) => {
+        console.log('[Player] buffer cleared', ev.type);
+      });
     </script>
   </body>
 </html>

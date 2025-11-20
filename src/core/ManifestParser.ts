@@ -2,10 +2,7 @@ import { MPD, Period, AdaptationSet, Representation, SegmentTemplate } from './t
 
 export class ManifestParser {
   async fetch(url: string): Promise<MPD> {
-    console.log('[INFO] Fetching MPD', url);
-
     const xml = new DOMParser().parseFromString(await (await fetch(url)).text(), 'application/xml');
-
     return this.parse(xml);
   }
 

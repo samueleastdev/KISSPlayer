@@ -1,4 +1,6 @@
-# KissPlayer - Simple Media Source Extension player
+# KissPlayer
+
+## Simple Media Source Extension player
 
 A minimal Media Source Extensions video player ideal for learning MSE, experimenting with low level playback, and testing custom workflows.
 

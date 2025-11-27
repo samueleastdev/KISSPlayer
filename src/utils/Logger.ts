@@ -46,4 +46,17 @@ export class Logger {
     if (!this.shouldLog('error')) return;
     console.error(`%c[${this.prefix}]`, this.style(), ...msg);
   }
+
+  // New: Print neat aligned colvumns
+  table(data: any, title: string = 'TABLE') {
+    if (!this.shouldLog('info')) return;
+
+    console.log(`%c[${this.prefix}] ${title}`, this.style());
+    console.table(data);
+  }
+
+  // alias
+  columns(data: any) {
+    this.table(data);
+  }
 }

@@ -70,7 +70,30 @@ If a pull request can be understood in under 10 seconds, it is probably perfect.
 - Provide a testing ground for your own encodes, packager outputs, or workflows
 - Make debugging Smart TV playback easier
 
+## Algorithm Flow
+
 ---
+
+        [  BUFFER MONITOR ]
+                |
+        +-------+--------+
+              |                 |
+     Buffer High           Buffer Low
+      Stop Loading         Start Loading
+              |                 |
+              +--------+--------+
+                       |
+                 [ SEGMENT LOADER ]
+                       |
+       fetch → measure throughput → send to ABR
+                       |
+                 select representation
+                       |
+                 [ BUFFER MANAGER ]
+                       |
+                   append segments
+                       |
+                   [ PLAYBACK ]
 
 ## Not a Production Player
 

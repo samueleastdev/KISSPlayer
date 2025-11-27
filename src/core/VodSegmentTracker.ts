@@ -1,137 +1,210 @@
 import { IAbrTracker } from './TrackerInterfaces';
-import { Representation } from './types';
-
-export interface SegReq {
-  url: string;
-  type: 'audio' | 'video';
-}
+import { Representation, SegInfo, SegReq } from './types';
+import { Logger } from '../utils/Logger';
 
 export class VodSegmentTracker implements IAbrTracker {
-  private videoRep: Representation;
-  private audioRep: Representation;
-  private baseUrl: string;
+    private baseUrl: string;
 
-  private videoList: { number: number; url: string; start: number; end: number }[] = [];
-  private audioList: { number: number; url: string; start: number; end: number }[] = [];
+    private videoRep: Representation;
+    private audioRep: Representation;
 
-  private allVideoReps: Representation[];
+    private videoList: SegInfo[] = [];
+    private audioList: SegInfo[] = [];
 
-  private videoPos = 0;
-  private audioPos = 0;
+    private videoPos = 0;
+    private audioPos = 0;
 
-  constructor(
-    video: Representation,
-    audio: Representation,
-    baseUrl: string,
-    allVideos?: Representation[]
-  ) {
-    this.videoRep = video;
-    this.audioRep = audio;
-    this.baseUrl = baseUrl;
-    this.allVideoReps = allVideos || [video];
+    private allVideoReps: Representation[];
 
-    this.videoList = this.expand(video);
-    this.audioList = this.expand(audio);
-  }
+    private log = new Logger('Tracker', 'cyan');
 
-  private expand(rep: Representation) {
-    const tmpl = rep.segmentTemplate;
-    const timeline = tmpl.timeline || [];
+    constructor(
+        video: Representation,
+        audio: Representation,
+        baseUrl: string,
+        allVideos: Representation[]
+    ) {
+        this.videoRep = video;
+        this.audioRep = audio;
+        this.baseUrl = baseUrl;
+        this.allVideoReps = allVideos;
 
-    // timescale is correct on template
-    const timescale = Number(tmpl.timescale);
+        this.log.info('Constructing VOD tracker');
 
-    console.log('[VOD] expand(): timescale=', timescale);
+        this.videoList = this.buildList(video);
+        this.audioList = this.buildList(audio);
 
-    const out: { number: number; url: string; start: number; end: number }[] = [];
-
-    let number = tmpl.startNumber;
-    let currentTime = 0;
-
-    for (const entry of timeline) {
-      const repeat = (entry.r ?? 0) + 1;
-      const entryStart = entry.t !== undefined ? Number(entry.t) / timescale : currentTime;
-
-      const segDuration = Number(entry.d) / timescale;
-
-      currentTime = entryStart;
-
-      for (let i = 0; i < repeat; i++) {
-        const start = currentTime;
-        const end = start + segDuration;
-
-        const url = this.baseUrl + tmpl.media.replace('$Number$', String(number));
-
-        out.push({ number, url, start, end });
-
-        currentTime = end;
-        number++;
-      }
+        this.log.info('Lists built');
+        this.log.table(
+            { videoCount: this.videoList.length, audioCount: this.audioList.length },
+            'Segment counts'
+        );
     }
 
-    return out;
-  }
+    private buildList(rep: Representation): SegInfo[] {
+        this.log.warn('buildList for rep', rep.id);
 
-  getInitSegments(): SegReq[] {
-    return [
-      {
-        url: this.baseUrl + this.videoRep.segmentTemplate.initialization,
-        type: 'video',
-      },
-      {
-        url: this.baseUrl + this.audioRep.segmentTemplate.initialization,
-        type: 'audio',
-      },
-    ];
-  }
+        const t = rep.segmentTemplate;
+        const scale = t.timescale;
+        let number = t.startNumber;
 
-  getNextSegments(count = 4): SegReq[] {
-    const out: SegReq[] = [];
+        const out: SegInfo[] = [];
+        let current = 0;
 
-    for (let i = 0; i < count; i++) {
-      if (this.videoPos >= this.videoList.length) break;
-      if (this.audioPos >= this.audioList.length) break;
+        for (const e of t.timeline) {
+            const repeat = (e.r ?? 0) + 1;
+            const startTime = e.t !== undefined ? e.t / scale : current;
+            const duration = e.d / scale;
 
-      out.push({ type: 'video', url: this.videoList[this.videoPos].url });
-      out.push({ type: 'audio', url: this.audioList[this.audioPos].url });
+            let segStart = startTime;
 
-      this.videoPos++;
-      this.audioPos++;
+            for (let i = 0; i < repeat; i++) {
+                const segEnd = segStart + duration;
+
+                const url = this.baseUrl + t.media.replace('$Number$', String(number));
+
+                out.push({
+                    number,
+                    url,
+                    start: segStart,
+                    end: segEnd,
+                    duration,
+                });
+
+                segStart = segEnd;
+                number++;
+            }
+
+            current = segStart;
+        }
+
+        this.log.info('buildList complete', 'count', out.length);
+
+        return out;
     }
 
-    return out;
-  }
-
-  getVideoRepresentations() {
-    return this.allVideoReps;
-  }
-
-  getCurrentRep() {
-    return this.videoRep;
-  }
-
-  resetTo(time: number) {
-    const epsilon = 0.001;
-
-    let index = this.videoList.findIndex(
-      (s) => time + epsilon >= s.start && time < s.end + epsilon
-    );
-
-    if (index === -1) {
-      console.warn('[VOD] Could not find segment for time', time, 'using last segment');
-      index = this.videoList.length - 1;
+    getInitSegments(): SegReq[] {
+        return [
+            { type: 'video', url: this.baseUrl + this.videoRep.segmentTemplate.initialization },
+            { type: 'audio', url: this.baseUrl + this.audioRep.segmentTemplate.initialization },
+        ];
     }
 
-    this.videoPos = index;
-    this.audioPos = index;
+    getNextSegments(count = 1): SegReq[] {
+        this.log.warn('getNextSegments', 'count', count);
+        this.log.info('Positions', 'videoPos', this.videoPos, 'audioPos', this.audioPos);
 
-    console.log('[VOD] Reset to time:', time, 'segment index:', index);
-  }
+        if (this.videoPos >= this.videoList.length) {
+            this.log.warn('No more video segments');
+            return [];
+        }
+        if (this.audioPos >= this.audioList.length) {
+            this.log.warn('No more audio segments');
+            return [];
+        }
 
-  switchTo(rep: Representation) {
-    this.videoRep = rep;
-    this.videoList = this.expand(rep);
-  }
+        const out: SegReq[] = [];
 
-  forceLowest() {}
+        for (let i = 0; i < count; i++) {
+            if (this.videoPos >= this.videoList.length) break;
+            if (this.audioPos >= this.audioList.length) break;
+
+            const vSeg = this.videoList[this.videoPos];
+
+            this.log.info(
+                'Returning segment',
+                'videoNumber',
+                vSeg.number,
+                'videoIndex',
+                this.videoPos
+            );
+
+            out.push({ url: vSeg.url, type: 'video' });
+            out.push({ url: this.audioList[this.audioPos].url, type: 'audio' });
+
+            this.videoPos++;
+            this.audioPos++;
+        }
+
+        this.log.info('New positions', 'videoPos', this.videoPos, 'audioPos', this.audioPos);
+
+        return out;
+    }
+
+    getPendingPair(): SegReq[] {
+        if (this.videoPos >= this.videoList.length) return [];
+        if (this.audioPos >= this.audioList.length) return [];
+
+        return [
+            { type: 'video', url: this.videoList[this.videoPos].url },
+            { type: 'audio', url: this.audioList[this.audioPos].url },
+        ];
+    }
+
+    public getStartTime(): number {
+        return;
+    }
+
+    public getNextNSegments(count: number): SegReq[] {
+        return;
+    }
+
+    updateSegmentPositionsFromTime(time: number) {
+        this.log.warn('updateSegmentPositionsFromTime', 'time', time);
+
+        const findIndex = (list: SegInfo[]) =>
+            list.findIndex((seg) => time >= seg.start && time < seg.end);
+
+        const idxV = findIndex(this.videoList);
+        const idxA = findIndex(this.audioList);
+
+        this.log.info(
+            'updateSegmentPositionsFromTime match',
+            'videoIndex',
+            idxV,
+            'audioIndex',
+            idxA
+        );
+
+        this.videoPos = idxV === -1 ? this.videoList.length - 1 : idxV;
+        this.audioPos = idxA === -1 ? this.audioList.length - 1 : idxA;
+
+        this.log.warn('New position set', this.videoPos);
+    }
+
+    switchTo(rep: Representation) {
+        const currentTime = this.videoList[this.videoPos]?.start || 0;
+
+        this.log.warn('switchTo rep', rep.id);
+        this.log.info('CurrentTime match', currentTime);
+        this.log.info('Old videoPos', this.videoPos);
+
+        this.videoRep = rep;
+        this.videoList = this.buildList(rep);
+
+        const idx = this.videoList.findIndex(
+            (seg) => currentTime >= seg.start && currentTime < seg.end
+        );
+
+        this.videoPos = idx === -1 ? 0 : idx;
+        this.audioPos = this.videoPos;
+
+        this.log.warn('switchTo new index', this.videoPos);
+    }
+
+    getCurrentRep() {
+        return this.videoRep;
+    }
+
+    getVideoRepresentations() {
+        return this.allVideoReps;
+    }
+
+    getAudioCodec() {
+        return this.audioRep.codecs;
+    }
+
+    getVideoCodec() {
+        return this.videoRep.codecs;
+    }
 }

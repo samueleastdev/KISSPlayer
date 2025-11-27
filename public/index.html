@@ -1,46 +1,70 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <title>Kissplayer</title>
-  </head>
-  <body tabindex="0">
-    <video controls autoplay muted style="width: 100%; height: 100%"></video>
-    <script src="webOSTV.js"></script>
-    <script src="kissplayer.js"></script>
-    <script>
-      const video = document.querySelector('video');
-      const player = new KissPlayer.KissPlayer(video, {
-        logLevel: 'none',
-        bufferStrategy: {
-          vod: 'lowbuffer',
-          live: 'interval',
-        },
-      });
+    <head>
+        <meta charset="UTF-8" />
+        <title>Kissplayer</title>
+    </head>
+    <body tabindex="0">
+        <video controls autoplay muted style="width: 100%; height: 100%"></video>
+        <script src="webOSTV.js"></script>
+        <script src="kissplayer.js"></script>
+        <script>
+            const video = document.querySelector('video');
+            const player = new KissPlayer.KissPlayer(video, {
+                logLevel: 'info', // 'none' | 'error' | 'warn' | 'info';
+                /*drm: {
+                    widevine: {
+                        licenseServer:
+                            'https://widevine-dash.ezdrm.com/widevine-php/widevine-foreignkey.php?pX=CA6D8D',
+                        //headers: {'X-Auth': 'abc123',},
+                    },
+                },*/
+            });
 
-      player.load(
-        'https://d25hd5yfabpc2n.cloudfront.net/d6546326_49e5_4f8f_aa63_ea3d2e66f8fb_dash/master.mpd'
-      );
+            player.load(
+                'https://d25hd5yfabpc2n.cloudfront.net/c2538fe9_9606_4958_9d44_2dc8ad72633e_dash/master.mpd'
+            );
 
-      player.abr.on('decision', (info) => {
-        console.log('[Player] ABR decision:', info);
-      });
+            /*setTimeout(() => {
+                player.load(
+                    'https://d25hd5yfabpc2n.cloudfront.net/92f3976b_09b8_4f92_9136_a22ffecb6d28_dash/master.mpd'
+                );
+            }, 6000);
+*/
+            document.body.addEventListener('keydown', (e) => {
+                if (e.key === 's') player.stop();
+                if (e.key === 'p') player.start();
+            });
 
-      player.abr.on('download', (d) => {
-        console.log('[Player] segment downloaded:', d.bytes, 'bytes', d.seconds, 'sec');
-      });
+            player.on('manifest-loaded', (mpd) => {
+                console.log('MPD loaded', mpd);
+                console.log(player.isLiveStream());
+            });
 
-      player.bufferManager.on('buffer:append:start', (ev) => {
-        console.log('[Player] append start', ev.type, ev.sizeBytes);
-      });
+            player.on('adaption-sets', (data) => {
+                console.log('sets', data);
+            });
 
-      player.bufferManager.on('buffer:update', (ev) => {
-        console.log('[Player] buffer update', ev.type, ev.bufferedRanges);
-      });
+            player.on('mse-ready', () => {
+                console.log('MSE Ready');
+            });
 
-      player.bufferManager.on('buffer:clear:end', (ev) => {
-        console.log('[Player] buffer cleared', ev.type);
-      });
-    </script>
-  </body>
+            player.on('abr-switch', (data) => {
+                console.log('Abr switch', data);
+            });
+
+            player.on('loadedmetadata', () => {
+                console.log('Video metadata ready');
+                console.log(player.getDuration());
+            });
+
+            player.on('play', () => {
+                console.log('Playback started');
+            });
+
+            player.on('error', (data) => {
+                console.log('Error', data);
+            });
+        </script>
+    </body>
 </html>

@@ -1,14 +1,17 @@
-import { Representation } from './types';
-import { SegReq } from './VodSegmentTracker';
+import { Representation, SegReq } from './types';
 
 export interface IBaseTracker {
-  getInitSegments(): SegReq[];
-  getNextSegments(count?: number): SegReq[];
-  resetTo(time: number): void;
+    getInitSegments(): SegReq[];
+    getNextSegments(count?: number): SegReq[];
+    updateSegmentPositionsFromTime(time: number): void;
 }
 
-export interface IAbrTracker extends IBaseTracker {
-  switchTo(rep: Representation): void;
-  getVideoRepresentations(): Representation[];
-  getCurrentRep(): Representation;
+export interface IAbrTracker {
+    getInitSegments(): { url: string; type: 'audio' | 'video' }[];
+    getNextSegments(count?: number): { url: string; type: 'audio' | 'video' }[];
+    getPendingPair(): any;
+    getVideoRepresentations(): Representation[];
+    getCurrentRep(): Representation;
+    switchTo(rep: Representation): void;
+    updateSegmentPositionsFromTime(time: number): void;
 }

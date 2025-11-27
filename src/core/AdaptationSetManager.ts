@@ -1,45 +1,47 @@
-import { MPD, Representation, AdaptationSet } from './types';
+import { MPD, AdaptationSet, Representation } from './types';
 
 export class AdaptationSetManager {
-  private videoSet: AdaptationSet | null = null;
-  private audioSet: AdaptationSet | null = null;
+    private mpd: MPD | null = null;
 
-  constructor(private mpd: MPD) {
-    const sets = this.mpd.periods[0].adaptationSets;
+    private videoSet: AdaptationSet | null = null;
+    private audioSet: AdaptationSet | null = null;
 
-    this.videoSet =
-      sets.find((s) => s.mimeType.includes('video')) ||
-      sets.find((s) => s.contentType === 'video') ||
-      null;
+    constructor() {}
 
-    this.audioSet =
-      sets.find((s) => s.mimeType.includes('audio')) ||
-      sets.find((s) => s.contentType === 'audio') ||
-      null;
+    load(mpd: MPD) {
+        this.mpd = mpd;
 
-    if (!this.videoSet) throw new Error('No video adaptation set found');
-    if (!this.audioSet) throw new Error('No audio adaptation set found');
-  }
+        const sets = mpd.periods[0].adaptationSets;
 
-  getVideo(): Representation {
-    return this.videoSet!.representations[0];
-  }
+        this.videoSet =
+            sets.find((s) => s.mimeType.includes('video')) ||
+            sets.find((s) => s.contentType === 'video') ||
+            null;
 
-  getAudio(): Representation {
-    return this.audioSet!.representations[0];
-  }
+        this.audioSet =
+            sets.find((s) => s.mimeType.includes('audio')) ||
+            sets.find((s) => s.contentType === 'audio') ||
+            null;
+    }
 
-  getAllVideoReps(): Representation[] {
-    return this.videoSet!.representations.slice();
-  }
+    destroy() {
+        this.mpd = null;
+        this.videoSet = null;
+        this.audioSet = null;
+    }
 
-  selectLowestBitrateVideo(): Representation {
-    const reps = this.videoSet!.representations;
-    return reps.reduce((a, b) => (a.bandwidth < b.bandwidth ? a : b));
-  }
+    getVideoReps(): Representation[] {
+        return this.videoSet?.representations ?? [];
+    }
 
-  selectHighestBitrateVideo(): Representation {
-    const reps = this.videoSet!.representations;
-    return reps.reduce((a, b) => (a.bandwidth > b.bandwidth ? a : b));
-  }
+    getAudioRep(): Representation {
+        if (!this.audioSet?.representations.length) {
+            throw new Error('No audio representations found');
+        }
+        return this.audioSet.representations[0];
+    }
+
+    getWidevinePssh(): string | null {
+        return this.videoSet?.pssh || this.audioSet?.pssh || null;
+    }
 }

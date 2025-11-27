@@ -1,13 +1,11 @@
-import { SegmentRequest } from '../core/types';
+import { SegReq } from '../core/types';
 
 export interface SegmentTracker {
-  getInitSegments(): SegmentRequest[];
-  getNextSegments(count?: number): SegmentRequest[];
-  resetTo?(time: number): void;
-  forceLowest?(): void;
+    getInitSegments(): SegReq[];
+    getNextSegments(count?: number): SegReq[];
+    updateSegmentPositionsFromTime?(time: number): void;
 }
 
 export interface IBufferManager {
-  append(data: ArrayBuffer, type: 'audio' | 'video'): Promise<void>;
-  clearAll(): Promise<void>;
+    append(data: ArrayBuffer, type: 'audio' | 'video'): Promise<void>;
 }

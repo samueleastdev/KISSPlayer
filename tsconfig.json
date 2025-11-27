@@ -1,14 +1,18 @@
 {
-  "compilerOptions": {
-    "target": "es2019",
-    "module": "ESNext",
-    "lib": ["es2019", "dom"],
-    "strict": true,
-    "esModuleInterop": true,
-    "moduleResolution": "node",
-    "rootDir": "src",
-    "outDir": "dist",
-    "skipLibCheck": true
-  },
-  "include": ["src"]
+    "compilerOptions": {
+        "target": "es5",
+        "module": "esnext",
+
+        "lib": ["dom", "es5", "es2015", "es2015.promise"],
+
+        "downlevelIteration": true,
+        "strict": false,
+        "esModuleInterop": true,
+        "moduleResolution": "node",
+
+        "rootDir": "src",
+        "outDir": "dist",
+        "skipLibCheck": true
+    },
+    "include": ["src"]
 }

@@ -1,105 +1,215 @@
 import { IAbrTracker } from './TrackerInterfaces';
-import { Representation, SegmentTimelineEntry } from './types';
-import { SegReq } from './VodSegmentTracker';
+import { Representation, SegmentTimelineEntry, SegReq } from './types';
+import { Logger } from '../utils/Logger';
 
 export class LiveSegmentTracker implements IAbrTracker {
-  private videoRep: Representation;
-  private audioRep: Representation;
-  private baseUrl: string;
+    private videoRep: Representation;
+    private audioRep: Representation;
 
-  private timeline: SegmentTimelineEntry[];
-  private timescale: number;
-  private startNumber: number;
+    private videoBase: string;
+    private audioBase: string;
 
-  private segmentDurationSec = 0;
-  private segmentsAvailable = 0;
+    private timeline: SegmentTimelineEntry[];
+    private timescale: number;
+    private startNumber: number;
 
-  constructor(video: Representation, audio: Representation, baseUrl: string) {
-    this.videoRep = video;
-    this.audioRep = audio;
-    this.baseUrl = baseUrl;
+    private expanded: { number: number; t: number; d: number }[] = [];
+    private segmentCount = 0;
 
-    const tmpl = video.segmentTemplate;
+    private allVideoReps: Representation[];
 
-    this.timeline = tmpl.timeline;
-    this.timescale = tmpl.timescale;
-    this.startNumber = tmpl.startNumber;
+    private currentSeg = 0;
 
-    this.segmentDurationSec = tmpl.timeline[0].d / tmpl.timescale;
-    this.segmentsAvailable = this.computeTotalSegments();
+    private timeMap = new Map<number, { t: number; d: number }>();
 
-    console.log('[LIVE] Segment duration:', this.segmentDurationSec);
-    console.log('[LIVE] Timeline segments:', this.segmentsAvailable);
-  }
+    private log = new Logger('LiveTracker', 'yellow');
 
-  private computeTotalSegments(): number {
-    let total = 0;
+    constructor(video: Representation, audio: Representation, allVideos: Representation[]) {
+        this.videoRep = video;
+        this.audioRep = audio;
+        this.allVideoReps = allVideos;
 
-    for (const entry of this.timeline) {
-      const repeat = (entry.r ?? 0) + 1;
-      total += repeat;
+        this.videoBase = video.baseUrl!;
+        this.audioBase = audio.baseUrl!;
+
+        this.timeline = video.segmentTemplate.timeline || [];
+        this.timescale = video.segmentTemplate.timescale || 1;
+        this.startNumber = video.segmentTemplate.startNumber || 1;
+
+        this.expandTimeline();
+        this.buildTimeMap();
+        this.jumpToLiveEdge();
     }
 
-    return total;
-  }
+    // -------------------------------------------------------------
+    // Timeline expansion
+    // -------------------------------------------------------------
+    private expandTimeline() {
+        this.expanded = [];
+        let segNo = this.startNumber;
+        let t = 0;
 
-  private getLiveSegmentNumber(): number {
-    const nowMs = performance.now();
-    const behindSegments = 3;
+        for (const entry of this.timeline) {
+            const repeat = entry.r ?? 0;
 
-    const liveEdgeNumber = this.startNumber + this.segmentsAvailable - 1;
+            for (let i = 0; i <= repeat; i++) {
+                this.expanded.push({ number: segNo, t, d: entry.d });
+                t += entry.d;
+                segNo++;
+            }
+        }
 
-    const safeNumber = Math.max(this.startNumber, liveEdgeNumber - behindSegments);
+        this.segmentCount = this.expanded.length;
+        this.log.info('Expanded timeline count =', this.segmentCount);
+    }
 
-    return safeNumber;
-  }
+    private buildTimeMap() {
+        this.timeMap.clear();
+        for (const e of this.expanded) {
+            this.timeMap.set(e.number, { t: e.t, d: e.d });
+        }
+    }
 
-  private build(rep: Representation, number: number) {
-    return this.baseUrl + rep.segmentTemplate.media.replace('$Number$', String(number));
-  }
+    private getLiveEdge(): number {
+        return this.startNumber + this.segmentCount - 1;
+    }
 
-  getInitSegments(): SegReq[] {
-    return [
-      {
-        url: this.baseUrl + this.videoRep.segmentTemplate.initialization,
-        type: 'video',
-      },
-      {
-        url: this.baseUrl + this.audioRep.segmentTemplate.initialization,
-        type: 'audio',
-      },
-    ];
-  }
+    private jumpToLiveEdge() {
+        const liveEdge = this.getLiveEdge();
+        this.currentSeg = Math.max(this.startNumber, liveEdge - 2);
+        this.log.info('Initial live segment =', this.currentSeg);
+    }
 
-  getNextSegments(): SegReq[] {
-    const number = this.getLiveSegmentNumber();
+    // -------------------------------------------------------------
+    // Tracker API
+    // -------------------------------------------------------------
+    public getStartTime(): number {
+        const entry = this.timeMap.get(this.currentSeg);
+        if (!entry) return 0;
+        return entry.t / this.timescale;
+    }
 
-    console.log('[LIVE] streaming segment', number);
+    public getInitSegments(): SegReq[] {
+        return [
+            {
+                url:
+                    this.videoBase +
+                    this.videoRep.segmentTemplate.initialization.replace(
+                        '$RepresentationID$',
+                        this.videoRep.id
+                    ),
+                type: 'video',
+            },
+            {
+                url:
+                    this.audioBase +
+                    this.audioRep.segmentTemplate.initialization.replace(
+                        '$RepresentationID$',
+                        this.audioRep.id
+                    ),
+                type: 'audio',
+            },
+        ];
+    }
 
-    return [
-      { url: this.build(this.videoRep, number), type: 'video' },
-      { url: this.build(this.audioRep, number), type: 'audio' },
-    ];
-  }
+    public getNextSegments(): SegReq[] {
+        const segNo = this.currentSeg;
 
-  getVideoRepresentations() {
-    return [this.videoRep];
-  }
+        if (segNo > this.getLiveEdge()) {
+            this.log.info('Reached live edge, waiting for refresh...');
+            return [];
+        }
 
-  getCurrentRep() {
-    return this.videoRep;
-  }
+        const vUrl =
+            this.videoBase +
+            this.videoRep.segmentTemplate.media
+                .replace('$RepresentationID$', this.videoRep.id)
+                .replace('$Number$', String(segNo));
 
-  resetTo(_time: number) {
-    console.log('[LIVE] Reset ignored. Live content cannot seek.');
-  }
+        const aUrl =
+            this.audioBase +
+            this.audioRep.segmentTemplate.media
+                .replace('$RepresentationID$', this.audioRep.id)
+                .replace('$Number$', String(segNo));
 
-  switchTo(rep: Representation) {
-    console.log('[LIVE] Switched video rep to', rep.bandwidth);
-    this.videoRep = rep;
-  }
+        this.log.info('Deliver live segment', segNo);
 
-  forceLowest() {
-    console.log('[LIVE] forceLowest ignored for now');
-  }
+        this.currentSeg++;
+
+        return [
+            { url: vUrl, type: 'video' },
+            { url: aUrl, type: 'audio' },
+        ];
+    }
+
+    public getNextNSegments(n: number): SegReq[] {
+        const list: SegReq[] = [];
+        for (let i = 0; i < n; i++) {
+            const segs = this.getNextSegments();
+            if (segs.length === 0) break;
+            list.push(...segs);
+        }
+        return list;
+    }
+
+    // -------------------------------------------------------------
+    // ABR helpers
+    // -------------------------------------------------------------
+    public getVideoRepresentations(): Representation[] {
+        return this.allVideoReps;
+    }
+
+    public getCurrentRep(): Representation {
+        return this.videoRep;
+    }
+
+    public switchTo(rep: Representation) {
+        this.log.warn(`Switching video rep to ${rep.id}`);
+        this.videoRep = rep;
+        this.videoBase = rep.baseUrl!;
+    }
+
+    public getPendingPair(): SegReq[] {
+        return [];
+    }
+
+    public updateSegmentPositionsFromTime(): void {
+        // No-op for live
+    }
+
+    public getAudioCodec() {
+        return this.audioRep.codecs;
+    }
+
+    public getVideoCodec() {
+        return this.videoRep.codecs;
+    }
+
+    // -------------------------------------------------------------
+    // MPD Refresh Support
+    // -------------------------------------------------------------
+    public refreshWithNewRepresentation(rep: Representation) {
+        this.log.info('[refresh] Updating representation & timeline...');
+
+        this.videoRep = rep;
+        this.videoBase = rep.baseUrl!;
+        this.timeline = rep.segmentTemplate.timeline || [];
+        this.timescale = rep.segmentTemplate.timescale || 1;
+        this.startNumber = rep.segmentTemplate.startNumber || 1;
+
+        this.expandTimeline();
+        this.buildTimeMap();
+
+        const liveEdge = this.getLiveEdge();
+        if (this.currentSeg > liveEdge) {
+            this.currentSeg = liveEdge - 2;
+            if (this.currentSeg < this.startNumber) {
+                this.currentSeg = this.startNumber;
+            }
+        }
+
+        this.log.info(
+            `[refresh] Now tracking segments ${this.startNumber} → ${liveEdge}, current=${this.currentSeg}`
+        );
+    }
 }

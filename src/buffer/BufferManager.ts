@@ -3,121 +3,215 @@ import { EventEmitter } from '../core/EventEmitter';
 import { Logger } from '../utils/Logger';
 
 export class BufferManager implements IBufferManager {
-  private videoSB!: SourceBuffer;
-  private audioSB!: SourceBuffer;
+    private videoSB!: SourceBuffer;
+    private audioSB!: SourceBuffer;
 
-  private events = new EventEmitter();
-  private log = new Logger('Buffer', 'lightgreen');
+    private videoMime!: string;
+    private audioMime!: string;
+    private mediaSource!: MediaSource;
 
-  constructor(private video: HTMLVideoElement) {}
+    private events = new EventEmitter();
+    private log = new Logger('Buffer', 'lightgreen');
 
-  on(event: string, fn: Function) {
-    this.events.on(event, fn);
-  }
+    private queue = Promise.resolve();
+    private switchingCodec = false;
 
-  init(ms: MediaSource, vcodec: string, acodec: string) {
-    this.videoSB = ms.addSourceBuffer(`video/mp4; codecs="${vcodec}"`);
-    this.audioSB = ms.addSourceBuffer(`audio/mp4; codecs="${acodec}"`);
+    constructor(private video: HTMLVideoElement) {}
 
-    this.log.info('SourceBuffers created');
-  }
-
-  private wait(sb: SourceBuffer): Promise<void> {
-    return new Promise((resolve) => {
-      if (!sb.updating) return resolve();
-      sb.addEventListener('updateend', () => resolve(), { once: true });
-    });
-  }
-
-  private emitBufferUpdate(type: 'video' | 'audio') {
-    const buf = type === 'video' ? this.videoSB : this.audioSB;
-
-    const ranges = [];
-    for (let i = 0; i < buf.buffered.length; i++) {
-      ranges.push({
-        start: buf.buffered.start(i),
-        end: buf.buffered.end(i),
-      });
+    on(event: string, fn: Function) {
+        this.events.on(event, fn);
     }
 
-    this.events.emit('buffer:update', {
-      type,
-      bufferedRanges: ranges,
-    });
-  }
+    init(ms: MediaSource, vcodec: string, acodec: string) {
+        this.mediaSource = ms;
 
-  async append(data: ArrayBuffer, type: 'audio' | 'video'): Promise<void> {
-    const sb = type === 'video' ? this.videoSB : this.audioSB;
+        this.videoMime = `video/mp4; codecs="${vcodec}"`;
+        this.audioMime = `audio/mp4; codecs="${acodec}"`;
 
-    this.events.emit('buffer:append:start', {
-      type,
-      sizeBytes: data.byteLength,
-    });
+        this.log.info('Creating SourceBuffers', {
+            videoMime: this.videoMime,
+            audioMime: this.audioMime,
+        });
 
-    await this.wait(sb);
+        this.videoSB = ms.addSourceBuffer(this.videoMime);
+        this.audioSB = ms.addSourceBuffer(this.audioMime);
 
-    try {
-      sb.appendBuffer(data);
-    } catch (err) {
-      this.log.error('appendBuffer failed', err);
-      this.events.emit('buffer:error', { type, error: err });
-      return;
+        this.log.info('SourceBuffers created');
     }
 
-    await this.wait(sb);
+    private wait(sb: SourceBuffer): Promise<void> {
+        return new Promise((resolve) => {
+            if (!sb.updating) return resolve();
 
-    this.events.emit('buffer:append:end', {
-      type,
-      sizeBytes: data.byteLength,
-    });
+            const name = sb === this.videoSB ? 'video' : 'audio';
+            this.log.info(`[wait] waiting for ${name} SB update...`);
 
-    this.emitBufferUpdate(type);
-  }
+            sb.addEventListener(
+                'updateend',
+                () => {
+                    this.log.info(`[wait] ${name} SB updateend`);
+                    resolve();
+                },
+                { once: true }
+            );
+        });
+    }
 
-  async clearAll() {
-    const clear = async (sb: SourceBuffer, type: 'audio' | 'video') => {
-      if (!sb.buffered || sb.buffered.length === 0) return;
+    append(data: ArrayBuffer, type: 'video' | 'audio'): Promise<void> {
+        const sb = type === 'video' ? this.videoSB : this.audioSB;
 
-      await this.wait(sb);
+        this.log.info(`append() queued for ${type}, size=${data.byteLength}`);
 
-      this.events.emit('buffer:clear:start', { type });
+        this.queue = this.queue.then(async () => {
+            this.log.info(`append() starting for ${type}`);
 
-      return new Promise<void>((resolve) => {
-        if (!sb.buffered || sb.buffered.length === 0) return resolve();
+            // Log current buffered ranges
+            this.debugBufferedRanges();
+
+            await this.wait(this.videoSB);
+            await this.wait(this.audioSB);
+
+            if (this.switchingCodec) {
+                this.log.warn('Codec switching in progress, delaying append...');
+                await new Promise((r) => setTimeout(r, 10));
+            }
+
+            await this.wait(sb);
+
+            try {
+                sb.appendBuffer(data);
+                this.log.info(`appendBuffer(${type}) success`);
+            } catch (err) {
+                this.log.error(`appendBuffer(${type}) failed`, err);
+            }
+
+            await this.wait(sb);
+
+            this.log.info(`append() completed for ${type}`);
+            this.debugBufferedRanges();
+        });
+
+        return this.queue;
+    }
+
+    async clearMedia() {
+        this.log.warn('clearMedia() called');
+        await this.clearType(this.videoSB);
+        await this.clearType(this.audioSB);
+    }
+
+    private async clearType(sb: SourceBuffer) {
+        const name = sb === this.videoSB ? 'video' : 'audio';
+
+        this.queue = this.queue.then(async () => {
+            if (!sb.buffered.length) {
+                this.log.info(`clearType(${name}) no buffered data`);
+                return;
+            }
+
+            const start = sb.buffered.start(0);
+            const end = sb.buffered.end(0);
+
+            this.log.warn(`clearType(${name}) removing ${start} -> ${end}`);
+
+            await this.wait(sb);
+            sb.remove(start, end);
+            await this.wait(sb);
+
+            this.log.info(`clearType(${name}) completed`);
+        });
+
+        return this.queue;
+    }
+
+    async seamlessSwitch(newVideoCodec: string, newAudioCodec: string) {
+        this.switchingCodec = true;
+
+        this.log.warn(
+            `Seamless codec switch scheduled: video=${newVideoCodec}, audio=${newAudioCodec}`
+        );
+
+        this.videoMime = `video/mp4; codecs="${newVideoCodec}"`;
+        this.audioMime = `audio/mp4; codecs="${newAudioCodec}"`;
+
+        setTimeout(() => {
+            this.switchingCodec = false;
+            this.log.info('Codec switching cleared');
+        }, 50);
+    }
+
+    public async flushAll(): Promise<void> {
+        this.log.warn('flushAll() called');
+
+        this.queue = this.queue.then(async () => {
+            await this.flushType(this.videoSB, 'video');
+            await this.flushType(this.audioSB, 'audio');
+        });
+
+        return this.queue;
+    }
+
+    private async flushType(sb: SourceBuffer, label: string): Promise<void> {
+        if (!sb.buffered.length) {
+            this.log.info(`flushType(${label}) no buffered ranges`);
+            return;
+        }
 
         const start = sb.buffered.start(0);
         const end = sb.buffered.end(0);
 
-        const onClear = () => {
-          sb.removeEventListener('updateend', onClear);
-          this.events.emit('buffer:clear:end', { type });
-          resolve();
-        };
+        this.log.warn(`flushType(${label}) removing ${start} → ${end}`);
 
-        sb.addEventListener('updateend', onClear, { once: true });
+        await this.wait(sb);
 
         try {
-          sb.remove(start, end);
+            sb.remove(start, end);
         } catch (err) {
-          this.log.warn('remove() failed, retrying...', err);
-          this.events.emit('buffer:error', { type, error: err });
-
-          setTimeout(async () => {
-            await this.wait(sb);
-            try {
-              sb.remove(start, end);
-            } catch (err2) {
-              this.log.error('remove() failed again', err2);
-              this.events.emit('buffer:error', { type, error: err2 });
-            }
-          }, 20);
-
-          resolve();
+            this.log.error(`flushType(${label}) remove threw`, err);
+            return;
         }
-      });
-    };
 
-    await clear(this.videoSB, 'video');
-    await clear(this.audioSB, 'audio');
-  }
+        await this.wait(sb);
+
+        this.log.info(`flushType(${label}) done`);
+        this.debugBufferedRanges();
+    }
+
+    public async reset() {
+        this.log.warn('BufferManager.reset() called');
+
+        this.queue = Promise.resolve();
+        this.switchingCodec = false;
+
+        this.videoSB = undefined as any;
+        this.audioSB = undefined as any;
+        this.mediaSource = undefined as any;
+
+        this.videoMime = '';
+        this.audioMime = '';
+
+        this.events = new EventEmitter();
+
+        this.log.info('BufferManager reset complete');
+    }
+
+    // ---------------------------------------------------------
+    // EXTRA DEBUGGING HELPERS
+    // ---------------------------------------------------------
+    private debugBufferedRanges() {
+        this.debugRange('video', this.videoSB);
+        this.debugRange('audio', this.audioSB);
+    }
+
+    private debugRange(label: string, sb: SourceBuffer) {
+        if (!sb?.buffered?.length) {
+            this.log.info(`${label} SB: no buffered ranges`);
+            return;
+        }
+
+        const start = sb.buffered.start(0);
+        const end = sb.buffered.end(0);
+
+        this.log.info(`${label} SB buffered: ${start} → ${end} (${(end - start).toFixed(2)}s)`);
+    }
 }

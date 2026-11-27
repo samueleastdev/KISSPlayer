@@ -88,11 +88,24 @@ exactly this reason, and that is where the rule comes from.
 
 ## Enforcement
 
-**Nothing is gated, and this is not yet implemented in any client here.**
-`./build.sh parity` will flag it as missing the moment `demo.thumbnails` is
-added to the capability list, which is the point at which someone has decided
-to build it.
+**The arithmetic is gated. The rendering is not, because nothing renders yet.**
 
-The gate worth having is arithmetic, not visual: given a break list and a
-stitched position, assert the converted source position. That is a pure
-function and both clients can run the same cases against it.
+```sh
+./build.sh conformance
+```
+
+runs [`cases.json`](cases.json) — 25 probes over six scenarios, including the
+real demo stitch, back-to-back breaks, and positions inside a break — against
+the reference implementation in
+[`platforms/harness/timebase.js`](../../platforms/harness/timebase.js).
+
+A port in another language must reproduce those cases exactly. That is the
+whole point of keeping the conversion in its own module with no knowledge of
+BIFs or seek bars: the risky part is a pure function, so it can be checked
+rather than trusted.
+
+What is **not** checked: that a client actually calls it, that the frame
+fetched is the right one, or that nothing is drawn over an ad. Those arrive
+with `demo.thumbnails` in
+[client-parity](../client-parity/parity.json), at the point someone decides
+to build it.

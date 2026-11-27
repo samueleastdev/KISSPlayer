@@ -1,0 +1,89 @@
+{
+  "note": "Conformance cases for the stitched-to-source time conversion. Every client must reproduce these exactly. Run against the reference implementation with ./build.sh conformance; a port in another language is expected to mirror them case for case.",
+
+  "schema": "kiss-conformance/1",
+  "subject": "stitchedToSource",
+
+  "describe": {
+    "breaks": "Ad breaks on the STITCHED timeline: at = where the break starts, dur = how long it runs.",
+    "stitched": "A position on the playhead.",
+    "expect": "The corresponding position in the source asset, or null when the playhead is inside a break and no source frame exists."
+  },
+
+  "cases": [
+    {
+      "name": "no breaks, conversion is identity",
+      "breaks": [],
+      "probes": [
+        { "stitched": 0,     "expect": 0 },
+        { "stitched": 42.5,  "expect": 42.5 },
+        { "stitched": 999,   "expect": 999 }
+      ]
+    },
+
+    {
+      "name": "preroll: everything after it shifts back by its duration",
+      "breaks": [ { "at": 0, "dur": 79.104 } ],
+      "probes": [
+        { "stitched": 0,       "expect": null, "why": "inside the preroll" },
+        { "stitched": 79.103,  "expect": null, "why": "still inside it" },
+        { "stitched": 79.104,  "expect": 0,    "why": "first frame of content" },
+        { "stitched": 179.104, "expect": 100 }
+      ]
+    },
+
+    {
+      "name": "the real demo stitch: preroll, two midrolls, postroll",
+      "breaks": [
+        { "at": 0,       "dur": 79.104 },
+        { "at": 299.104, "dur": 79.104 },
+        { "at": 600.208, "dur": 79.104 },
+        { "at": 899.112, "dur": 79.104 }
+      ],
+      "probes": [
+        { "stitched": 79.104,  "expect": 0 },
+        { "stitched": 299.103, "expect": 219.999, "why": "last frame before the first midroll" },
+        { "stitched": 299.104, "expect": null,    "why": "first frame of the midroll" },
+        { "stitched": 378.208, "expect": 220,     "why": "content resumes exactly where it stopped" },
+        { "stitched": 600.208, "expect": null },
+        { "stitched": 679.312, "expect": 442 },
+        { "stitched": 899.112, "expect": null },
+        { "stitched": 978.216, "expect": 661.8,   "why": "end of the programme" }
+      ]
+    },
+
+    {
+      "name": "back-to-back breaks are not double counted",
+      "breaks": [
+        { "at": 10, "dur": 5 },
+        { "at": 15, "dur": 5 }
+      ],
+      "probes": [
+        { "stitched": 9.9,  "expect": 9.9 },
+        { "stitched": 10,   "expect": null },
+        { "stitched": 14.9, "expect": null },
+        { "stitched": 15,   "expect": null, "why": "straight into the second break" },
+        { "stitched": 20,   "expect": 10,   "why": "both breaks subtracted, once each" }
+      ]
+    },
+
+    {
+      "name": "a position before any break is untouched",
+      "breaks": [ { "at": 100, "dur": 30 } ],
+      "probes": [
+        { "stitched": 0,   "expect": 0 },
+        { "stitched": 99,  "expect": 99 },
+        { "stitched": 130, "expect": 100 }
+      ]
+    },
+
+    {
+      "name": "negative and out-of-range input is clamped, not crashed",
+      "breaks": [ { "at": 0, "dur": 10 } ],
+      "probes": [
+        { "stitched": -5, "expect": null, "why": "before zero is inside the preroll as far as anyone can tell" },
+        { "stitched": 10, "expect": 0 }
+      ]
+    }
+  ]
+}

@@ -56,7 +56,7 @@ and documents drift.
 | Protocol and key-system pairing | playback-negotiation | **nothing yet** |
 | Demo layout | demo-layout | **nothing yet** |
 | Subtitle presence per client | subtitles | `./build.sh parity` (presence only, not timing) |
-| Thumbnail time-base conversion | thumbnail-scrubbing | **nothing yet, and nothing implements it** |
+| Thumbnail time-base conversion | thumbnail-scrubbing | `./build.sh conformance` — 25 probes |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

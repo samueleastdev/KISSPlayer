@@ -138,12 +138,17 @@
   /* Which ad break, if any, the playhead is inside. This is the thing a host
      application needs events for; here it just paints a badge. */
   function adAt(t) {
-    var i;
+    /* The shared arithmetic, not a second copy of it. KissTimebase owns the
+       stitched-timeline maths and its conformance cases are checked by
+       ./build.sh conformance; a private loop here would be the same
+       decision in a second place, which is what contracts/ exists to stop.
+       The {at,dur} shape is the contract's; the mint's is {startTime,duration}. */
+    var breaks = [], i;
     for (i = 0; i < adBreaks.length; i++) {
-      var b = adBreaks[i];
-      if (t >= b.startTime && t < b.startTime + b.duration) return { index: i, brk: b };
+      breaks.push({ at: adBreaks[i].startTime, dur: adBreaks[i].duration });
     }
-    return null;
+    var hit = w.KissTimebase.adAt(t, breaks);
+    return hit ? { index: hit.index, brk: adBreaks[hit.index] } : null;
   }
 
   function drawAdBadge(t) {

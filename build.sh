@@ -64,6 +64,7 @@ Utilities:
   streams       Re-verify every URL in platforms/streams.json.
   validate-reports  Check committed reports against the probe contract.
   parity        Check every client against contracts/client-parity.
+  conformance   Run the contract conformance cases.
   icons         Regenerate the app icons.
 
 Options:
@@ -473,6 +474,51 @@ build_appletv() {
         echo "    ./build.sh collect"
         echo "    KISS_BEACON=http://$(lan_ip):$COLLECT_PORT/ ./build.sh appletv run"
     fi
+}
+
+run_conformance() {
+    echo -e "${GREEN}Contract conformance${NC}"
+    echo -e "${DIM}contracts/thumbnail-scrubbing: the stitched-to-source conversion.${NC}"
+    echo -e "${DIM}Pure arithmetic, so it can be checked rather than trusted.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/thumbnail-scrubbing/cases.json" \
+    IMPL="$BASE_DIR/platforms/harness/timebase.js" node - <<'NODE'
+const fs = require('fs');
+const cases = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0, ran = 0;
+
+for (const group of cases.cases) {
+  let groupBad = 0;
+  for (const probe of group.probes) {
+    ran++;
+    const got = impl.stitchedToSource(probe.stitched, group.breaks);
+    const want = probe.expect;
+    const ok = (got === null && want === null) ||
+               (got !== null && want !== null && Math.abs(got - want) < 1e-6);
+    if (!ok) {
+      if (!groupBad) console.log(`  ${R}FAIL${N} ${group.name}`);
+      groupBad++; failed++;
+      console.log(`       stitched ${probe.stitched} -> got ${got}, want ${want}` +
+                  (probe.why ? `  ${D}(${probe.why})${N}` : ''));
+    }
+  }
+  if (!groupBad) console.log(`  ${G}ok  ${N} ${group.name}  ${D}${group.probes.length} probe(s)${N}`);
+}
+
+console.log();
+if (failed) {
+  console.log(`${R}${failed} of ${ran} probe(s) failed.${N}`);
+  process.exit(1);
+}
+console.log(`${G}All ${ran} probe(s) pass.${N}`);
+console.log(`${D}A port in another language must reproduce these case for case.${N}`);
+NODE
 }
 
 check_parity() {
@@ -888,6 +934,7 @@ case "$TARGET" in
     appletv|tvos)   build_appletv ;;
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
+    conformance)    run_conformance ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

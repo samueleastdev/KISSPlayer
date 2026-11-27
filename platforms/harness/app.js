@@ -786,6 +786,22 @@
     status('Sent ' + json.length + ' bytes as ' + chunks + ' beacon chunks, id ' + id);
   }
 
+  /* What to do on load without anybody pressing anything. Three sources,
+     because no single one survives every target: the fragment (works in a
+     browser and in Vega's file:// URL), the query string, and a <meta> that
+     ./build.sh writes from KISS_START (the only one that survives Tizen,
+     which strips both halves of a URL off <content src>). */
+  function autostartDirective() {
+    var h = w.location.hash || '', q = w.location.search || '', tag;
+    if (h.length > 1) return h.slice(1);
+    if (q.length > 1) return q.slice(1);
+    try {
+      tag = d.querySelector('meta[name="kiss-autostart"]');
+      if (tag) return tag.getAttribute('content') || '';
+    } catch (e) {}
+    return '';
+  }
+
   /* ---- boot ----
    * Each milestone is reported, so a probe that hangs says where. Tier 3
    * builds a real MediaSource, and on an old set that is exactly the kind of
@@ -805,10 +821,10 @@
     loadStreams();
     w.KissNav.focusFirst();
 
-    /* #report in the hash builds and ships the report without a remote, the
-       same reason player.html takes #play=. On a bundled Vega build there is
-       no other way to drive it. */
-    if (/(?:^|[#&])report(?:&|$)/.test(w.location.hash || '')) {
+    /* `report` builds and ships the report with nobody pressing anything.
+       `report=` with a value is a different feature - the POST endpoint - so
+       this deliberately does not match it. */
+    if (/(?:^|[&])report(?:&|$)/.test(autostartDirective())) {
       report('autostart: building and sending the report');
       $('mk-rep').onclick();
       $('send-rep').onclick();

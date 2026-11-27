@@ -18,7 +18,13 @@
                      package="KPr0bE9xZq"
                      required_version="3.0"/>
 
-  <name>KissPlayer Probe</name>
+  <!-- One word, no space. The .wgt is named after this, and `tizen install`
+       on a 2017 set fails with an EMPTY platform log when the package path
+       contains a space - it transfers the file, then never starts the
+       install, and reports only "Failed to install Tizen application."
+       Proven by Audibase installing on this same television, same DUID, same
+       devportal profile, differing only in having a one-word name. -->
+  <name>KissPlayer</name>
   <description>Capability and MSE conformance probe for KissPlayer</description>
   <icon src="icon-512x423.png"/>
   <content src="index.html"/>

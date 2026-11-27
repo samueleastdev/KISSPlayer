@@ -174,6 +174,18 @@ with open(os.path.join(out, 'streams-inline.js'), 'w') as f:
 # index.html left it with neither on a packaged widget -- an empty stream list
 # and no way to report why.
 beacon = os.environ.get('KISS_BEACON', '').strip()
+# KISS_START names a page and, after it, what to do on that page. The
+# directive travels as a <meta>, not in the URL, because a packaged target
+# may keep neither half of a URL: Tizen drops BOTH the fragment and the
+# query from <content src> in config.xml, so on a 2017 Samsung the probe
+# ran and no autostart fired. A meta tag is in the document, so it survives
+# every packaging.
+start = os.environ.get('KISS_START', '').strip()
+autostart = ''
+for sep in ('#', '?'):
+    if sep in start:
+        autostart = start.split(sep, 1)[1]
+        break
 pages = [f for f in ('index.html', 'player.html')
          if os.path.exists(os.path.join(out, f))]
 for name in pages:
@@ -184,9 +196,13 @@ for name in pages:
     if beacon:
         html = html.replace('<!-- KISS_BEACON_META -->',
                             '<meta name="kiss-beacon" content="%s">' % beacon)
+    if autostart:
+        html = html.replace('<!-- KISS_AUTOSTART_META -->',
+                            '<meta name="kiss-autostart" content="%s">' % autostart)
     open(page, 'w').write(html)
-print('  inlined %d streams into %s%s' % (len(data['streams']), ', '.join(pages),
-      ', beacon -> ' + beacon if beacon else ''))
+print('  inlined %d streams into %s%s%s' % (len(data['streams']), ', '.join(pages),
+      ', beacon -> ' + beacon if beacon else '',
+      ', autostart -> ' + autostart if autostart else ''))
 PY
 
     for extra in "$@"; do
@@ -238,6 +254,19 @@ build_tizen() {
     # 512x423 is the shape Samsung draws an app icon in; a square one gets
     # letterboxed into it.
     stage "$out" "$PLAT/tizen/config.xml" "$PLAT/tizen/icon-512x423.png" || return 1
+
+    # KISS_START, as on vega. Only the PAGE goes in config.xml: Tizen strips
+    # a fragment and a query off <content src>, so what to do on that page
+    # travels as the kiss-autostart meta stage() writes instead.
+    #   KISS_START='index.html?report' ./build.sh tizen run
+    if [ -n "${KISS_START:-}" ]; then
+        local page="${KISS_START%%[#?]*}"
+        sed -i '' "s|<content src=\"[^\"]*\"|<content src=\"$page\"|" \
+            "$out/config.xml" || return 1
+        grep -q "content src=\"$page\"" "$out/config.xml" || {
+            echo -e "${RED}Could not set the Tizen landing page.${NC}"; return 1; }
+        echo -e "${DIM}  opening on ${page}${NC}"
+    fi
 
     echo -e "${YELLOW}Packaging .wgt...${NC}"
     # Signing needs a 'devportal' security profile holding an author.p12.
@@ -332,6 +361,18 @@ build_lg() {
 
     local out="$BUILD/lg"
     stage "$out" "$PLAT/lg/appinfo.json" "$PLAT/lg/icon.png" "$PLAT/lg/largeIcon.png" || return 1
+
+    # KISS_START, as on tizen and vega. Only the page: what to do on it rides
+    # in the kiss-autostart meta stage() writes.
+    #   KISS_START='player.html?play=otnet-demo' ./build.sh lg run
+    if [ -n "${KISS_START:-}" ]; then
+        local page="${KISS_START%%[#?]*}"
+        sed -i '' "s|\"main\": *\"[^\"]*\"|\"main\": \"$page\"|" \
+            "$out/appinfo.json" || return 1
+        grep -q "\"main\": \"$page\"" "$out/appinfo.json" || {
+            echo -e "${RED}Could not set the webOS landing page.${NC}"; return 1; }
+        echo -e "${DIM}  opening on ${page}${NC}"
+    fi
 
     echo -e "${YELLOW}Packaging .ipk...${NC}"
     ares_env ares-package "$out" -o "$out" --no-minify || return 1

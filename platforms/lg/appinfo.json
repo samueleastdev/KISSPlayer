@@ -4,7 +4,7 @@
   "vendor": "KissPlayer",
   "type": "web",
   "main": "index.html",
-  "title": "KissPlayer Probe",
+  "title": "KissPlayer",
   "appDescription": "Capability and MSE conformance probe for KissPlayer",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",

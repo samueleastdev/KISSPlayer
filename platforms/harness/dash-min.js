@@ -423,11 +423,99 @@
    * Only forward, only over holes small enough to be a packaging artefact,
    * and every jump is logged and counted. A big hole is a real failure and
    * must stay visible rather than being papered over. */
+  /* Reports a picture that has stopped while the clock has not.
+   *
+   * Counts PRESENTED frames, via requestVideoFrameCallback, which fires once
+   * per frame actually put on the screen.
+   *
+   * Decoded frames are the wrong quantity and cost two wrong diagnoses here.
+   * getVideoPlaybackQuality().totalVideoFrames counts frames DECODED, and a
+   * decoder legitimately runs ahead of the clock: on an LG it reached 2370
+   * frames - 79.0s at 30fps, the whole preroll - while currentTime read
+   * 74.2, so the counter stopped rising for five seconds of perfectly good
+   * playback and this watcher called it a freeze. Tizen 3.0 is worse: the
+   * counter is present and returns 0 forever, so everything looks frozen.
+   *
+   * rVFC is Chrome 83 and later, so this measures nothing on a 2017 Samsung
+   * (Chrome 47) or a 2016 LG (Chrome 53). That is the honest position: on
+   * those engines a frozen picture is not observable from JavaScript, and
+   * saying so beats reporting a number that means something else. */
+  function freezeWatch(video, stat, log) {
+    if (!video.requestVideoFrameCallback) {
+      log('no requestVideoFrameCallback on this engine; a frozen picture ' +
+          'cannot be measured here, only a frozen clock');
+      return function () {};
+    }
+
+    var presented = 0, stopped = false;
+    (function pump() {
+      if (stopped) return;
+      video.requestVideoFrameCallback(function () { presented++; pump(); });
+    })();
+
+    var lastPresented = -1, lastTime = -1, frozenSince = 0, reported = false;
+    var timer = setInterval(function () {
+      var t = video.currentTime;
+      var clockMoved = Math.abs(t - lastTime) > 0.02;
+      var framesMoved = presented !== lastPresented;
+      lastTime = t;
+
+      if (video.paused || framesMoved || !clockMoved) {
+        if (reported && framesMoved) {
+          log('picture resumed after ' + (new Date().getTime() - frozenSince) +
+              'ms still, at ' + t.toFixed(3));
+        }
+        lastPresented = presented;
+        frozenSince = 0; reported = false;
+        return;
+      }
+
+      if (!frozenSince) { frozenSince = new Date().getTime(); return; }
+      var ms = new Date().getTime() - frozenSince;
+      if (ms > (stat.worstPictureFreezeMs || 0)) stat.worstPictureFreezeMs = ms;
+      if (!reported && ms >= 1000) {
+        reported = true;
+        log('PICTURE FROZEN at ' + t.toFixed(3) + ': no frame presented for ' +
+            ms + 'ms while the clock ran, readyState=' + video.readyState +
+            ', buffered ahead ' + aheadOf(video, t).toFixed(2) + 's');
+      }
+    }, 250);
+
+    return function () { stopped = true; clearInterval(timer); };
+  }
+
+  /* Playable seconds from `t`, holes of up to 0.5s treated as continuous -
+     the same limit the gap jumper uses, so the two agree about what counts
+     as buffered. */
+  function aheadOf(video, t) {
+    var b, i, end = t;
+    try { b = video.buffered; } catch (e) { return 0; }
+    for (i = 0; i < b.length; i++) {
+      if (b.start(i) > end + 0.5) break;
+      if (b.end(i) > end) end = b.end(i);
+    }
+    return end > t ? end - t : 0;
+  }
+
   function gapJumper(video, stat, log) {
     var LIMIT = 0.5;
     var lastTarget = -1, lastAt = 0, lastT = -1, stalledTicks = 0;
+    /* Timed, because "it freezes after the preroll" and "it took a while"
+       are the same report at different durations, and only one of them is a
+       gap-jump problem. frozenSince is when the playhead stopped; resumeFrom
+       is set at the jump so the recovery can be timed separately from the
+       detection. A 2017 set re-initialising its decoder across a period
+       boundary is not the jumper being slow. */
+    var frozenSince = 0, resumeFrom = 0, resumeAt = 0;
     var timer = setInterval(function () {
-      if (video.paused) { lastT = video.currentTime; stalledTicks = 0; return; }
+      if (video.paused) { lastT = video.currentTime; stalledTicks = 0; frozenSince = 0; return; }
+
+      /* Recovery timing: how long after the jump the playhead actually moved. */
+      if (resumeFrom && Math.abs(video.currentTime - resumeFrom) > 0.02) {
+        log('resumed ' + (new Date().getTime() - resumeAt) + 'ms after the jump, at ' +
+            video.currentTime.toFixed(3));
+        resumeFrom = 0;
+      }
 
       /* Stall detection by progress, not by readyState.
        *
@@ -442,12 +530,50 @@
        * while nothing is paused. Measured frozen at 78.830 with readyState 4
        * and the decoded frame count static at 2370. */
       var now0 = video.currentTime;
-      if (Math.abs(now0 - lastT) > 0.02) { lastT = now0; stalledTicks = 0; return; }
+      if (Math.abs(now0 - lastT) > 0.02) {
+        lastT = now0; stalledTicks = 0; frozenSince = 0; return;
+      }
       stalledTicks++;
+      if (!frozenSince) frozenSince = new Date().getTime();
       if (stalledTicks < 3) return;
 
       var b, i, next = null, t = video.currentTime;
       try { b = video.buffered; } catch (e) { return; }
+
+      /* Start-up alignment, which is not a gap and is not bounded by LIMIT.
+       *
+       * Measured on the clear multi-period stream, 2017 Samsung:
+       *
+       *   stalled at 0.000 with a 1.875s hole to 1.916
+       *   ranges 0.000-0.041 | 1.916-27.477
+       *
+       * The first segment yields a single 41ms frame at zero and the stream
+       * proper begins at 1.916. LIMIT exists to stop a player papering over
+       * a real discontinuity mid-programme, and refusing this one left the
+       * set on a black screen forever - the stream never played at all.
+       *
+       * Before anything has played there is no content to skip, so the right
+       * move is to go to where the media actually is. Deliberately narrow:
+       * once per stream, only forward, only while still at the very start,
+       * and only to a range big enough to be the real thing rather than
+       * another stray frame. Afterwards LIMIT governs everything again. */
+      if (!stat.startAligned && t < 1.0) {
+        var sj, target0 = null;
+        for (sj = 0; sj < b.length; sj++) {
+          if (b.start(sj) > t && b.end(sj) - b.start(sj) > 1.0) {
+            target0 = b.start(sj); break;
+          }
+        }
+        if (target0 !== null) {
+          stat.startAligned = true;
+          stat.startSkipped = +(target0 - t).toFixed(3);
+          log('the stream starts at ' + target0.toFixed(3) + ', not ' + t.toFixed(3) +
+              '; seeking there (' + Math.round((target0 - t) * 1000) +
+              'ms of nothing at the head, which LIMIT would refuse)');
+          try { video.currentTime = target0 + 0.001; } catch (e) {}
+          return;
+        }
+      }
 
       /* The hole is measured from the end of the range the playhead sits in,
          not from the playhead itself. Measuring from currentTime makes the
@@ -476,8 +602,17 @@
       if (gap > LIMIT) {
         if (!stat.bigGapReported) {
           stat.bigGapReported = true;
+          /* The ranges, not just the hole. "A 1.875s hole at 0.000" could be
+             a stream that starts late or a first segment that landed in the
+             wrong place, and those have different causes; printing the
+             ranges is what tells them apart. */
+          var rr = [], rj;
+          for (rj = 0; rj < b.length; rj++) {
+            rr.push(b.start(rj).toFixed(3) + '-' + b.end(rj).toFixed(3));
+          }
           log('stalled at ' + t.toFixed(3) + ' with a ' + gap.toFixed(3) +
-              's hole to ' + next.toFixed(3) + ' -- too big to jump, leaving it visible');
+              's hole to ' + next.toFixed(3) + ' -- too big to jump, leaving it visible' +
+              ' (ranges ' + rr.join(' | ') + ')');
         }
         return;
       }
@@ -490,8 +625,12 @@
       lastTarget = target; lastAt = now;
 
       stat.gapJumps = (stat.gapJumps || 0) + 1;
+      var frozenMs = frozenSince ? now - frozenSince : 0;
+      if (frozenMs > (stat.worstFreezeMs || 0)) stat.worstFreezeMs = frozenMs;
       log('gap jump ' + stat.gapJumps + ': ' + t.toFixed(3) + ' -> ' + target.toFixed(3) +
-          ' (' + Math.round(gap * 1000) + 'ms hole at a period boundary)');
+          ' (' + Math.round(gap * 1000) + 'ms hole at a period boundary, frozen ' +
+          frozenMs + 'ms before the jump)');
+      resumeFrom = t; resumeAt = now;
       try { video.currentTime = target; } catch (e) {}
     }, 250);
     return function () { clearInterval(timer); };
@@ -585,7 +724,12 @@
       }
 
       withKeys(function () {
-      var textTracks = w.KissText ? new w.KissText.Tracks(video, log) : null;
+      var textTracks = w.KissText
+        ? new w.KissText.Tracks(video, log, function (list) {
+            stat.textTracks = list;
+            onStat(stat);
+          })
+        : null;
       var mode = opts.timeline === 'real' ? 'real' : 'compact';
 
       /* Total presentation length, from the periods themselves. Needed by
@@ -639,12 +783,14 @@
       video.addEventListener('canplay', onPlayable, false);
 
       var stopGapWatch = gapJumper(video, stat, log);
+      var stopFreezeWatch = freezeWatch(video, stat, log);
 
       if (opts.onText && textTracks) opts.onText(textTracks);
 
       opts.onDispose && opts.onDispose(function () {
         cancelled = true;
         try { stopGapWatch(); } catch (e) {}
+        try { stopFreezeWatch(); } catch (e) {}
         try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
         try { video.removeAttribute('src'); video.load(); } catch (e) {}
         try { URL.revokeObjectURL(objUrl); } catch (e) {}
@@ -892,27 +1038,18 @@
              no append queue to serialise against, and a text failure must not
              stop playback. See contracts/subtitles. */
           if (textTracks && period.text && period.text.length) {
-            (function (list) {
-              var ti;
-              for (ti = 0; ti < list.length; ti++) {
-                (function (t) {
-                  var entry = textTracks.ensure(t.lang, t.lang);
-                  if (!entry) return;
-                  w.KissText.get(t.url, function (err, body) {
-                    if (cancelled || err) {
-                      if (err) log('WARN subtitle ' + t.lang + ': ' + err);
-                      return;
-                    }
-                    var cues = w.KissText.parse(body);
-                    if (!cues.length) return;   /* an ad period's empty VTT */
-                    var n = textTracks.add(t.lang, cues);
-                    if (n) log('subtitles ' + t.lang + ': +' + n + ' cues from "' + period.id + '"');
-                    stat.textTracks = textTracks.list();
-                    onStat(stat);
-                  });
-                })(list[ti]);
+            var ti;
+            for (ti = 0; ti < period.text.length; ti++) {
+              var t = period.text[ti];
+              /* Declared, not downloaded. Every language gets a track so the
+                 menu is complete and does not flicker across a boundary;
+                 only the selected one is fetched. See Tracks.want. */
+              if (textTracks.ensure(t.lang, t.lang)) {
+                textTracks.want(t.lang, period.id, t.url);
               }
-            })(period.text);
+            }
+            stat.textTracks = textTracks.list();
+            textTracks.loadSelected();
           }
 
           /* Which rendition is actually playing. The loader picks the lowest
@@ -952,6 +1089,30 @@
           }
 
           function endPeriod() {
+            /* Per-track buffered ends, not the element's.
+             *
+             * video.buffered is the INTERSECTION across source buffers, so it
+             * cannot tell "the video track is short" from "the decoder
+             * stalled" - and those have different culprits. Measured on an LG
+             * the decoded frame count stopped ~5s before the end of the
+             * preroll while the clock ran on and the element still claimed
+             * data, which is what a short video track looks like from
+             * outside. So print each track's own end and let the numbers
+             * settle it. */
+            var ends = [], ei;
+            for (ei = 0; ei < tracks.length; ei++) {
+              var tb = null;
+              try {
+                if (tracks[ei].sb.buffered.length) {
+                  tb = tracks[ei].sb.buffered.end(tracks[ei].sb.buffered.length - 1);
+                }
+              } catch (e) {}
+              ends.push(tracks[ei].kind + ' ' + (tb === null ? '?' : tb.toFixed(3)));
+            }
+            log('period "' + period.id + '" appended; track ends: ' + ends.join(', ') +
+                ' (declared start ' + (period.start || 0).toFixed(3) +
+                ' + duration ' + (period.duration || 0).toFixed(3) +
+                ' = ' + ((period.start || 0) + (period.duration || 0)).toFixed(3) + ')');
             try {
               if (vsb.buffered.length) timelineBase = vsb.buffered.end(vsb.buffered.length - 1);
             } catch (e) {}

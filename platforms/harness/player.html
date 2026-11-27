@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>KissPlayer Demo</title>
 <!-- KISS_BEACON_META -->
+  <!-- KISS_AUTOSTART_META -->
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="player.css">
 </head>
@@ -72,7 +73,10 @@
            shape Prime Video uses, and it reads correctly from across a room
            in a way a thin marker on a continuous bar does not.
            Built by player.js from the mint's ad breaks. -->
-      <div id="bar">
+      <!-- data-nav so the bar takes focus like a control: left and right
+           seek only while it is focused, so moving along the button row no
+           longer jumps the video. -->
+      <div id="bar" data-nav tabindex="0" role="slider" aria-label="Seek">
         <div id="chunks"></div>
         <div id="knob"></div>
       </div>

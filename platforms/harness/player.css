@@ -135,6 +135,14 @@
   background: #2c333b;
 }
 
+/* The bar is a focus target now, because left and right seek only while it
+   is focused. It must therefore LOOK focused, or the viewer cannot tell why
+   the arrows sometimes seek and sometimes move along the buttons. */
+#bar:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px #3b9dff;
+}
+
 #pick-wrap { margin-bottom: 10px; }
 #pick .stream {
   display: block;

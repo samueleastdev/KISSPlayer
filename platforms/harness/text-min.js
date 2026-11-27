@@ -89,11 +89,13 @@
    * header on purpose, so that the track -- and the viewer's choice of it --
    * survives the break. Rebuilding the list per period makes the menu
    * flicker mid-ad and loses the selection. */
-  function Tracks(video, log) {
+  function Tracks(video, log, onChange) {
     this.video = video;
     this.log = log || function () {};
+    this.onChange = onChange || function () {};
     this.byLang = {};
     this.order = [];
+    this.selected = null;
   }
 
   Tracks.prototype.ensure = function (lang, label) {
@@ -128,7 +130,55 @@
     return added;
   };
 
-  /* One language shown, the rest hidden. `null` means off. */
+  /* Register a payload WITHOUT fetching it.
+   *
+   * Every language is declared so the menu is complete and stable across a
+   * period boundary - the subtitles contract requires that - but only the
+   * selected one is downloaded. Fetching all of them eagerly is what froze a
+   * 2017 Samsung for ~20s at the end of the preroll: six languages x 81 cues
+   * is six parallel XHRs competing with the content period's init and media
+   * segments for a very small connection pool, plus ~500 VTTCue
+   * constructions on the main thread, all at the exact moment the element
+   * needed data to keep playing.
+   *
+   * Keyed by period so the same payload is never fetched twice and a
+   * language selected mid-stream can still catch up on the periods it
+   * missed. */
+  Tracks.prototype.want = function (lang, key, url) {
+    var entry = this.byLang[lang];
+    if (!entry) return;
+    if (!entry.pending) entry.pending = {};
+    if (entry.pending[key] === undefined) entry.pending[key] = url;
+  };
+
+  /* Fetch whatever the selected language has not got yet. Safe to call
+     repeatedly: each payload is dropped from `pending` as it is requested. */
+  Tracks.prototype.loadSelected = function () {
+    var lang = this.selected;
+    if (!lang) return;                       /* off: download nothing */
+    var entry = this.byLang[lang];
+    if (!entry || !entry.pending) return;
+    var self = this, key;
+    for (key in entry.pending) {
+      if (!entry.pending.hasOwnProperty(key)) continue;
+      var url = entry.pending[key];
+      if (!url) continue;
+      entry.pending[key] = null;             /* claimed, so never twice */
+      (function (k, u) {
+        get(u, function (err, body) {
+          if (err) { self.log('WARN subtitle ' + lang + ': ' + err); return; }
+          var cues = parse(body);
+          if (!cues.length) return;          /* an ad period's empty VTT */
+          var n = self.add(lang, cues);
+          if (n) self.log('subtitles ' + lang + ': +' + n + ' cues from "' + k + '"');
+          self.onChange(self.list());
+        });
+      })(key, url);
+    }
+  };
+
+  /* One language shown, the rest hidden. `null` means off. Selecting a
+     language is also what triggers its download. */
   Tracks.prototype.select = function (lang) {
     var k;
     for (k in this.byLang) {
@@ -137,6 +187,7 @@
     }
     this.selected = lang || null;
     this.log('subtitles: ' + (lang ? lang : 'off'));
+    this.loadSelected();
   };
 
   Tracks.prototype.list = function () {

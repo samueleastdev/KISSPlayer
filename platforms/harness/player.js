@@ -210,6 +210,12 @@
     $('btn-subs').textContent = label;
   }
 
+  function subsLabel(list) {
+    var out = [], i;
+    for (i = 0; i < (list || []).length; i++) out.push(list[i].lang + ':' + list[i].cues);
+    return out.join(',');
+  }
+
   function cycleSubtitles() {
     if (!textTracks || !subLangs.length) { status('this stream carries no subtitles'); return; }
     subIndex = subIndex + 1 >= subLangs.length ? -1 : subIndex + 1;
@@ -220,6 +226,11 @@
   }
 
   /* ---- what is playing ---- */
+
+  function renditionLabel(r) {
+    if (!r) return '';
+    return [r.width, r.height, r.bandwidth, r.codecs, r.id].join('/');
+  }
 
   function renderRendition() {
     if (!rendition) { $('rendition').innerHTML = ''; return; }
@@ -301,8 +312,19 @@
       onLog: function (line) { report('play: ' + line); },
       onText: function (tracks) { textTracks = tracks; },
       onStat: function (st) {
-        if (st.rendition) { rendition = st.rendition; }
-        if (st.textTracks && st.textTracks.length !== subLangs.length) {
+        /* Drawn, not just stored. This was assigned and never rendered, so
+           the readout kept whatever it had at startup - which on a stream
+           that switches period reads as the wrong rendition for the rest of
+           the programme. */
+        if (st.rendition && renditionLabel(st.rendition) !== renditionLabel(rendition)) {
+          rendition = st.rendition;
+          renderRendition();
+        }
+        /* Compared by content, not by length. Lazy loading means the list
+           arrives complete and then fills in - all six languages at zero
+           cues, then cues for the one selected - so a length check alone
+           would leave the button saying nothing had loaded. */
+        if (st.textTracks && subsLabel(st.textTracks) !== subsLabel(subLangs)) {
           subLangs = st.textTracks;
           renderSubButton();
         }
@@ -437,6 +459,22 @@
     }
   }
 
+  /* What to do on load without anybody pressing anything. Three sources,
+     because no single one survives every target: the fragment (works in a
+     browser and in Vega's file:// URL), the query string, and a <meta> that
+     ./build.sh writes from KISS_START (the only one that survives Tizen,
+     which strips both halves of a URL off <content src>). */
+  function autostartDirective() {
+    var h = w.location.hash || '', q = w.location.search || '', tag;
+    if (h.length > 1) return h.slice(1);
+    if (q.length > 1) return q.slice(1);
+    try {
+      tag = d.querySelector('meta[name="kiss-autostart"]');
+      if (tag) return tag.getAttribute('content') || '';
+    } catch (e) {}
+    return '';
+  }
+
   /* ---- boot ---- */
 
   video = $('v');
@@ -447,15 +485,20 @@
   $('btn-subs').onclick = cycleSubtitles;
   $('btn-stop').onclick = function () { stop(); status('stopped'); };
 
-  /* D-pad, because this runs on a television. Left/right seek, OK toggles.
-     The remote's own play/pause keys are mapped where the engine exposes
-     them as standard keyCodes. */
+  /* D-pad, because this runs on a television. The remote's own play/pause
+     keys are mapped where the engine exposes them as standard keyCodes.
+     Left/right seek ONLY while the progress bar is focused. They used to
+     seek from anywhere, which meant moving along the button row jumped the
+     video - pressing right to reach Subtitles skipped ten seconds. On a
+     television left/right is how you move between controls first and
+     foremost; seeking is what the bar is for. */
   d.addEventListener('keydown', function (e) {
     var k = e.keyCode;
-    if (k === 37) { seekBy(-10); e.preventDefault(); }          /* left */
-    else if (k === 39) { seekBy(10); e.preventDefault(); }      /* right */
+    var onBar = d.activeElement === $('bar');
+    if (k === 37 && onBar) { seekBy(-10); e.preventDefault(); }          /* left */
+    else if (k === 39 && onBar) { seekBy(10); e.preventDefault(); }      /* right */
     else if (k === 32 || k === 415 || k === 19) { togglePlay(); e.preventDefault(); } /* space, play, pause */
-    else if (k === 413) { stop(); e.preventDefault(); }         /* stop */
+    else if (k === 413) { stop(); e.preventDefault(); }                  /* stop */
   }, false);
 
   setInterval(tick, 250);
@@ -475,9 +518,12 @@
    * bundled page does not reliably do.
    *
    * Deliberately the id, not an index: the list is filtered per stack, so
-   * position 2 is a different title depending on what the client can play. */
+   * position 2 is a different title depending on what the client can play.
+   *
+   * Accepted in the query string too, because Tizen drops the fragment from
+   * <content src> in config.xml and only the query survives there. */
   (function autostart() {
-    var m = /(?:^|[#&])play=([^&]+)/.exec(w.location.hash || '');
+    var m = /(?:^|[&])play=([^&]+)/.exec(autostartDirective());
     if (!m) return;
     var want = decodeURIComponent(m[1]), entries = demoItems(), i;
     for (i = 0; i < entries.length; i++) {

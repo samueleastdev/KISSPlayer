@@ -39,7 +39,7 @@ harness is for, not in needing new code.
 
 ```
 [x] LG webOS                  2016 onward   Widevine, PlayReady
-[ ] Samsung Tizen             2016 onward   Widevine, PlayReady *
+[x] Samsung Tizen             2017 set measured; Widevine and PlayReady both real *
 [ ] Hisense VIDAA             VIDAA U2 onward
 [ ] Panasonic My Home Screen  and the newer Fire TV sets
 [ ] Philips Saphi
@@ -286,7 +286,7 @@ how interesting it is.
 |---|---|---|---|
 | LG webOS | `mse` | — | **done** |
 | Apple TV | `avplayer` | — | **done** |
-| Samsung Tizen 2016 | `mse` | nothing new — `./build.sh tizen run` already exists | an afternoon, mostly pairing |
+| Samsung Tizen 2017 | `mse` | — | **done**, measured 2026-11-27 |
 | Hisense VIDAA | `mse` | nothing new — `./build.sh vidaa` prints a URL for the TV browser | an hour |
 | JVC (Vestel) | `mse` | same browser target | an hour |
 | iPhone | `mse` | same, over the LAN. Tests Managed Media Source on iOS 17+ | an hour |
@@ -300,26 +300,78 @@ Six of those eleven need **no new code at all** — they are MSE browsers and
 the harness already runs on them. That is the argument for having done the
 contract work first.
 
-### Tizen, attempted 2026-11-27
+### Tizen, done 2026-11-27
 
-`sdb connect 192.168.8.170:26101` → `failed to connect to remote target`. The
-set is off, or on a new DHCP lease. Not chased further: it needs the
-television physically, because Developer Mode has to be on and this machine's
-address has to be in its dialog, and that lapses every ~50 hours. The tooling
-is installed and the target works; this is a five-minute job in front of the TV.
+A UE40MU6100, Tizen 3.0, Chromium 47 behind a Safari user-agent string.
+Report: [`reports/20261127-230134-tizen.json`](reports/20261127-230134-tizen.json).
+
+It was not off and the certificate was not wrong. Two things cost the time,
+both worth knowing before anyone repeats them.
+
+**The set had moved.** `sdb connect 192.168.8.170` failed because the lease had
+changed; a scan of the subnet for port 26101 found it on `.209` in a few
+seconds. Scan for the port rather than trusting a remembered address.
+
+**`tizen install` fails silently on a space in the package name.** The widget
+was called "KissPlayer Probe", so the package was `KissPlayer Probe.wgt`. The
+CLI transfers it, never starts the install, and prints only:
+
+```
+Transferred the package: .../KissPlayer Probe.wgt -> /home/owner/share/tmp/...
+Installing the package...
+--------------------
+Platform log view
+--------------------
+
+Failed to install Tizen application.
+```
+
+An empty platform log. No certificate error, no DUID complaint, no [118].
+Every signing profile on this machine failed identically, which is what sent
+the investigation at the certificate. What settled it was Audibase installing
+on the same television, same DUID, same `devportal` profile, differing only in
+having a one-word name. Every app display name in this repo is now
+`KissPlayer`, with no space.
+
+**What it does.** DASH and HLS both present. H.264 to high 4K and HEVC main
+and main10; **no VP9 and no AV1**, which is the real difference from the newer
+browser targets. Widevine and PlayReady both produce a CDM — `cdmCreated:
+true` for both, so unlike Vega this set genuinely decrypts, and the OTNet SSAI
+title plays with Widevine, six subtitle languages and a clean jump across the
+preroll boundary. `changeType` is absent, so a codec switch mid-SourceBuffer
+is not available here. FairPlay is correctly refused, which is worth noting
+next to the LG in this office, where asking with `cenc` init data wrongly
+resolves it.
+
+**One open report.** A viewer counts roughly fifteen seconds of still picture
+between the end of the preroll and the start of the content, reproducibly.
+Everything measurable says the transition is fine: the content period and its
+licence are in place well before the boundary (sequence 31–36 against a
+boundary at 41), 60s is buffered past it, the 104ms hole is jumped in ~750ms,
+and the preroll's tracks end at video 79.000 / audio 79.059 against a declared
+79.104 — so neither track is short and the stitch is not the suspect. The
+missing instrument is the picture itself: `requestVideoFrameCallback` is
+Chrome 83 and later, so on Chromium 47 a frozen picture cannot be observed
+from JavaScript at all. The remaining hypothesis is the set's decoder
+reconfiguring across a new init segment and a new key, which would be a
+platform cost rather than a bug here, but it is a hypothesis and is recorded
+as one.
 
 ## What to do next, in order of what it teaches
 
-1. **Samsung Tizen** — the other half of the TV duopoly, already has a
-   `build.sh` target, and `compatibility.md` §5 carries three unverified Tizen
-   hypotheses waiting on it.
-2. **An ExoPlayer probe** — unlocks Android TV, Google TV, Fire TV, Chromecast,
+1. **An ExoPlayer probe** — unlocks Android TV, Google TV, Fire TV, Chromecast,
    Shield and the Android boxes in one go. The biggest single return on the
    list.
-3. **Safari on macOS and iPadOS** — cheapest of all, no hardware to source,
+2. **Safari on macOS and iPadOS** — cheapest of all, no hardware to source,
    and both rows in `compatibility.md` §4 are still marked Theoretical.
-4. **One of the long-tail browser OSes** — Vestel or Foxxum — to find out
+3. **One of the long-tail browser OSes** — Vestel or Foxxum — to find out
    whether "they are all just MSE browsers" survives contact.
-5. **A Vega React Native client**, once ExoPlayer has settled how a native
+4. **A Vega React Native client**, once ExoPlayer has settled how a native
    stack is shaped. It is the only route to DRM and SSAI on Vega, and the
    loaders should port rather than be rewritten — see the Vega section above.
+5. **An instrument for a frozen picture on an old engine.** The open Tizen
+   report above is unresolved only because `requestVideoFrameCallback` does
+   not exist before Chrome 83, so on a 2017 Samsung and a 2016 LG the one
+   thing the viewer is complaining about cannot be measured. Without it, every
+   "it froze" on those sets is argued from the clock, which is exactly the
+   mistake that produced two wrong diagnoses on 2026-11-27.

@@ -1,6 +1,6 @@
 {
   "schema": "kiss-probe/2",
-  "generatedAt": "2026-11-27T21:57:52.934Z",
+  "generatedAt": "2026-11-27T23:09:12.623Z",
   "note": "KissPlayer device probe. Contains no credentials, licence payloads or URL query strings. Safe to attach to a public issue.",
   "device": {
     "platform": "vega",
@@ -129,6 +129,7 @@
       {
         "system": "com.widevine.alpha",
         "supported": false,
+        "cdmCreated": false,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,
@@ -137,6 +138,7 @@
       {
         "system": "com.microsoft.playready",
         "supported": false,
+        "cdmCreated": false,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,
@@ -145,6 +147,7 @@
       {
         "system": "com.microsoft.playready.recommendation",
         "supported": false,
+        "cdmCreated": false,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,
@@ -153,6 +156,7 @@
       {
         "system": "com.apple.fps",
         "supported": false,
+        "cdmCreated": null,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,
@@ -161,6 +165,7 @@
       {
         "system": "com.apple.fps.1_0",
         "supported": false,
+        "cdmCreated": null,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,
@@ -169,6 +174,7 @@
       {
         "system": "org.w3.clearkey",
         "supported": false,
+        "cdmCreated": false,
         "schemes": null,
         "trustworthy": null,
         "robustness": null,

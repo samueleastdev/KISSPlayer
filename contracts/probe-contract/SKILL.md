@@ -169,7 +169,10 @@ This is not defensive coding, it is a measured device. On Amazon Vega
 prints `requestMediaKeySystemAccess result=1` and offers hardware robustness —
 and then rejects `createMediaKeys()` with `NotSupportedError` for all 32
 combinations tried. `org.w3.clearkey` fails the same way, which is the proof:
-that WebView has an EME interface and no CDM behind it. On Vega the real
+that WebView has an EME interface and no CDM behind it. Re-measured on the
+aarch64 package after finding that `uname -m` on that device reports `armv7l`
+and lies — identical result, so an architecture mismatch is ruled out rather
+than assumed away. On Vega the real
 implementation is a polyfill in the React Native layer, unreachable from a page.
 
 Before the second call, the report for that device read `supported: true,

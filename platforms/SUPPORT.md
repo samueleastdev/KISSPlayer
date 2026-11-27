@@ -179,11 +179,31 @@ be asked" is not "asked, and no".
 ## Vega is a third kind of target, and it breaks both assumptions
 
 Measured on a Fire TV Stick, Kepler 2.1, `AFTCA002`, 2026-11-27.
-Report: [`reports/20261127-213500-vega-AFTCA002.json`](reports/20261127-213500-vega-AFTCA002.json).
+Report: [`reports/20261127-232900-vega-AFTCA002.json`](reports/20261127-232900-vega-AFTCA002.json).
 
 Vega is not Fire OS and not a browser. It is OpenEmbedded Linux running React
 Native, and a packaged app can host a Chromium WebView — so the harness runs
 there unchanged. Two findings make it unlike every other target.
+
+### Install the aarch64 package, and do not ask the device which it is
+
+A build emits `armv7`, `aarch64` and `x86_64`. A Fire TV stick is **aarch64**;
+`x86_64` is the virtual device. Two sources say otherwise and both are wrong:
+
+- **`uname -m` on the stick reports `armv7l`.** Trusting it installs the armv7
+  package, which **loads and runs**, so nothing appears to be wrong.
+- **Amazon's own "Build an app" page** calls armv7 the Fire TV Stick and
+  aarch64 the virtual device, which is backwards.
+
+The Appstore settles it: an aarch64 `.vpkg` pre-selects all three Vega devices
+there are — `AFTCA002`, `AFTCL001`, `AFTCR001`. Audibase's `tv/vega` reached
+the same conclusion and hardcodes aarch64 for the same reason.
+
+This mattered here because the no-CDM finding below was first measured on an
+armv7 package, where an architecture mismatch was a live alternative
+explanation. It was then re-measured on aarch64, on the same device, with
+identical results — so the finding stands, and that is why it is worth saying
+which build it was taken on.
 
 ### It refuses cleartext http, so it cannot be a served target
 
@@ -224,7 +244,8 @@ access.createMediaKeys()                            -> NotSupportedError
 Eight configurations per key system — bare, with audio, `persistentState:
 'required'`, `SW_SECURE_CRYPTO`, `SW_SECURE_DECODE`, `HW_SECURE_ALL`, PlayReady
 `3000` and `2000` — across `com.widevine.alpha`, `com.microsoft.playready`,
-`.recommendation` and `.hardware`. **Every one failed at `createMediaKeys`.**
+`.recommendation` and `.hardware`. **Every one failed at `createMediaKeys`**,
+on the armv7 package and again on the aarch64 one that ships.
 So does `org.w3.clearkey`, which is the tell: there is no CDM in that WebView
 at all. The three manifest entries the Vega docs require for DRM
 (`com.amazon.drm.key`, `com.amazon.drm.crypto`, and the `file-sharing`

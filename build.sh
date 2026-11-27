@@ -723,21 +723,26 @@ EOF
     echo -e "${YELLOW}Building the Vega package...${NC}"
     ( cd "$out" && npx react-native build-vega --build-type Release ) 2>&1 | tail -6
 
-    # Pick the package for the DEVICE's architecture. The build emits armv7,
-    # aarch64 and x86_64 side by side and an unfiltered find returned x86_64
-    # first, which is not what a Fire TV stick is: `uname -m` on this one says
-    # armv7l. It installed and launched anyway, so this was silent.
+    # aarch64, and do NOT ask the device.
+    #
+    # A build emits armv7, aarch64 and x86_64. A Fire TV stick is aarch64 and
+    # x86_64 is the virtual device. Two sources lie about this:
+    #
+    #   - `uname -m` on the stick reports `armv7l`. Trusting it installed the
+    #     armv7 package, which LOADS AND RUNS - so nothing looks wrong - and
+    #     that is what produced the "Vega has no CDM" finding here:
+    #     createMediaKeys() rejected for every key system, including
+    #     clearkey, on an architecture mismatch rather than a missing CDM.
+    #   - Amazon's own "Build an app" page calls armv7 the Fire TV Stick and
+    #     aarch64 the virtual device. It has it backwards.
+    #
+    # Settled by the Appstore: an aarch64 .vpkg pre-selects all three Vega
+    # devices - AFTCA002, AFTCL001, AFTCR001 - and aarch64 is what runs on the
+    # AFTCA002 in this office. Same conclusion as Audibase's tv/vega, which
+    # also hardcodes it.
     local arch pkg
-    arch=$(kepler device run-cmd --command 'uname -m' 2>/dev/null \
-             | tr -d '\r' | grep -oE 'armv7|aarch64|x86_64' | head -1)
-    case "$arch" in
-        armv7l|armv7) arch=armv7 ;;
-        aarch64|arm64) arch=aarch64 ;;
-        x86_64) arch=x86_64 ;;
-        *) echo -e "${YELLOW}Could not read the device architecture; using armv7.${NC}"
-           arch=armv7 ;;
-    esac
-    echo -e "${DIM}  device architecture: ${arch}${NC}"
+    arch="${KISS_VEGA_ARCH:-aarch64}"
+    echo -e "${DIM}  installing the ${arch} package${NC}"
     pkg=$(find "$out/build/${arch}-release" -name "*.vpkg" 2>/dev/null | head -1)
     [ -n "$pkg" ] || pkg=$(find "$out" -name "*${arch}*.vpkg" 2>/dev/null | head -1)
     [ -n "$pkg" ] || { echo -e "${RED}No .vpkg produced.${NC}"; return 1; }

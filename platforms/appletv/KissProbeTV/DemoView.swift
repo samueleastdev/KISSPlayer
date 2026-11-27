@@ -53,6 +53,7 @@ struct DemoView: View {
                         Button(model.paused ? "Play" : "Pause") { model.togglePlay() }
                         Button("« 10s") { model.seek(-10) }
                         Button("10s »") { model.seek(10) }
+                        Button(model.subtitleLabel) { model.cycleSubtitles() }
                         Button("Stop") { model.stop() }
                     }
 
@@ -62,6 +63,11 @@ struct DemoView: View {
                                 Button(item.title) { model.play(item) }
                             }
                         }
+                    }
+
+                    if !model.renditionLine.isEmpty {
+                        Text(model.renditionLine)
+                            .font(.footnote).foregroundStyle(.tertiary)
                     }
 
                     Text(model.status)
@@ -179,6 +185,8 @@ final class DemoModel: ObservableObject {
     @Published var position: Double = 0
     @Published var duration: Double = 0
     @Published var paused = true
+    @Published var subtitleLabel = "Subtitles: off"
+    @Published var renditionLine = ""
 
     /// Every status change also goes to the beacon. A television has no
     /// console, and a demo that fails silently on a device in another room
@@ -335,6 +343,8 @@ final class DemoModel: ObservableObject {
         paused = false
         status = title ?? "playing"
 
+        loadSubtitles(item)
+
         timeObserver = p.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 4), queue: .main
         ) { [weak self] t in
@@ -347,6 +357,7 @@ final class DemoModel: ObservableObject {
             }
             self.paused = p.timeControlStatus != .playing
             self.noteAdBoundary()
+            self.refreshRendition(p)
             self.heartbeat(p)
         }
         p.play()
@@ -355,6 +366,89 @@ final class DemoModel: ObservableObject {
     /// Split the timeline into the blocks it is actually made of: the ad
     /// breaks, and the content between them. With no breaks it collapses to
     /// a single block and the bar looks ordinary.
+    // MARK: subtitles
+    //
+    // AVFoundation does the hard part. There is no VTT to parse and no
+    // timing rule to get wrong here: the cues ride in the HLS rendition and
+    // AVPlayer places them. All this does is discovery and selection, which
+    // is the half contracts/subtitles says every client must have.
+
+    private var legibleGroup: AVMediaSelectionGroup?
+    private var legibleOptions: [AVMediaSelectionOption] = []
+    private var subIndex = -1
+
+    private func loadSubtitles(_ item: AVPlayerItem) {
+        Task { @MainActor in
+            // Wait for the item before asking. Media selection groups are not
+            // populated until the asset has loaded, and on a protected asset
+            // that is after the content key lands — querying at attach time
+            // silently returns nothing, which reads as "this title has no
+            // subtitles" rather than "ask again in a moment".
+            for _ in 0..<40 where item.status != .readyToPlay {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
+                  !group.options.isEmpty else {
+                self.legibleOptions = []
+                self.subtitleLabel = "Subtitles: none"
+                Beacon.log("demo: no legible media selection group on this asset")
+                return
+            }
+            self.legibleGroup = group
+            // Forced-only options are not a viewer choice; they are burned
+            // in by policy. Filtering them keeps the cycle honest.
+            self.legibleOptions = group.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+            self.subIndex = -1
+            self.subtitleLabel = self.legibleOptions.isEmpty ? "Subtitles: none" : "Subtitles: off"
+            Beacon.log("demo: \(self.legibleOptions.count) subtitle track(s): "
+                       + self.legibleOptions.compactMap { $0.locale?.identifier }.joined(separator: ","))
+        }
+    }
+
+    /// Cycle off -> each language -> off, the same gesture as the web demo.
+    /// A cycle rather than a menu because this is driven by a remote from
+    /// across a room.
+    func cycleSubtitles() {
+        guard let item = player?.currentItem, let group = legibleGroup,
+              !legibleOptions.isEmpty else {
+            status = "this stream carries no subtitles"
+            return
+        }
+        subIndex = subIndex + 1 >= legibleOptions.count ? -1 : subIndex + 1
+        if subIndex < 0 {
+            item.select(nil, in: group)
+            subtitleLabel = "Subtitles: off"
+            status = "subtitles off"
+        } else {
+            let option = legibleOptions[subIndex]
+            item.select(option, in: group)
+            let name = option.locale?.identifier ?? option.displayName
+            subtitleLabel = "Subtitles: \(name)"
+            status = "subtitles: \(name)"
+        }
+    }
+
+    // MARK: what is playing
+    //
+    // AVPlayer picks the rendition itself, so unlike the web client this is
+    // a report of ABR's choice rather than of ours. Taken from the access
+    // log, which is the only place the real answer lives.
+    private func refreshRendition(_ p: AVPlayer) {
+        guard let event = p.currentItem?.accessLog()?.events.last else { return }
+        var bits: [String] = []
+        if event.indicatedBitrate > 0 {
+            bits.append("\(Int(event.indicatedBitrate / 1000)) kbps")
+        }
+        if event.observedBitrate > 0 {
+            bits.append("observed \(Int(event.observedBitrate / 1000)) kbps")
+        }
+        let subs = legibleOptions.isEmpty ? "no subtitles"
+                                          : "\(legibleOptions.count) subtitle track(s)"
+        bits.append(subs)
+        bits.append("chosen by AVPlayer")
+        renditionLine = bits.joined(separator: "  ·  ")
+    }
+
     /// A line every ten seconds saying where the playhead is and what the
     /// player thinks it is doing. On a television in another room this is the
     /// difference between "it is playing" and "it has been frozen for three
@@ -441,6 +535,11 @@ final class DemoModel: ObservableObject {
         keyLoader = nil
         blocks = []
         adBreaks = []
+        legibleGroup = nil
+        legibleOptions = []
+        subIndex = -1
+        subtitleLabel = "Subtitles: off"
+        renditionLine = ""
         position = 0
         duration = 0
         paused = true

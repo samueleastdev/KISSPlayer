@@ -18,6 +18,7 @@
   'use strict';
 
   var video, dispose = null, adBreaks = [], duration = 0;
+  var textTracks = null, subLangs = [], subIndex = -1, rendition = null;
   var chunks = [], chunkEls = [];
   var currentAd = null;
 
@@ -186,6 +187,44 @@
     $('btn-play').textContent = video.paused ? 'Play' : 'Pause';
     drawBar(t);
     drawAdBadge(t);
+    renderRendition();
+  }
+
+  /* ---- subtitles ----
+   *
+   * Cycle off -> each language -> off. A cycle rather than a menu because
+   * this is driven by a D-pad from across a room, and a list that needs
+   * navigating is worse than a button that needs pressing twice.
+   *
+   * The track set is owned by the loader and persists across periods, so a
+   * choice survives an ad break. See contracts/subtitles. */
+  function renderSubButton() {
+    var label = 'Subtitles: off';
+    if (subIndex >= 0 && subLangs[subIndex]) label = 'Subtitles: ' + subLangs[subIndex].lang;
+    else if (!subLangs.length) label = 'Subtitles: none';
+    $('btn-subs').textContent = label;
+  }
+
+  function cycleSubtitles() {
+    if (!textTracks || !subLangs.length) { status('this stream carries no subtitles'); return; }
+    subIndex = subIndex + 1 >= subLangs.length ? -1 : subIndex + 1;
+    var lang = subIndex >= 0 ? subLangs[subIndex].lang : null;
+    textTracks.select(lang);
+    renderSubButton();
+    status(lang ? 'subtitles: ' + lang : 'subtitles off');
+  }
+
+  /* ---- what is playing ---- */
+
+  function renderRendition() {
+    if (!rendition) { $('rendition').innerHTML = ''; return; }
+    var bits = [];
+    if (rendition.width && rendition.height) bits.push(rendition.width + '\u00d7' + rendition.height);
+    if (rendition.bandwidth) bits.push(Math.round(rendition.bandwidth / 1000) + ' kbps');
+    if (rendition.codecs) bits.push(rendition.codecs);
+    var subs = subLangs.length ? subLangs.length + ' subtitle track(s)' : 'no subtitles';
+    $('rendition').innerHTML = '<span class="on">' + esc(bits.join('  \u00b7  ')) + '</span>' +
+      '  \u00b7  ' + esc(subs) + '  \u00b7  <span class="on">lowest rendition by design</span>';
   }
 
   /* ---- seeking, honestly bounded ---- */
@@ -238,6 +277,8 @@
     if (dispose) { try { dispose(); } catch (e) {} dispose = null; }
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
     adBreaks = []; duration = 0; currentAd = null;
+    textTracks = null; subLangs = []; subIndex = -1; rendition = null;
+    renderSubButton();
     renderChunks();
     $('ad-badge').hidden = true;
     tick();
@@ -253,7 +294,13 @@
       behindSeconds: 30,
       maxSegmentsPerPeriod: 400,
       onLog: function (line) { report('play: ' + line); },
+      onText: function (tracks) { textTracks = tracks; },
       onStat: function (st) {
+        if (st.rendition) { rendition = st.rendition; }
+        if (st.textTracks && st.textTracks.length !== subLangs.length) {
+          subLangs = st.textTracks;
+          renderSubButton();
+        }
         if (st.timelineDuration && st.timelineDuration !== duration) {
           duration = st.timelineDuration;
           renderChunks();
@@ -384,6 +431,7 @@
   $('btn-play').onclick = togglePlay;
   $('btn-back').onclick = function () { seekBy(-10); };
   $('btn-fwd').onclick = function () { seekBy(10); };
+  $('btn-subs').onclick = cycleSubtitles;
   $('btn-stop').onclick = function () { stop(); status('stopped'); };
 
   /* D-pad, because this runs on a television. Left/right seek, OK toggles.

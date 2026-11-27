@@ -9,6 +9,8 @@ afterwards. Never just change the code.**
 | [client-parity](client-parity/SKILL.md) | What the product does, and which clients do it. Gated |
 | [playback-negotiation](playback-negotiation/SKILL.md) | Which protocol a client asks for and which key system it wires up |
 | [demo-layout](demo-layout/SKILL.md) | The demo surface, so the difference you notice is the device and not the app |
+| [subtitles](subtitles/SKILL.md) | Text tracks, and the timing rule that is the inverse of audio and video |
+| [thumbnail-scrubbing](thumbnail-scrubbing/SKILL.md) | Preview frames while scrubbing, and the time base they are indexed by |
 
 ## Why these exist as prose
 
@@ -30,6 +32,9 @@ answer on one platform while the others stay right:
   from committing a session token to a public repository.
 - A FairPlay CKC comes back raw from one server and base64 from another, and
   the difference is invisible until playback silently fails.
+- Subtitle cues arrive pre-shifted and must **not** be offset; thumbnail
+  frames arrive unshifted and **must** be. Two time bases, opposite rules,
+  and both fail by a growing amount rather than at once.
 
 ## Clients
 
@@ -50,6 +55,8 @@ and documents drift.
 | Capability coverage per client | client-parity | `./build.sh parity` |
 | Protocol and key-system pairing | playback-negotiation | **nothing yet** |
 | Demo layout | demo-layout | **nothing yet** |
+| Subtitle presence per client | subtitles | `./build.sh parity` (presence only, not timing) |
+| Thumbnail time-base conversion | thumbnail-scrubbing | **nothing yet, and nothing implements it** |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

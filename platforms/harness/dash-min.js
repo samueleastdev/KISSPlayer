@@ -144,6 +144,10 @@
       start: dur(attr(pEl, 'start', null)),
       duration: dur(attr(pEl, 'duration', null)),
       video: null, audio: null,
+      /* One entry per language. Carries a url and nothing else: the payload
+         is already at absolute presentation time, so there is no offset to
+         record. See contracts/subtitles. */
+      text: [],
       adMarkers: []
     };
 
@@ -157,6 +161,29 @@
       var as = sets[i];
       var asBase = resolve(pBase, baseUrlIn(as) || '');
       var ct = (attr(as, 'contentType', '') || attr(as, 'mimeType', '')).toLowerCase();
+
+      /* Text first and separately. A VTT AdaptationSet has no bandwidth, so
+         the "lowest bitrate wins" loop below cannot rank it, and it needs no
+         SegmentTemplate either: the whole cue list is one file. */
+      if (ct.indexOf('text') >= 0 || ct.indexOf('vtt') >= 0) {
+        var treps = kids(as, 'Representation'), ti, turl = null;
+        for (ti = 0; ti < treps.length && !turl; ti++) {
+          var tb = baseUrlIn(treps[ti]);
+          if (tb) turl = /^(https?:|data:)/i.test(tb) ? tb : resolve(asBase, tb);
+        }
+        if (!turl) {
+          var ab = baseUrlIn(as);
+          if (ab) turl = /^(https?:|data:)/i.test(ab) ? ab : resolve(asBase, ab);
+        }
+        if (turl) {
+          period.text.push({
+            lang: attr(as, 'lang', attr(as, 'id', 'und')),
+            mime: attr(as, 'mimeType', 'text/vtt'),
+            url: turl
+          });
+        }
+        continue;
+      }
       var inband = kids(as, 'InbandEventStream');
       var k;
       for (k = 0; k < inband.length; k++) {
@@ -550,6 +577,7 @@
       }
 
       withKeys(function () {
+      var textTracks = w.KissText ? new w.KissText.Tracks(video, log) : null;
       var mode = opts.timeline === 'real' ? 'real' : 'compact';
 
       /* Total presentation length, from the periods themselves. Needed by
@@ -603,6 +631,8 @@
       video.addEventListener('canplay', onPlayable, false);
 
       var stopGapWatch = gapJumper(video, stat, log);
+
+      if (opts.onText && textTracks) opts.onText(textTracks);
 
       opts.onDispose && opts.onDispose(function () {
         cancelled = true;
@@ -849,6 +879,46 @@
            * Interleaving by segment index keeps both buffers growing
            * together, which is what makes the element ready, and is what a
            * real player does anyway. */
+          /* Subtitles, fetched alongside the media and never offset.
+             Independent of the SourceBuffer flow: a VTT is one file, there is
+             no append queue to serialise against, and a text failure must not
+             stop playback. See contracts/subtitles. */
+          if (textTracks && period.text && period.text.length) {
+            (function (list) {
+              var ti;
+              for (ti = 0; ti < list.length; ti++) {
+                (function (t) {
+                  var entry = textTracks.ensure(t.lang, t.lang);
+                  if (!entry) return;
+                  w.KissText.get(t.url, function (err, body) {
+                    if (cancelled || err) {
+                      if (err) log('WARN subtitle ' + t.lang + ': ' + err);
+                      return;
+                    }
+                    var cues = w.KissText.parse(body);
+                    if (!cues.length) return;   /* an ad period's empty VTT */
+                    var n = textTracks.add(t.lang, cues);
+                    if (n) log('subtitles ' + t.lang + ': +' + n + ' cues from "' + period.id + '"');
+                    stat.textTracks = textTracks.list();
+                    onStat(stat);
+                  });
+                })(list[ti]);
+              }
+            })(period.text);
+          }
+
+          /* Which rendition is actually playing. The loader picks the lowest
+             bitrate on purpose, and a demo that does not say so invites
+             someone to judge the picture quality of a deliberate choice. */
+          stat.rendition = {
+            id: period.video.id,
+            width: period.video.width || null,
+            height: period.video.height || null,
+            bandwidth: period.video.bandwidth || null,
+            codecs: period.video.codecs || null,
+            of: period.video.repCount || null
+          };
+
           var ctx = [], k;
           for (k = 0; k < tracks.length; k++) {
             var tr = tracks[k];

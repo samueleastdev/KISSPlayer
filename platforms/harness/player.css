@@ -166,3 +166,14 @@
   #v { max-height: 40vh; }
   #buttons button, #buttons a { font-size: 17px; padding: 9px 12px; }
 }
+
+/* What is actually playing. The loader picks the lowest rendition on
+   purpose, and a demo that does not say so invites someone to judge a
+   deliberate choice as bad picture quality. */
+#rendition {
+  font-size: 16px;
+  color: #6f7b87;
+  margin-bottom: 4px;
+  min-height: 20px;
+}
+#rendition .on { color: #9aa3ad; }

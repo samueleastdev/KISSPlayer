@@ -65,7 +65,7 @@ server already makes from strictly more information. See
 
 ## The layout
 
-Four things, in this order down the screen:
+Five things, in this order down the screen:
 
 ```
 ┌─────────────────────────────────────────────┐
@@ -79,7 +79,9 @@ Four things, in this order down the screen:
 │ ▓▓▓▓▓▓░░ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓      │   segmented timeline
 │ 1:18                                   9:02 │
 ├─────────────────────────────────────────────┤
-│ [Pause] [« 10s] [10s »] [Stop]              │   controls
+│ [Pause] [« 10s] [10s »] [Subtitles] [Stop]  │   controls
+├─────────────────────────────────────────────┤
+│ 640×360 · 567 kbps · 6 subtitle tracks      │   what is playing
 ├─────────────────────────────────────────────┤
 │ item · item · item                          │   the catalogue
 └─────────────────────────────────────────────┘
@@ -131,6 +133,34 @@ no pointer: left/right seek, OK toggles play.
 
 **Button state changes on press, not on the next tick.** On a television a
 control that does not respond instantly reads as a dropped keypress.
+
+### Subtitles
+
+A single **cycle** control — off, then each language, then off again — not a
+menu. This is driven by a D-pad from across a room, and a list that needs
+navigating is worse than a button pressed twice. Label it with the current
+state (`Subtitles: es`), never an icon alone.
+
+When cues appear is governed by [subtitles](../subtitles/SKILL.md), and one
+of its rules bites here: the viewer's choice must survive an ad break.
+
+### What is playing
+
+One line under the controls: resolution, bitrate, how many subtitle tracks,
+and **who chose the rendition**.
+
+That last part matters more than it sounds. The `mse` harness deliberately
+picks the lowest rendition and says `lowest rendition by design`; AVPlayer
+picks its own and says `chosen by AVPlayer`. Without it, someone judges a
+deliberate choice as bad picture quality — the most likely wrong conclusion
+to draw from a demo.
+
+### Thumbnails while scrubbing
+
+Not implemented in any client yet. When it is, the time-base conversion in
+[thumbnail-scrubbing](../thumbnail-scrubbing/SKILL.md) is not optional: a BIF
+is indexed by source time while the playhead is in stitched time, and over an
+ad break the correct preview is none at all.
 
 ### Seeking, honestly bounded
 

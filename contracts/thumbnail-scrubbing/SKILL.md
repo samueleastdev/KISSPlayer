@@ -1,0 +1,98 @@
+---
+name: thumbnail-scrubbing
+description: >
+  How every client shows preview thumbnails while scrubbing, and the time-base
+  conversion that makes them right under SSAI. Read this before touching a BIF
+  file, a thumbnail strip, a scrub preview, resources.bif, getContentTime, or
+  any seek-bar hover. Also read it when a preview shows the wrong frame, when
+  previews drift further out the longer a programme runs, or when scrubbing
+  over an ad shows a frame from the film.
+---
+
+# Thumbnail scrubbing
+
+> **A BIF is indexed by source content time. The playhead is in stitched
+> presentation time. Those are different numbers the moment an ad is
+> inserted, and a client converts between them before every lookup. Over an
+> ad break there is no frame to show, and showing none is the correct
+> answer.**
+
+## The two time bases
+
+| | Counts | Where it comes from |
+|---|---|---|
+| **Source time** | the programme without ads | the BIF index, the original asset |
+| **Stitched time** | what the playhead reads | the manifest the client is playing |
+
+Scrubbing to `3:00` on a stitched stream with a 79s preroll is source time
+`1:41`. Look the playhead value up in the BIF and you get a frame nearly a
+minute and a half late — and the error grows at every break, so it looks fine
+at the start of a programme and obviously broken near the end.
+
+```
+stitched -> source:  subtract the duration of every ad break that starts
+                     at or before this point
+inside a break:      there is no source frame. Show nothing.
+```
+
+## Corollaries
+
+- **Never index a BIF with the playhead value.** Convert first. This is the
+  same class of mistake as applying a period offset to a subtitle cue, in the
+  opposite direction: text arrives pre-shifted and must not be shifted again,
+  thumbnails arrive unshifted and must be.
+- **Never show a frame while scrubbing over an ad.** A thumbnail from the
+  feature during a break is worse than a blank, because it tells the viewer
+  the ad is skippable when it is not.
+- **Never fetch the whole BIF to show one frame** on a constrained device. It
+  is an indexed format; read the index, then the frame.
+- **Never assume a BIF exists.** `resources.bif` is absent on some titles.
+  A seek bar with no previews is fine; a seek bar that errors is not.
+
+## Where it comes from
+
+The mint returns it alongside the manifest:
+
+```jsonc
+"resources": {
+  "poster":   "…/master.jpg",
+  "bif":      "…/master.bif",
+  "waveform": "…/waveform.json"
+}
+```
+
+All three are keyed by **source** time. The poster is a single frame so the
+distinction does not bite; the BIF and the waveform are both indexed and both
+need the conversion.
+
+## The format, briefly
+
+BIF is a flat index followed by JPEG frames. Header gives a magic number, a
+version, the frame count and the interval between frames in milliseconds.
+Then `count + 1` index entries of `(timestamp, absolute offset)`, and the
+frames themselves. Finding frame *n* is two reads and no parsing of anything
+else — which is why it is worth doing properly rather than pulling the lot
+into memory on a television.
+
+## Why the naive version fails
+
+The obvious implementation hands the hover position straight to the BIF
+lookup, because on a stream without ads those two numbers are identical. It
+is correct in development, correct on every clear test asset, and wrong on
+every stitched one — and wrong by an amount that grows, so the first report
+will be "the thumbnails are a bit off near the end", which sounds like a
+rounding bug rather than a missing conversion.
+
+OTNet's own player routes every hover through its ad-break manager for
+exactly this reason, and that is where the rule comes from.
+
+## Enforcement
+
+**Nothing is gated, and this is not yet implemented in any client here.**
+`./build.sh parity` will flag it as missing the moment `demo.thumbnails` is
+added to the capability list, which is the point at which someone has decided
+to build it.
+
+The gate worth having is arithmetic, not visual: given a break list and a
+stitched position, assert the converted source position. That is a pure
+function and both clients can run the same cases against it.

@@ -1,0 +1,119 @@
+---
+name: subtitles
+description: >
+  How every client discovers, selects and renders text tracks, and the one
+  rule that is the opposite of what audio and video do. Read this before
+  touching a TextTrack, VTTCue, addTextTrack, AVMediaSelectionGroup,
+  legibleMediaSelectionGroup, a text AdaptationSet, a WEBVTT parser, or
+  anything named subs. Also read it when subtitles appear at the wrong time,
+  drift further out as a stream goes on, vanish during an ad break, or show
+  on one platform and not another.
+---
+
+# Subtitles
+
+> **Text cues arrive in absolute presentation time, already shifted for ad
+> breaks by the server. A client renders them where they are. It never
+> applies a period offset to text, never re-times a cue, and never drops a
+> track because one period's payload is empty.**
+
+## The rule is inverted, and that is the whole point
+
+Every client shifts audio and video per period — `timestampOffset` on MSE, the
+equivalent elsewhere. **Text is the exception.** Apply the same shift to text
+and every cue is wrong by the period start, and the error grows the further
+into the programme you go.
+
+This is not a quirk of one player. OTNet's subtitle slicer carries the finding
+in its own source:
+
+> Shaka does not apply the per-period `timestampOffset` to text streams in
+> practice — verified against `.otnet-logs`: cues arrived at the displayer
+> with `startTime` equal to the raw VTT time, not `raw + periodStart`. Trying
+> SegmentTemplate with a `presentationTimeOffset` attribute had the same
+> result. So we bake the shift into the payload instead of trusting the player
+> to apply it.
+
+So the server emits cues already at stitched-playhead time, and the client's
+job is to not help.
+
+### Measured, on an LG webOS set, 2026-11-27
+
+The stitched demo title has a 79.104s preroll. If the payload were
+period-relative, the first content cue would sit near zero and the client
+would have to shift it. It does not:
+
+```
+en track, 81 cues
+  first:  79.104 -> 83.254   "Okay, in this video, we're going to talk a…"
+  last:  298.344 -> 303.604
+```
+
+`79.104` is exactly the preroll duration. The cue is already where it belongs
+on the stitched playhead. A client that also applied `timestampOffset` would
+place it at `158.208` — and the error compounds at every break.
+
+## Corollaries
+
+- **Never apply `timestampOffset`, or any period shift, to a text track.** The
+  payload is already absolute.
+- **Never drop a track because a period's payload is empty.** An ad period
+  serves `data:text/vtt;base64,V0VCVlRUCgo=` — a bare `WEBVTT` header. That is
+  deliberate: it keeps the track present across the break so the selection does
+  not disappear and re-appear. A client that treats empty as absent makes the
+  subtitle menu flicker mid-ad.
+- **Never guess a language label.** Use the manifest's `lang`, and show the
+  language, not the filename.
+- **Selection survives a period boundary.** The viewer chose Spanish; crossing
+  into an ad must not reset that.
+- **Off is a state, not the absence of one.** It is a selectable option and it
+  persists the same way.
+
+## What the two sources look like
+
+| | DASH | HLS |
+|---|---|---|
+| Where | one text `AdaptationSet` per language **per period** | `EXT-X-MEDIA TYPE=SUBTITLES` renditions on the master |
+| Content period | `<BaseURL>` → `/api/v1/playback/vod/subs?src=…&start=…&dur=…&shift=…` | one wrapper playlist over a whole-video `/subs?…&breaks=…` |
+| Ad period | `data:text/vtt;base64,V0VCVlRUCgo=`, an empty VTT | covered by the whole-video shift |
+| Already shifted? | **yes**, by `shift` | **yes**, by `breaks` |
+
+Both modes exist because Safari's native HLS could not be made to behave with
+per-period subtitle segments. The HLS path therefore serves **one** VTT for
+the entire stitched timeline rather than assembling per-period pieces.
+
+## Why the naive version fails
+
+The obvious implementation treats text like a third media stream: give it a
+SourceBuffer, set `timestampOffset = periodStart` like the others, append.
+
+It produces subtitles that are correct for the first period and then wrong by
+a growing amount — 79s out after one ad, 158s after two. The failure looks like
+a sync bug in the subtitle file, so the investigation starts in the wrong
+place, which is exactly why this is written down rather than left to be
+rediscovered.
+
+The second failure is subtler. A client that skips a track whose payload is
+`WEBVTT` with no cues will rebuild its subtitle menu at every ad boundary, and
+the viewer's choice is lost each time.
+
+## What each stack has to do
+
+| Stack | Discovery | Selection | Rendering |
+|---|---|---|---|
+| `mse` | text `AdaptationSet`s from the MPD | own UI | fetch VTT, parse, `addTextTrack` + `VTTCue` at the times given |
+| `avplayer` | `AVMediaSelectionGroup` for `.legible` | `select(_:in:)` | AVPlayer renders it |
+| `exoplayer` | `TrackGroup` of `C.TRACK_TYPE_TEXT` | `TrackSelectionOverride` | ExoPlayer renders it |
+
+Only the `mse` stack parses VTT itself, because only it has no text pipeline.
+That is also the only stack that can get the timing rule wrong.
+
+## Enforcement
+
+**Nothing here is gated.** `./build.sh parity` checks that each client claims
+the `text.*` capabilities, which catches a client silently dropping subtitle
+support — it does not check that the cues land at the right time.
+
+The gate worth building is a fixture: a stitched manifest with a known cue at
+a known stitched time, and an assertion in each client that the cue fires
+within a frame of it. Until that exists, the timing rule is on trust.

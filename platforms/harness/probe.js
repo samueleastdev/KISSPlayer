@@ -58,6 +58,16 @@
     } else if (/VIDAA|Hisense/i.test(ua)) {
       name = 'vidaa';
       m = /VIDAA[ /]?([0-9.A-Z]+)/i.exec(ua); if (m) version = m[1];
+    } else if (/Kepler/i.test(ua)) {
+      /* BEFORE the AFT check, which this would otherwise match: a Vega stick
+         carries an AFT model string too. They are not the same client - Vega
+         is OpenEmbedded Linux with a Kepler WebView, not Android - and they
+         differ where it counts: EME is unusable in the Vega WebView and the
+         engine refuses cleartext http. Reporting both as "firetv" merges two
+         sets of findings and overwrites one report with the other. */
+      name = 'vega';
+      m = /Kepler[ /]([0-9.]+)/i.exec(ua); if (m) version = 'kepler ' + m[1];
+      m = /(AFT[A-Z0-9]+)/i.exec(ua); if (m) model = m[1];
     } else if (/AFT[A-Z0-9]/i.test(ua)) {
       name = 'firetv';
       m = /(AFT[A-Z0-9]+)/i.exec(ua); if (m) model = m[1];
@@ -401,18 +411,46 @@
       }, 4000);
 
       try {
+        /* TWO steps, not one, because the first answer is not the answer.
+         *
+         * Measured on Amazon Vega (Kepler 2.1, AFTCA002), 2026-11-27:
+         * requestMediaKeySystemAccess RESOLVES for both com.widevine.alpha
+         * and com.microsoft.playready - the native log prints
+         * `requestMediaKeySystemAccess result=1` and offers hardware
+         * robustness - and createMediaKeys() then rejects with
+         * NotSupportedError for every configuration tried, eight per system.
+         * The WebView advertises an EME interface with no CDM behind it; on
+         * Vega the real one is a polyfill in the React Native layer
+         * (@amazon-devices/react-native-w3cmedia), which a page cannot reach.
+         *
+         * Reporting the first resolve as support put `supported: true,
+         * trustworthy: true` in a report for a device that cannot decrypt a
+         * single frame. A probe that overstates is worse than one that is
+         * silent, so support now means a CDM was actually created. */
         navigator.requestMediaKeySystemAccess(ks, config).then(function (access) {
-          if (settled) return; settled = true; clearTimeout(t);
           var cfg = {};
           try { cfg = access.getConfiguration ? access.getConfiguration() : {}; } catch (e) {}
-          out[ks] = {
-            supported: true,
+          var detail = {
             persistentState: cfg.persistentState || null,
             distinctiveIdentifier: cfg.distinctiveIdentifier || null,
             robustness: (cfg.videoCapabilities && cfg.videoCapabilities[0] &&
                          cfg.videoCapabilities[0].robustness) || null
           };
-          next();
+          return access.createMediaKeys().then(function () {
+            if (settled) return; settled = true; clearTimeout(t);
+            detail.supported = true;
+            detail.cdmCreated = true;
+            out[ks] = detail;
+            next();
+          }, function (e2) {
+            if (settled) return; settled = true; clearTimeout(t);
+            detail.supported = false;
+            detail.cdmCreated = false;
+            detail.note = 'access granted but createMediaKeys rejected: ' +
+                          String(e2 && e2.name || e2);
+            out[ks] = detail;
+            next();
+          });
         })['catch'](function (e) {
           if (settled) return; settled = true; clearTimeout(t);
           out[ks] = { supported: false, note: String(e && e.name || e) };

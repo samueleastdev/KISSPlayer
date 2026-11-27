@@ -54,7 +54,7 @@ harness is for, not in needing new code.
 [ ] Roku OS                   BrightScript, so a port not a build
 [ ] Android TV and Google TV
 [x] Amazon Fire TV            Fire OS, Silk 156 - no DRM over http
-[ ] Amazon Fire TV Vega       the new one, not the old one
+[x] Amazon Fire TV Vega       Kepler WebView - clear playback yes, no CDM at all
 [x] Apple tvOS                no WebView, so AVPlayer or nothing
 ```
 
@@ -176,6 +176,107 @@ The probe now reports `eme: null` rather than `false` in an insecure
 context, per [probe-contract](../contracts/probe-contract/SKILL.md) — "cannot
 be asked" is not "asked, and no".
 
+## Vega is a third kind of target, and it breaks both assumptions
+
+Measured on a Fire TV Stick, Kepler 2.1, `AFTCA002`, 2026-11-27.
+Report: [`reports/20261127-213500-vega-AFTCA002.json`](reports/20261127-213500-vega-AFTCA002.json).
+
+Vega is not Fire OS and not a browser. It is OpenEmbedded Linux running React
+Native, and a packaged app can host a Chromium WebView — so the harness runs
+there unchanged. Two findings make it unlike every other target.
+
+### It refuses cleartext http, so it cannot be a served target
+
+Every http request from the WebView fails with
+`net::ERR_CLEARTEXT_NOT_PERMITTED`. There is no app-side override: the WebView
+module calls its own `setCheckCleartextPermitted(true)` at import time — the
+parameter is named `restrictHTTPTraffic`, so `true` means restrict — and
+calling it again with `false` afterwards changes nothing.
+
+It fails in the most expensive possible way. `onLoadStart` fires, `onError`
+reports the block, and then **`onLoad` fires anyway**, because the error page
+finished loading. An app that watches `onLoad` reports a completed page load
+having fetched nothing at all. What settled it was the access log on the
+harness server — zero requests from the device — while `wget` from the device
+shell against the same URL succeeded. The network was never the problem.
+
+So Vega is **bundled**, at `file:///pkg/assets`, and its media must be https.
+The http-only xlink ad-period stream cannot run on Vega at all. Against the
+table above, Vega is a fourth row:
+
+| Served over | The xlink ad test | DRM |
+|---|---|---|
+| `file://` bundled, Vega | **impossible** — needs http | **impossible** — no CDM |
+
+Which is the worst of both, for a reason that has nothing to do with the
+television's abilities.
+
+### Its WebView advertises EME with no CDM behind it
+
+This is the one worth remembering. In the Vega WebView:
+
+```
+requestMediaKeySystemAccess('com.widevine.alpha')   -> RESOLVES
+  native log: requestMediaKeySystemAccess result=1, hardware robustness offered
+access.createMediaKeys()                            -> NotSupportedError
+```
+
+Eight configurations per key system — bare, with audio, `persistentState:
+'required'`, `SW_SECURE_CRYPTO`, `SW_SECURE_DECODE`, `HW_SECURE_ALL`, PlayReady
+`3000` and `2000` — across `com.widevine.alpha`, `com.microsoft.playready`,
+`.recommendation` and `.hardware`. **Every one failed at `createMediaKeys`.**
+So does `org.w3.clearkey`, which is the tell: there is no CDM in that WebView
+at all. The three manifest entries the Vega docs require for DRM
+(`com.amazon.drm.key`, `com.amazon.drm.crypto`, and the `file-sharing`
+privilege) are declared and change nothing, because they are not what is
+missing.
+
+On Vega, MSE and EME for app use are a **polyfill in the React Native layer**,
+`@amazon-devices/react-native-w3cmedia`, whose own README says it "implements
+(polyfills) `HTMLMediaElement`, Media Source Extension, and Encrypted Media
+Extension APIs". A page in a WebView cannot reach it.
+
+**Scope this to the device, not to Vega.** On *this* stick the WebView has no
+CDM at all. On another Vega stick it has one that lies differently: an
+Amazon developer-community thread for the Fire TV Stick HD (2026) reports
+`mediaCapabilities.decodingInfo()` answering "supported, smooth and
+power-efficient" for 4K Widevine on an HD-only device, with playback then
+failing on `OEMCrypto_DecryptCENC failed: status = 13` — and OEMCrypto is
+Widevine, so that device plainly *has* a CDM. Amazon has acknowledged it as
+under investigation with no workaround.
+
+Two different devices, two different wrong answers, one rule: **on Vega the
+API's answer is not evidence in either direction.** Ask, then try, and believe
+the attempt. That is also an argument for `streamProbes` over `capabilities`
+in any Vega comparison, and a reason not to let `decodingInfo()` near a codec
+claim — the probe uses `MediaSource.isTypeSupported` for those.
+
+**This cost the probe its honesty, and that is now fixed.** The probe used to
+report `supported: true, trustworthy: true` for Widevine on this device purely
+because the access request resolved. It now calls `createMediaKeys()` before
+claiming support, and records `access granted but createMediaKeys rejected:
+NotSupportedError`. Verified not to regress the device where Widevine is real:
+over CDP against the LG set, the same check returns `CDM OK`.
+
+### What works on Vega today
+
+Clear DASH plays properly in the WebView — `readyState` 4, first frame at
+1211ms, video and audio SourceBuffers, playhead advancing in real time
+through 60s+ with no stalls. The MSE loader needs no Vega-specific code. The
+OTNet mint also works over https from a `file://` origin, returning 7 periods
+and 8 ad markers, so SSAI is reachable; only decryption is not.
+
+### To get DRM and SSAI on Vega
+
+A fourth client stack: a React Native app that drives
+`@amazon-devices/react-native-w3cmedia` directly, with
+`KeplerVideoSurfaceView` for output, instead of a WebView. The harness's
+loaders are plain ES5 against standard `MediaSource`/`SourceBuffer`/EME
+interfaces, which is exactly what that package polyfills, so `dash-min.js`,
+`drm-min.js`, `text-min.js` and `timebase.js` should port rather than be
+rewritten. Not started: it is a client, not a patch, and it wants the
+`exoplayer` work decided first so the two native stacks are shaped the same way.
+
 ## The hardware in this office
 
 What is actually to hand, and what each one needs. Ordered by return, not by
@@ -192,7 +293,7 @@ how interesting it is.
 | Android phone | `mse` | same, Chrome over the LAN | an hour |
 | Fire TV | `mse` today | **done** for codecs/MSE/clear playback. DRM needs a packaged app or `exoplayer` | measured 2026-11-27 |
 | Android TV | `mse` today | same | an hour now, more later |
-| Fire TV Vega | — | unknown. Amazon's new stack is not Fire OS and not a browser | **investigate first** |
+| Fire TV Vega | `mse` in a WebView | **done** for codecs, MSE and clear playback. DRM needs the React Native port below | measured 2026-11-27 |
 | Roku | — | BrightScript port. No MSE, no JavaScript, its own player | **a project** |
 
 Six of those eleven need **no new code at all** — they are MSE browsers and
@@ -219,3 +320,6 @@ is installed and the target works; this is a five-minute job in front of the TV.
    and both rows in `compatibility.md` §4 are still marked Theoretical.
 4. **One of the long-tail browser OSes** — Vestel or Foxxum — to find out
    whether "they are all just MSE browsers" survives contact.
+5. **A Vega React Native client**, once ExoPlayer has settled how a native
+   stack is shaped. It is the only route to DRM and SSAI on Vega, and the
+   loaders should port rather than be rewritten — see the Vega section above.

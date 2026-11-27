@@ -601,6 +601,11 @@
       out.push({
         system: name,
         supported: k.supported === true ? true : (k.supported === false ? false : null),
+        /* Whether a CDM was really created, not just whether access
+           resolved. The two differ on Vega, where every key system resolves
+           and none produces a CDM, so dropping this field loses the only
+           thing that distinguishes an advertised CDM from a real one. */
+        cdmCreated: typeof k.cdmCreated === 'boolean' ? k.cdmCreated : null,
         /* Only report schemes the control proved the device can actually be
            asked about. Otherwise they are unknown, whatever it claimed. */
         schemes: sc ? {
@@ -747,7 +752,7 @@
              (/[?&]report=([^&]+)/.exec(w.location.search) ? decodeURIComponent(RegExp.$1) : null);
     var beacon = w.__kissBeacon;
 
-    if (!ep && !beacon) {
+    if (!ep && !beacon && !w.__kissReportBlob) {
       status('Nowhere to send. Run ./build.sh collect, then either build with KISS_BEACON=<url> or set reportEndpoint in local-config.js.');
       return;
     }
@@ -768,7 +773,11 @@
   };
 
   function sendByBeacon(json) {
-    if (!w.__kissReportBlob || !w.__kissBeacon) {
+    /* __kissReportBlob without a beacon means an embedder installed its own
+       route out - the Vega app posts chunks to its native side, because that
+       WebView refuses the cleartext beacon entirely. So the beacon is no
+       longer what decides whether a report can leave. */
+    if (!w.__kissReportBlob) {
       status('No beacon configured. Rebuild with KISS_BEACON=http://<this-machine>:8099/');
       return;
     }
@@ -795,5 +804,14 @@
     status('Capabilities done. Arrow keys to move, OK to select.');
     loadStreams();
     w.KissNav.focusFirst();
+
+    /* #report in the hash builds and ships the report without a remote, the
+       same reason player.html takes #play=. On a bundled Vega build there is
+       no other way to drive it. */
+    if (/(?:^|[#&])report(?:&|$)/.test(w.location.hash || '')) {
+      report('autostart: building and sending the report');
+      $('mk-rep').onclick();
+      $('send-rep').onclick();
+    }
   });
 })(window, document);

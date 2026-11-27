@@ -49,3 +49,15 @@ static/devtools
 .env
 .env.*
 !.env.example
+
+# Vega build artefacts.
+#
+# platforms/vega/assets/ is the harness STAGED into the package by
+# ./build.sh vega, and the staged copy includes local-config.js with a real
+# OTNet key in it. It is generated, it is a secret, and it must never be
+# committed. Same for the generated config.ts and the absolute paths in
+# buildinfo.json.
+platforms/vega/assets/
+platforms/vega/src/config.ts
+platforms/vega/buildinfo.json
+platforms/vega/build/

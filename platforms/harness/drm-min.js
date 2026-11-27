@@ -28,10 +28,24 @@
 
   function attach(opts, cb) {
     var video = opts.video;
-    var licenceUrl = opts.licenceUrl;
     var log = opts.onLog || function () {};
-    var systemName = opts.system || 'widevine';
+
+    /* Candidate key systems, tried in order, because "access granted" does
+       not mean "usable". Measured on Amazon Vega, 2026-11-27:
+       requestMediaKeySystemAccess('com.widevine.alpha') RESOLVES and then
+       createMediaKeys() rejects with NotSupportedError. A client that reads
+       the first answer as support picks a CDM the device does not have.
+       Vega's real CDM is PlayReady, so the fallback is the whole point.
+
+       Which licence endpoint to use follows from which system won, so the
+       caller passes a builder rather than a URL. */
+    var candidates = opts.systems ||
+      [opts.system || 'widevine'];
+    var licenceUrlFor = opts.licenceUrlFor ||
+      function () { return opts.licenceUrl || null; };
+    var systemName = candidates[0];
     var keySystem = SYSTEMS[systemName] || systemName;
+    var licenceUrl = null;
     var videoMime = opts.videoMime || 'video/mp4; codecs="avc1.4d401f"';
     var audioMime = opts.audioMime || 'audio/mp4; codecs="mp4a.40.2"';
     var settled = false;
@@ -39,14 +53,15 @@
     function done(err) {
       if (settled) return;
       settled = true;
-      cb(err || null);
+      /* Which system won is reported back: the caller shows it, and on a
+         device whose first choice failed it is the only way to know. */
+      cb(err || null, err ? null : { system: systemName, keySystem: keySystem });
     }
 
     if (!navigator.requestMediaKeySystemAccess) {
       done('no EME: navigator.requestMediaKeySystemAccess is absent');
       return;
     }
-    if (!licenceUrl) { done('no licence url'); return; }
 
     /* cenc only. The OTNet DASH stitch is cenc; cbcs is the HLS/FairPlay
        packaging and is not reachable from here. */
@@ -143,26 +158,53 @@
       }
     }
 
-    log('DRM requesting ' + keySystem);
-    try {
-      navigator.requestMediaKeySystemAccess(keySystem, config).then(function (access) {
-        log('DRM access granted for ' + keySystem);
-        return access.createMediaKeys();
-      }).then(function (keys) {
-        mediaKeys = keys;
-        return video.setMediaKeys(keys);
-      }).then(function () {
-        log('DRM MediaKeys attached to the video element');
-        video.addEventListener('encrypted', onEncrypted, false);
-        done(null);
-      })['catch'](function (e) {
+    /* Each step logged separately. One combined "DRM setup failed" message
+       cannot say whether the query, the CDM or the element refused, and those
+       are three different device facts. */
+    function trySystem(i) {
+      if (i >= candidates.length) {
+        done('no usable key system from ' + candidates.join(', '));
+        return;
+      }
+      systemName = candidates[i];
+      keySystem = SYSTEMS[systemName] || systemName;
+
+      var url = licenceUrlFor(systemName);
+      if (!url) {
+        log('DRM ' + systemName + ': no licence url, skipping');
+        trySystem(i + 1);
+        return;
+      }
+
+      function next(stage, e) {
         var name = e && e.name ? e.name : String(e);
-        log('DRM setup failed: ' + name);
-        done('DRM setup failed: ' + name);
-      });
-    } catch (e) {
-      done('DRM threw synchronously: ' + (e && e.message ? e.message : e));
+        log('DRM ' + systemName + ' unusable: ' + stage + ' -> ' + name);
+        trySystem(i + 1);
+      }
+
+      log('DRM requesting ' + keySystem);
+      try {
+        navigator.requestMediaKeySystemAccess(keySystem, config).then(function (access) {
+          log('DRM access granted for ' + keySystem);
+          return access.createMediaKeys().then(function (keys) {
+            log('DRM createMediaKeys ok for ' + keySystem);
+            return video.setMediaKeys(keys).then(function () {
+              mediaKeys = keys;
+              licenceUrl = url;
+              log('DRM MediaKeys attached to the video element, system ' + systemName);
+              video.addEventListener('encrypted', onEncrypted, false);
+              done(null);
+            }, function (e) { next('setMediaKeys', e); });
+          }, function (e) { next('createMediaKeys', e); });
+        }, function (e) { next('requestMediaKeySystemAccess', e); })['catch'](function (e) {
+          next('setup', e);
+        });
+      } catch (e) {
+        next('threw synchronously', e);
+      }
     }
+
+    trySystem(0);
   }
 
   w.KissDrm = { attach: attach, systems: SYSTEMS };

@@ -1,0 +1,372 @@
+{
+  "schema": "kiss-probe/2",
+  "generatedAt": "2026-11-27T22:04:12.856Z",
+  "note": "KissPlayer device probe. Contains no credentials, licence payloads or URL query strings. Safe to attach to a public issue.",
+  "device": {
+    "platform": "webos",
+    "stack": "mse",
+    "osVersion": null,
+    "model": null,
+    "engine": "chromium 53",
+    "userAgent": "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.34 Safari/537.36 WebAppManager",
+    "screen": {
+      "w": 1920,
+      "h": 1080
+    }
+  },
+  "capabilities": {
+    "codecs": [
+      {
+        "codec": "avc1.42E01E",
+        "label": "H.264 baseline",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "avc1.4D401F",
+        "label": "H.264 main",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "avc1.640028",
+        "label": "H.264 high 1080p",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "avc1.640033",
+        "label": "H.264 high 4K",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "hvc1.1.6.L93.B0",
+        "label": "HEVC main",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "hev1.1.6.L93.B0",
+        "label": "HEVC main (hev1)",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "hvc1.2.4.L153.B0",
+        "label": "HEVC main10 4K",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "av01.0.08M.08",
+        "label": "AV1 main",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "vp09.00.10.08",
+        "label": "VP9 profile 0",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "dvh1.05.06",
+        "label": "Dolby Vision profile 5",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "dvhe.08.07",
+        "label": "Dolby Vision profile 8",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "mp4a.40.2",
+        "label": "AAC-LC",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "mp4a.40.5",
+        "label": "HE-AAC",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "mp4a.40.29",
+        "label": "HE-AACv2",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "ac-3",
+        "label": "AC-3",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "ec-3",
+        "label": "E-AC-3 / Atmos carriage",
+        "supported": true,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "opus",
+        "label": "Opus",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      },
+      {
+        "codec": "flac",
+        "label": "FLAC",
+        "supported": false,
+        "method": "MediaSource.isTypeSupported"
+      }
+    ],
+    "keySystems": [
+      {
+        "system": "com.widevine.alpha",
+        "supported": true,
+        "schemes": {
+          "cenc": null,
+          "cbcs": null
+        },
+        "trustworthy": false,
+        "robustness": null,
+        "note": "engine accepted a deliberately invalid encryptionScheme, so any scheme it claims is meaningless"
+      },
+      {
+        "system": "com.microsoft.playready",
+        "supported": true,
+        "schemes": {
+          "cenc": null,
+          "cbcs": null
+        },
+        "trustworthy": false,
+        "robustness": null,
+        "note": "engine accepted a deliberately invalid encryptionScheme, so any scheme it claims is meaningless"
+      },
+      {
+        "system": "com.microsoft.playready.recommendation",
+        "supported": false,
+        "schemes": null,
+        "trustworthy": null,
+        "robustness": null,
+        "note": "NotSupportedError"
+      },
+      {
+        "system": "com.apple.fps",
+        "supported": true,
+        "schemes": {
+          "cenc": null,
+          "cbcs": null
+        },
+        "trustworthy": false,
+        "robustness": null,
+        "note": "engine accepted a deliberately invalid encryptionScheme, so any scheme it claims is meaningless"
+      },
+      {
+        "system": "com.apple.fps.1_0",
+        "supported": false,
+        "schemes": null,
+        "trustworthy": null,
+        "robustness": null,
+        "note": "NotSupportedError"
+      },
+      {
+        "system": "org.w3.clearkey",
+        "supported": true,
+        "schemes": {
+          "cenc": null,
+          "cbcs": null
+        },
+        "trustworthy": false,
+        "robustness": null,
+        "note": "engine accepted a deliberately invalid encryptionScheme, so any scheme it claims is meaningless"
+      }
+    ],
+    "protocols": {
+      "hls": true,
+      "dash": true
+    },
+    "hdr": {
+      "hdr10": false,
+      "dolbyVision": null,
+      "p3": false,
+      "rec2020": false
+    },
+    "platformSpecific": {
+      "tier1Presence": {
+        "mse": true,
+        "managedMediaSource": false,
+        "eme": true,
+        "secureContext": true,
+        "emeLegacyWebkit": false,
+        "mediaCapabilities": false,
+        "fetch": true,
+        "streamingResponses": true,
+        "abortController": false,
+        "promise": true,
+        "textTracks": true,
+        "vttCue": true,
+        "requestVideoFrameCallback": false,
+        "deviceMemoryGb": null,
+        "hardwareConcurrency": 4,
+        "jsHeapLimitMb": 561,
+        "screen": {
+          "w": 1920,
+          "h": 1080,
+          "dpr": 2
+        }
+      },
+      "tier3Behaviour": {
+        "mediaSourceConstructs": true,
+        "sourceOpenFires": true,
+        "addSourceBufferWorks": true,
+        "twoSourceBuffers": true,
+        "changeTypePresent": false,
+        "changeTypeCallable": null,
+        "removePresent": true,
+        "timestampOffsetWritable": true,
+        "appendWindowWritable": true,
+        "setLiveSeekableRangePresent": false,
+        "durationWritable": true,
+        "error": null
+      },
+      "codecElementAsserted": [
+        {
+          "codec": "avc1.42E01E",
+          "label": "H.264 baseline",
+          "mime": "video/mp4; codecs=\"avc1.42E01E\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "avc1.4D401F",
+          "label": "H.264 main",
+          "mime": "video/mp4; codecs=\"avc1.4D401F\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "avc1.640028",
+          "label": "H.264 high 1080p",
+          "mime": "video/mp4; codecs=\"avc1.640028\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "avc1.640033",
+          "label": "H.264 high 4K",
+          "mime": "video/mp4; codecs=\"avc1.640033\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "hvc1.1.6.L93.B0",
+          "label": "HEVC main",
+          "mime": "video/mp4; codecs=\"hvc1.1.6.L93.B0\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "hev1.1.6.L93.B0",
+          "label": "HEVC main (hev1)",
+          "mime": "video/mp4; codecs=\"hev1.1.6.L93.B0\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "hvc1.2.4.L153.B0",
+          "label": "HEVC main10 4K",
+          "mime": "video/mp4; codecs=\"hvc1.2.4.L153.B0\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "av01.0.08M.08",
+          "label": "AV1 main",
+          "mime": "video/mp4; codecs=\"av01.0.08M.08\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        },
+        {
+          "codec": "vp09.00.10.08",
+          "label": "VP9 profile 0",
+          "mime": "video/mp4; codecs=\"vp09.00.10.08\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        },
+        {
+          "codec": "dvh1.05.06",
+          "label": "Dolby Vision profile 5",
+          "mime": "video/mp4; codecs=\"dvh1.05.06\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        },
+        {
+          "codec": "dvhe.08.07",
+          "label": "Dolby Vision profile 8",
+          "mime": "video/mp4; codecs=\"dvhe.08.07\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        },
+        {
+          "codec": "mp4a.40.2",
+          "label": "AAC-LC",
+          "mime": "audio/mp4; codecs=\"mp4a.40.2\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "mp4a.40.5",
+          "label": "HE-AAC",
+          "mime": "audio/mp4; codecs=\"mp4a.40.5\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "mp4a.40.29",
+          "label": "HE-AACv2",
+          "mime": "audio/mp4; codecs=\"mp4a.40.29\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "ac-3",
+          "label": "AC-3",
+          "mime": "audio/mp4; codecs=\"ac-3\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "ec-3",
+          "label": "E-AC-3 / Atmos carriage",
+          "mime": "audio/mp4; codecs=\"ec-3\"",
+          "mseAsserted": true,
+          "elementAsserted": "probably"
+        },
+        {
+          "codec": "opus",
+          "label": "Opus",
+          "mime": "audio/mp4; codecs=\"opus\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        },
+        {
+          "codec": "flac",
+          "label": "FLAC",
+          "mime": "audio/mp4; codecs=\"flac\"",
+          "mseAsserted": false,
+          "elementAsserted": ""
+        }
+      ],
+      "mp2tInMse": false,
+      "pageUrl": "file:///media/developer/apps/usr/palm/applications/com.kissplayer.probe/index.html"
+    }
+  },
+  "conformance": null,
+  "streamProbes": []
+}

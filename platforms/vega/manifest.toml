@@ -1,0 +1,91 @@
+schema-version = 1
+
+[package]
+title = "Basic UI React Native Application for project kissprobevega"
+version = "0.1.0"
+# Floor so local builds pass vpt validate; pass an increasing --build-number for every Appstore upload.
+build-number = 1
+id = "com.kissplayer.probe.vega"
+
+[os.version]
+min = "2.0"
+target = "2.0"
+
+[needs]
+# The WebView loads the harness over the LAN, so the app needs network
+# access. The template did not declare it because it bundles its page at
+# file:///pkg/assets and never makes a request. Without this the WebView
+# renders and silently fetches nothing.
+[[needs.privilege]]
+id = "com.amazon.network.privilege.network-access"
+
+[components]
+[[components.interactive]]
+id = "com.kissplayer.probe.vega.main"
+runtime-module = "/com.amazon.kepler.runtime.react_native_kepler_4@IReactNativeKepler_0"
+launch-type = "singleton"
+categories = ["com.amazon.category.main"]
+
+[wants]
+# Web renderer service for rendering web content
+[[wants.service]]
+id = "com.amazon.webview.renderer_service"
+
+# If Web App needs keyboard support
+[[wants.service]]
+id = "com.amazon.inputmethod.service"
+
+# If Web App needs video playback
+[[wants.service]]
+id = "com.amazon.media.server"
+
+# Required for emitting metrics from video playback
+[[wants.service]]
+id = "com.amazon.mediametrics.service"
+
+# Required for video playback on stable APIs
+[[wants.service]]
+id = "com.amazon.mediabuffer.service"
+[[wants.service]]
+id = "com.amazon.mediatransform.service"
+
+# If Web App needs audio playback
+[[wants.service]]
+id = "com.amazon.audio.stream"
+
+# Required for audio management features to work in WebView, features like audio focus, volume control 
+[[wants.service]]
+id = "com.amazon.audio.control"
+
+# To enable accessibility support for your app, we recommend you add the UCC service with the Service Registrar
+[[wants.service]]
+id = "com.amazon.kepler.ucc.publisher"
+
+# Encrypted media. Required, and required TOGETHER with the file-sharing
+# privilege the template pairs with them.
+#
+# Without these, EME gets exactly far enough to be misleading: measured on this
+# device 2026-11-27, requestMediaKeySystemAccess RESOLVES for both
+# com.widevine.alpha and com.microsoft.playready - the native log even prints
+# `requestMediaKeySystemAccess result=1` with hardware robustness - and then
+# createMediaKeys() rejects with NotSupportedError for both. The query does not
+# consult the app's declared services; creating the CDM does.
+#
+# Worth stating plainly because it reads as a codec or key-system problem and
+# is neither. A capability probe that stops at requestMediaKeySystemAccess
+# reports DRM support this app did not have.
+[[wants.service]]
+id = "com.amazon.drm.key"
+[[wants.service]]
+id = "com.amazon.drm.crypto"
+[[needs.privilege]]
+id = "com.amazon.privilege.security.file-sharing"
+
+# Enable Group-IPC to access media services
+[[wants.service]]
+id = "com.amazon.gipc.uuid.*"
+[offers]
+[[offers.service]]
+id = "com.amazon.gipc.uuid.*" 
+
+# You may add other services as needed

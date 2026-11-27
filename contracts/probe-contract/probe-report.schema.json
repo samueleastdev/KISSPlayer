@@ -64,7 +64,14 @@
             "required": ["system", "supported"],
             "properties": {
               "system": { "type": "string" },
-              "supported": { "type": ["boolean", "null"] },
+              "supported": {
+                "description": "true only when createMediaKeys() actually produced a CDM. requestMediaKeySystemAccess resolving is not support: Amazon Vega resolves every key system and creates none.",
+                "type": ["boolean", "null"]
+              },
+              "cdmCreated": {
+                "description": "Whether createMediaKeys() succeeded. null on stacks with no EME to ask, or on a report written before this was measured separately.",
+                "type": ["boolean", "null"]
+              },
               "schemes": {
                 "type": ["object", "null"],
                 "properties": {

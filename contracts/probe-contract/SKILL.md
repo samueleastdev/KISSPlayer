@@ -132,7 +132,8 @@ None of these is proof of decode. Only playing the stream is, which is what
 ```jsonc
 {
   "system": "widevine|playready|fairplay|clearkey",
-  "supported": true,
+  "supported": true,          // a CDM was actually created, see below
+  "cdmCreated": true,
   "schemes": { "cenc": true, "cbcs": null },
   "trustworthy": false,
   "note": "control scheme accepted; this engine ignores encryptionScheme"
@@ -154,6 +155,38 @@ what it says. Two measured examples, both from one LG running Chrome 53:
 A third, for whoever writes the ExoPlayer probe: this LG's Widevine **refuses
 any configuration with `persistentState: 'not-allowed'`**. A prober that asks
 that way concludes the device supports nothing at all.
+
+#### `supported` means a CDM was created, not that access resolved
+
+**Two calls, not one.** `requestMediaKeySystemAccess` resolving is not support;
+the probe must then call `createMediaKeys()` and only report `supported: true`
+if that succeeds. Where it does not, say so in `note` and set `cdmCreated:
+false`.
+
+This is not defensive coding, it is a measured device. On Amazon Vega
+(Kepler 2.1, `AFTCA002`, 2026-11-27) the WebView resolves
+`requestMediaKeySystemAccess` for Widevine *and* PlayReady — the native log
+prints `requestMediaKeySystemAccess result=1` and offers hardware robustness —
+and then rejects `createMediaKeys()` with `NotSupportedError` for all 32
+combinations tried. `org.w3.clearkey` fails the same way, which is the proof:
+that WebView has an EME interface and no CDM behind it. On Vega the real
+implementation is a polyfill in the React Native layer, unreachable from a page.
+
+Before the second call, the report for that device read `supported: true,
+trustworthy: true` for Widevine on hardware that cannot decrypt one frame —
+precisely the overstatement this contract exists to prevent. The same check
+returns `CDM OK` on the LG set over CDP, so it separates a real CDM from an
+advertised one rather than simply reporting less.
+
+Creating a CDM is still not proof of decode, and on this family it is not even
+proof of the *resolution* claimed: Amazon's developer community has an open
+report of a Fire TV Stick HD (2026) WebView answering
+`mediaCapabilities.decodingInfo()` "supported, smooth and power-efficient" for
+4K Widevine on an HD-only device, which then fails with
+`OEMCrypto_DecryptCENC failed: status = 13`. **Do not source codec or
+resolution claims from `decodingInfo()`.** `capabilities` is a record of what
+the device said; `streamProbes` is the record of what it did, and only the
+second one settles an argument.
 
 ### `streamProbes[]` — the genuinely comparable part
 

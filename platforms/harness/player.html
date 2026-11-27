@@ -20,7 +20,13 @@
   var beacon = tag ? tag.getAttribute('content') : null;
   var sent = [], seq = 0;
   w.__kissBeacon = beacon;
+  /* An embedder may have installed a hook before this page's scripts ran -
+     the Vega app does, because its WebView refuses the cleartext beacon and
+     postMessage to the native side is the only way out. Chain to it instead
+     of replacing it, and keep reporting even when there is no beacon. */
+  var host = typeof w.__kissReport === 'function' ? w.__kissReport : null;
   w.__kissReport = function (what) {
+    if (host) { try { host(what); } catch (e) {} }
     if (!beacon) return;
     try {
       var im = new Image();

@@ -562,16 +562,24 @@
        * the ordering is not something to find out the hard way. Everything
        * after this point is identical for clear and encrypted streams. */
       function withKeys(next) {
-        if (!opts.drm || !opts.drm.licenceUrl) { next(); return; }
+        /* `systems` is a list of candidates and `licenceUrlFor` builds the
+           URL for whichever one the device can actually use - a device can
+           grant access to a key system and then refuse to create a CDM for
+           it, so the choice is not knowable up front. See drm-min.js. */
+        var hasDrm = opts.drm && (opts.drm.licenceUrl || opts.drm.licenceUrlFor);
+        if (!hasDrm) { next(); return; }
         if (!w.KissDrm) { fail('stream is encrypted but drm-min.js is not loaded'); return; }
         w.KissDrm.attach({
           video: video,
           licenceUrl: opts.drm.licenceUrl,
+          licenceUrlFor: opts.drm.licenceUrlFor,
           system: opts.drm.system,
+          systems: opts.drm.systems,
           videoMime: vMime,
           onLog: log
-        }, function (err) {
+        }, function (err, chosen) {
           if (err) { fail(err); return; }
+          if (chosen && chosen.system) stat.keySystem = chosen.system;
           next();
         });
       }

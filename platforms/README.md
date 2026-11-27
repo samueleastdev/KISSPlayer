@@ -130,6 +130,32 @@ plain http on the LAN.
 The harness detects this case and says so rather than failing quietly, but the
 better answer is not to put it in that position.
 
+### One target cannot be served at all
+
+Amazon Vega refuses cleartext http outright — every request dies with
+`net::ERR_CLEARTEXT_NOT_PERMITTED` — so `./build.sh vega` **bundles** the
+harness into the package at `file:///pkg/assets` instead of serving it. It is
+the only target that does. The consequences, and why the WebView reports a
+successful page load while fetching nothing, are in
+[`SUPPORT.md`](SUPPORT.md).
+
+Two knobs exist for driving a bundled build, since there is no URL to edit and
+no remote in the loop:
+
+```bash
+KISS_START='player.html#play=otnet-demo' ./build.sh vega run
+KISS_START='index.html#report'           ./build.sh vega run
+```
+
+`#play=<demo item id>` starts that item from
+[`demo-items.json`](demo-items.json); `#report` runs the probe and ships the
+report. Both work on every target, not just Vega — they are what makes a
+device run repeatable rather than a sequence of button presses somebody has to
+remember. On Vega the report leaves over `postMessage` to the native side,
+because the beacon is http and therefore refused; `__kissReport` and
+`__kissReportBlob` chain to an embedder's hook rather than replacing it, which
+is what makes that possible.
+
 ## Secrets: none
 
 No `.env` files anywhere in here, and no committed tokens — not even "public"

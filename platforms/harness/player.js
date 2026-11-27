@@ -335,13 +335,21 @@
 
       var drm = null;
       if (r.drm) {
-        var lic = w.KissOtnet.licenceUrl(r, 'widevine');
-        if (!lic) { status('encrypted but the mint returned no session token'); return; }
-        drm = { licenceUrl: lic, system: 'widevine' };
+        if (!r.sessionToken) { status('encrypted but the mint returned no session token'); return; }
+        /* Both systems offered, in preference order, and the device settles
+           it. Not a guess: Vega grants Widevine access and then cannot create
+           the CDM, so a client that hardcodes Widevine fails on hardware that
+           plays this stream perfectly well over PlayReady. The licence
+           endpoint follows the winner, which is why this passes a builder
+           rather than a URL. See contracts/playback-negotiation. */
+        drm = {
+          systems: ['widevine', 'playready'],
+          licenceUrlFor: function (system) { return w.KissOtnet.licenceUrl(r, system); }
+        };
       }
       startDash({ url: r.url, drm: drm },
                 (r.title || 'OTNet') + ' — ' + adBreaks.length + ' ad break(s)' +
-                (r.drm ? ', Widevine' : ', clear'));
+                (r.drm ? ', encrypted' : ', clear'));
     });
   }
 
@@ -457,4 +465,30 @@
     : 'ready — no OTNet key configured, so only the clear DASH catalogue is listed.');
 
   if (w.KissNav && w.KissNav.focusFirst) w.KissNav.focusFirst();
+
+  /* #play=<demo item id> starts that item without a remote.
+   *
+   * Device runs are otherwise only repeatable by somebody holding a remote
+   * and pressing the same things in the same order, and on Vega the harness
+   * is bundled at file:///pkg/assets with no way to drive it at all. A hash
+   * works everywhere, including off a file:// URL, which a query string on a
+   * bundled page does not reliably do.
+   *
+   * Deliberately the id, not an index: the list is filtered per stack, so
+   * position 2 is a different title depending on what the client can play. */
+  (function autostart() {
+    var m = /(?:^|[#&])play=([^&]+)/.exec(w.location.hash || '');
+    if (!m) return;
+    var want = decodeURIComponent(m[1]), entries = demoItems(), i;
+    for (i = 0; i < entries.length; i++) {
+      if (entries[i].item.id !== want) continue;
+      status('autostart: ' + want);
+      if (entries[i].item.source === 'otnet') playOtnet(entries[i].item);
+      else playCatalogue(entries[i].stream);
+      return;
+    }
+    /* Named something this stack is not showing. Say which, rather than
+       sitting on the picker looking like the hash was ignored. */
+    status('autostart: no demo item "' + want + '" applies to this stack');
+  })();
 })(window, document);

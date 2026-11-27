@@ -138,6 +138,37 @@ HLS/`cbcs`/FairPlay — which the LG provably cannot decrypt. One mint, one
 That contrast is the argument for the contract. Two completely different
 stacks, one table.
 
+## The hardware in this office
+
+What is actually to hand, and what each one needs. Ordered by return, not by
+how interesting it is.
+
+| Device | Stack | Needs | Effort |
+|---|---|---|---|
+| LG webOS | `mse` | — | **done** |
+| Apple TV | `avplayer` | — | **done** |
+| Samsung Tizen 2016 | `mse` | nothing new — `./build.sh tizen run` already exists | an afternoon, mostly pairing |
+| Hisense VIDAA | `mse` | nothing new — `./build.sh vidaa` prints a URL for the TV browser | an hour |
+| JVC (Vestel) | `mse` | same browser target | an hour |
+| iPhone | `mse` | same, over the LAN. Tests Managed Media Source on iOS 17+ | an hour |
+| Android phone | `mse` | same, Chrome over the LAN | an hour |
+| Fire TV | `mse` today | browser target via adb. `exoplayer` later | an hour now, more later |
+| Android TV | `mse` today | same | an hour now, more later |
+| Fire TV Vega | — | unknown. Amazon's new stack is not Fire OS and not a browser | **investigate first** |
+| Roku | — | BrightScript port. No MSE, no JavaScript, its own player | **a project** |
+
+Six of those eleven need **no new code at all** — they are MSE browsers and
+the harness already runs on them. That is the argument for having done the
+contract work first.
+
+### Tizen, attempted 2026-11-27
+
+`sdb connect 192.168.8.170:26101` → `failed to connect to remote target`. The
+set is off, or on a new DHCP lease. Not chased further: it needs the
+television physically, because Developer Mode has to be on and this machine's
+address has to be in its dialog, and that lapses every ~50 hours. The tooling
+is installed and the target works; this is a five-minute job in front of the TV.
+
 ## What to do next, in order of what it teaches
 
 1. **Samsung Tizen** — the other half of the TV duopoly, already has a

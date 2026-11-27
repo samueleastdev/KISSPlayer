@@ -201,15 +201,20 @@ final class DemoModel: ObservableObject {
     private var timeObserver: Any?
     private let queue = DispatchQueue(label: "kiss.fairplay")
 
+    /// The ad breaks as the shared arithmetic wants them. The mint speaks
+    /// {startTime, duration}; contracts/thumbnail-scrubbing speaks {at, dur}.
+    private var timeBreaks: [TimeBase.Break] {
+        adBreaks.map { .init(at: $0.startTime, dur: $0.duration) }
+    }
+
     var currentAdIndex: Int = 0
     var currentAd: OTNetSession.AdBreak? {
-        for (i, b) in adBreaks.enumerated()
-        where position >= b.startTime && position < b.startTime + b.duration {
-            // Captured for the badge without recomputing in two places.
-            DispatchQueue.main.async { self.currentAdIndex = i }
-            return b
-        }
-        return nil
+        // TimeBase, not a private loop. The same reasoning lives in
+        // timebase.js and is checked by ./build.sh conformance; a second
+        // copy here is the drift contracts/ exists to stop.
+        guard let i = TimeBase.adAt(position, breaks: timeBreaks) else { return nil }
+        DispatchQueue.main.async { self.currentAdIndex = i }
+        return adBreaks[i]
     }
     var adRemaining: Int {
         guard let ad = currentAd else { return 0 }
@@ -482,8 +487,7 @@ final class DemoModel: ObservableObject {
     private var lastAdIndex: Int? = nil
 
     func noteAdBoundary() {
-        let hit = adBreaks.firstIndex { position >= $0.startTime
-                                        && position < $0.startTime + $0.duration }
+        let hit = TimeBase.adAt(position, breaks: timeBreaks)
         if hit != lastAdIndex {
             if let previous = lastAdIndex, hit == nil || hit != previous {
                 Beacon.log("demo: ad break ended (\(adBreaks[previous].type))")

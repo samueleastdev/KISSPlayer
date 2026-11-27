@@ -36,8 +36,13 @@ import {
 //      catalogue cannot run on Vega at all - see platforms/SUPPORT.md. OTNet
 //      mints https, so the SSAI path is the one that works here.
 //
-// The compensation is that file:// IS a secure context in Chromium, so this
-// is the one WebView target with EME available.
+// There is no compensation. file:// IS a secure context in Chromium, so the
+// EME interface is present here where an http browser target has none - but
+// it is an interface with no CDM behind it. createMediaKeys() rejects
+// NotSupportedError for Widevine, PlayReady and even clearkey, across every
+// configuration tried. DRM on Vega needs the React Native layer and
+// @amazon-devices/react-native-w3cmedia, not a WebView. See
+// platforms/SUPPORT.md.
 
 // Forward the PAGE's console to the device log.
 //

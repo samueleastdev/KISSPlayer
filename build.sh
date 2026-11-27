@@ -655,10 +655,12 @@ build_vega() {
     # same URL succeeded. The network was always fine. See the comment at the
     # top of platforms/vega/src/App.tsx.
     #
-    # Bundling has a real compensation. file:// is a secure context in
-    # Chromium, so this is the only WebView target with EME available at all -
-    # the http browser targets have none. The cost is that MEDIA must be
-    # https too, which rules out the http-only ad-period stream.
+    # Bundling costs the ad test: MEDIA must be https too, which rules out the
+    # http-only xlink ad-period stream. It buys nothing back. file:// is a
+    # secure context in Chromium, so the EME interface is present here where
+    # an http browser target has none - but on this device it is an interface
+    # with no CDM behind it, and createMediaKeys() refuses every key system.
+    # So Vega measures codecs, MSE and clear playback, and nothing else.
     local assets="$out/assets"
     stage "$assets" || return 1
     echo -e "${DIM}  harness bundled into the package at /pkg/assets${NC}"

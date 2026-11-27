@@ -4,7 +4,7 @@ description: >
   The demo surface every client builds, so the difference you notice is the
   device and not the app. Read this before touching player.html, player.js,
   DemoView.swift, SegmentedTimeline, AdBadge, demo-items.json or
-  protocolByStack. Also read it before drawing a progress bar, before adding
+  the demo catalogue. Also read it before drawing a progress bar, before adding
   a control, when an ad break needs to be visible on screen, and when one
   platform's demo looks different from another's.
 ---
@@ -39,21 +39,29 @@ probe walks, graded by phase and by what it exercises. This one is short and
 curated, ordered by what is most worth showing a person, and led by the OTNet
 SSAI item because that is the hardest thing the player does.
 
-### `protocolByStack`
+### Which items a client shows
 
-Each item names the protocol per stack, and `null` means *do not show this
-item here*:
+The catalogue carries **identity and intent only** — what to play, and what it
+is worth showing. Not protocol, not DRM, not durations. A client works out
+availability for itself, and there are exactly two cases:
 
-```jsonc
-"protocolByStack": { "mse": "dash", "avplayer": "hls", "exoplayer": "dash" }
-```
+| Item | Shown when | Because |
+|---|---|---|
+| `source: otnet` | the source is configured | the mint decides the protocol and the client reads it back |
+| `source: catalogue` | the stream's `type` is one this stack can play | a plain URL is a fixed protocol and there is nobody to ask |
 
-That is not a preference. **Apple needs HLS because FairPlay only ships in
-`cbcs`; everything else takes DASH because `cenc` is what Widevine and
-PlayReady decrypt.** A DASH-only item carries `"avplayer": null` and simply
-does not appear on Apple, rather than appearing and failing — AVFoundation has
-no MPD parser, and an item that cannot work is not a test, it is a bug report
-about the demo.
+What each stack can play is in
+[`client-parity/parity.json`](../client-parity/parity.json) as `stream.dash`
+and `stream.hls` — one list, already maintained, already gated.
+
+An item a stack cannot play is **not offered**, rather than offered and
+failing. A DASH item on Apple is not a test, it is a bug report about the
+demo.
+
+An earlier version of this contract put a `protocolByStack` table in the
+catalogue. That was wrong: it re-derived, in a config file, a decision the
+server already makes from strictly more information. See
+[playback-negotiation](../playback-negotiation/SKILL.md).
 
 ## The layout
 
@@ -152,8 +160,9 @@ like a crash to someone watching:
 
 ## Adding a platform
 
-1. Read `demo-items.json`; show only items whose `protocolByStack` entry for
-   your stack is non-null.
+1. Read `demo-items.json`; show an OTNet item when the source is configured,
+   and a catalogue item when its `type` in `streams.json` is one your stack
+   can play.
 2. Build the layout above. Same order, same colours, same badge wording.
 3. Resolve OTNet items through the mint; everything else is a plain URL from
    `streams.json`.

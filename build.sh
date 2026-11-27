@@ -155,10 +155,16 @@ stage() {
 import json, os
 src, out = os.environ['STREAMS_SRC'], os.environ['STAGE_OUT']
 data = json.load(open(src))
+demo = json.load(open(os.path.join(os.path.dirname(src), 'demo-items.json')))
 with open(os.path.join(out, 'streams-inline.js'), 'w') as f:
-    f.write('/* Generated at stage time from platforms/streams.json. */\n')
+    f.write('/* Generated at stage time from platforms/streams.json and\n')
+    f.write('   platforms/demo-items.json. Both harnesses read the same two\n')
+    f.write('   files; see contracts/demo-layout. */\n')
     f.write('window.KISS_STREAMS = ')
     json.dump(data, f, separators=(',', ':'))
+    f.write(';\n')
+    f.write('window.KISS_DEMO = ')
+    json.dump(demo, f, separators=(',', ':'))
     f.write(';\n')
 # Every page gets the same treatment. The demo page needs the catalogue and
 # the beacon exactly as much as the probe does, and substituting only

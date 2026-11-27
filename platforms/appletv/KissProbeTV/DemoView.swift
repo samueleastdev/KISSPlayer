@@ -167,6 +167,9 @@ final class DemoModel: ObservableObject {
         let title: String
         let source: String
         let url: URL?
+        /// Server-resolved items carry a content id; the mint turns it into a
+        /// URL and decides the protocol.
+        let contentId: String?
     }
 
     @Published var player: AVPlayer?
@@ -210,9 +213,10 @@ final class DemoModel: ObservableObject {
         return String(format: "%d:%02d", Int(s) / 60, Int(s) % 60)
     }
 
-    /// Only items whose protocolByStack entry for `avplayer` is non-null.
-    /// A DASH item does not appear here at all, rather than appearing and
-    /// failing: AVFoundation has no MPD parser, so it is not a test.
+    /// An OTNet item appears when the source is configured; a catalogue item
+    /// appears when its type is one AVFoundation can open. A DASH item does
+    /// not appear at all, rather than appearing and failing: there is no MPD
+    /// parser on this stack, so it is not a test.
     func load() {
         guard let url = Bundle.main.url(forResource: "demo-items", withExtension: "json"),
               let data = try? Data(contentsOf: url),
@@ -220,29 +224,40 @@ final class DemoModel: ObservableObject {
               let list = doc["items"] as? [[String: Any]]
         else { status = "could not read demo-items.json"; return }
 
-        var catalogue: [String: String] = [:]
+        var catalogue: [String: (url: String, type: String)] = [:]
         if let su = Bundle.main.url(forResource: "streams", withExtension: "json"),
            let sd = try? Data(contentsOf: su),
            let sdoc = try? JSONSerialization.jsonObject(with: sd) as? [String: Any],
            let streams = sdoc["streams"] as? [[String: Any]] {
             for s in streams {
-                if let id = s["id"] as? String, let u = s["url"] as? String { catalogue[id] = u }
+                if let id = s["id"] as? String, let u = s["url"] as? String {
+                    catalogue[id] = (u, (s["type"] as? String) ?? "")
+                }
             }
         }
 
+        // An item is shown when this stack can play it. For a server-resolved
+        // item that is simply "is OTNet configured" — the mint decides the
+        // protocol and we read it back. For a catalogue item it is the
+        // stream's own type against what AVFoundation can open, which is HLS
+        // and not DASH. See contracts/playback-negotiation.
         items = list.compactMap { item in
             guard let id = item["id"] as? String,
-                  let title = item["title"] as? String,
-                  let byStack = item["protocolByStack"] as? [String: Any],
-                  let proto = byStack["avplayer"] as? String, !proto.isEmpty
+                  let title = item["title"] as? String
             else { return nil }
 
             let source = (item["source"] as? String) ?? "catalogue"
-            var url: URL? = nil
-            if source == "catalogue", let sid = item["streamId"] as? String {
-                url = catalogue[sid].flatMap(URL.init(string:))
+            if source == "otnet" {
+                guard OTNetConfig.load() != nil else { return nil }
+                return Item(id: id, title: title, source: source, url: nil,
+                            contentId: item["contentId"] as? String)
             }
-            return Item(id: id, title: title, source: source, url: url)
+            guard let sid = item["streamId"] as? String,
+                  let entry = catalogue[sid],
+                  entry.type == "hls",
+                  let url = URL(string: entry.url)
+            else { return nil }
+            return Item(id: id, title: title, source: source, url: url, contentId: nil)
         }
 
         status = items.isEmpty
@@ -255,12 +270,18 @@ final class DemoModel: ObservableObject {
         stop()
         if item.source == "otnet" {
             status = "minting OTNet session…"
-            OTNet.resolve(protocol: "hls") { [weak self] result in
+            OTNet.resolve(contentId: item.contentId, protocol: "hls") { [weak self] result in
                 Task { @MainActor in
                     switch result {
                     case .failure(let e):
                         self?.status = "mint failed: \(e.localizedDescription)"
                     case .success(let session):
+                        // The mint decides; we obey or say why we cannot.
+                        guard session.proto == "hls" else {
+                            self?.status = "the mint chose \(session.proto), which AVFoundation "
+                                + "cannot open — there is no MPD parser on this stack"
+                            return
+                        }
                         self?.startOTNet(session)
                     }
                 }

@@ -1,12 +1,12 @@
 {
-  "note": "The demo catalogue. One list, every platform. This is NOT streams.json: that one is the test catalogue the probe walks, graded by what it exercises. This is the short, curated set a person watches to judge whether playback is actually good — so it is ordered by what is most worth showing, not by phase. contentId is carried here, not in local config, so every platform demos the same title.",
+  "note": "The demo catalogue. One list, every platform. This is NOT streams.json: that one is the test catalogue the probe walks, graded by what it exercises. This is the short, curated set a person watches, ordered by what is most worth showing.\n\nIdentity and intent only. No protocol, no DRM, no durations: a server-resolved item is decided by the mint and read back from the response, and a catalogue item is a fixed URL whose type is already in streams.json. A client shows an item when its own stack can play that type - the per-client list is in contracts/client-parity/parity.json.",
   "schema": "kiss-demo/1",
   "verified": "2026-11-27",
   "items": [
     {
       "id": "otnet-demo",
       "title": "KISSPlayer Demo Video",
-      "subtitle": "Server-stitched ads, 1080p60, five subtitle languages. The first thing to show anyone.",
+      "subtitle": "The lead demo title. Server-stitched ads, with subtitle renditions.",
       "source": "otnet",
       "requiresLocalConfig": "otnet.apiKey",
       "contentId": "6b09bd23fdada30afaa83121",
@@ -17,12 +17,7 @@
         "subtitles",
         "gap-jumping"
       ],
-      "protocolByStack": {
-        "mse": "dash",
-        "avplayer": "hls",
-        "exoplayer": "dash"
-      },
-      "note": "4 ad breaks, 355.7s, 5 subtitle renditions (es, fr, de, pt, it) that no client selects yet - see contracts/demo-layout. No chapters: checked the mint response and metadata.json, sections is empty. DRM state not yet confirmed - the asset was still encoding its DASH/cenc and HLS/cbcs variants when this was first minted, so an early mint returning drm:null meant 'not encoded yet', not 'clear'."
+      "note": "Everything about this asset that can change - DRM, duration, how many ad breaks, which subtitle languages - comes back from the mint at runtime. None of it is recorded here, because a copy in a config file goes stale and a client might read it instead of asking."
     },
     {
       "id": "otnet-ssai",
@@ -37,12 +32,7 @@
         "ad-timeline",
         "gap-jumping"
       ],
-      "protocolByStack": {
-        "mse": "dash",
-        "avplayer": "hls",
-        "exoplayer": "dash"
-      },
-      "note": "Protocol is per stack and not a preference: Apple needs HLS because FairPlay only ships in cbcs, and everything else takes DASH because cenc is what Widevine and PlayReady decrypt.",
+      "note": "The DRM path. Which protocol and key system this ends up as is the server's decision, read back from playback.protocol - see contracts/playback-negotiation.",
       "contentId": "6a70656a40f957eb6b2e16ed"
     },
     {
@@ -55,13 +45,7 @@
         "multi-period",
         "xlink",
         "ad-timeline"
-      ],
-      "protocolByStack": {
-        "mse": "dash",
-        "avplayer": null,
-        "exoplayer": "dash"
-      },
-      "note": "avplayer is null, not false: AVFoundation has no MPD parser, so the item simply does not appear on Apple."
+      ]
     },
     {
       "id": "hls-fmp4",
@@ -72,12 +56,7 @@
       "showcases": [
         "hls",
         "abr"
-      ],
-      "protocolByStack": {
-        "mse": "hls",
-        "avplayer": "hls",
-        "exoplayer": "hls"
-      }
+      ]
     },
     {
       "id": "dash-clear",
@@ -87,12 +66,7 @@
       "streamId": "dash-vod-clear",
       "showcases": [
         "baseline"
-      ],
-      "protocolByStack": {
-        "mse": "dash",
-        "avplayer": null,
-        "exoplayer": "dash"
-      }
+      ]
     },
     {
       "id": "dash-live-scte35",
@@ -105,12 +79,7 @@
         "scte35",
         "emsg",
         "multi-period"
-      ],
-      "protocolByStack": {
-        "mse": "dash",
-        "avplayer": null,
-        "exoplayer": "dash"
-      }
+      ]
     }
   ]
 }

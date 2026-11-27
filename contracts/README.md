@@ -52,7 +52,7 @@ and documents drift.
 | Demo layout | demo-layout | **nothing yet** |
 
 The two gaps are real and named in their own contracts rather than left
-implied. The next gate worth building is a parity test asserting every
-`protocolByStack` entry in `demo-items.json` matches the table in
-playback-negotiation — that one is cheap and would have caught a protocol
-chosen from a lying capability probe.
+implied. The next gate worth building is one that fails when a client decides
+something the server already decided — grep-able, because the symptom is a
+hardcoded `"dash"` or `"hls"` that is never compared against the response's
+`playback.protocol`.

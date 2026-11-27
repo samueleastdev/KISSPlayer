@@ -12,10 +12,11 @@ description: >
 
 # Playback negotiation
 
-> **The protocol and the key system are chosen from the platform and the
-> asset, never from a capability probe. A client asks for what its stack can
-> decrypt, reads back what the server actually chose, and fails loudly when
-> it cannot honour the answer.**
+> **A client declares what it can play. The server decides what it gets. The
+> client loads what the response says it loaded, and fails loudly when it
+> cannot honour it. A client never re-derives the server's decision, and
+> never derives anything from a capability probe it has not validated with a
+> control.**
 
 ## Corollaries
 
@@ -25,13 +26,21 @@ description: >
   `playback.protocol` and `playback.decision` from the response. A live OTNet
   mint asked for `dash` returns `hls` with `dashUrl: null`, because that
   channel has no DASH variant.
-- **Never hardcode a key system next to a protocol in client code.** The
-  pairing is a property of the packaging, and it belongs in data
-  (`demo-items.json`) or in the server's decision, not in a branch.
+- **Never record the pairing in client config either.** It is a property of
+  the packaging and the device, and both are known to the server at request
+  time. A `protocolByStack` table in a config file is the same mistake as a
+  branch in code, one directory further away from the thing that knows.
 - **Never give a device a stream it cannot decrypt and call it a failure.**
   An LG handed HLS/`cbcs` does not play, and the log will blame the stream.
 
-## The rule as a table
+## Two sources, and only two
+
+**A server-resolved source decides for itself.** Post a capability
+declaration, read `playback.protocol` and `playback.decision`, load that.
+There is no client-side table, because the server holds both halves — the
+device's declaration and the asset's variants — and the client holds only
+one. The pairing below is what a correct server *will* decide, recorded so a
+wrong answer is recognisable, **not** so a client can reproduce it:
 
 | Stack | Protocol | Scheme | Key system | Why |
 |---|---|---|---|---|
@@ -39,14 +48,21 @@ description: >
 | `mse` | DASH | `cenc` | Widevine, PlayReady | `cenc` is what these CDMs decrypt |
 | `exoplayer` | DASH | `cenc` | Widevine | same, and ExoPlayer prefers DASH |
 
-Then the asset narrows it: **prefer DASH, fall back to HLS only when the asset
-has no DASH variant.** The server already downgrades when the requested
-protocol has no variant, so a client that reads the answer back is correct
-without implementing this itself.
+**A static source has no one to ask.** A plain URL from `streams.json` is a
+fixed protocol, so the client filters it against what its own stack can play
+— and that list already exists, per client, in
+[`client-parity`](../client-parity/parity.json) as `stream.dash` and
+`stream.hls`. An item its stack cannot play is **not offered**, rather than
+offered and failing. A DASH item on Apple is not a test, it is a bug report
+about the demo.
 
-Where an item cannot work on a stack at all, it carries `null` in
-`protocolByStack` and is **not offered**, rather than offered and failing. A
-DASH item on Apple is not a test, it is a bug report about the demo.
+### Where a declaration cannot be trusted
+
+Send the platform-derived hint instead, and still obey the response. On an
+engine that predates `encryptionScheme`, a key-system probe produces a
+confident wrong answer (below), and feeding that to the server as a
+declaration is worse than declaring nothing. Declaring nothing is the honest
+fallback and the server treats it as a legacy caller.
 
 ## Why the naive version fails
 
@@ -85,13 +101,18 @@ It is not for *deciding what to send*, which is what this contract governs.
 
 ## Where this is decided today
 
-| Client | Decides in | Enforced? |
+| Client | Decides in | Status |
 |---|---|---|
-| `mse` | `platforms/harness/otnet.js` → `preferredProtocol()` | on trust |
-| `avplayer` | `platforms/appletv/KissProbeTV/OTNet.swift`, asks `hls` | on trust |
-| data | `platforms/demo-items.json` → `protocolByStack` | on trust |
+| `mse` | `platforms/harness/otnet.js` → `preferredProtocol()` | sends a platform hint, reads the answer back |
+| `avplayer` | `platforms/appletv/KissProbeTV/OTNet.swift` | sends a platform hint, reads the answer back |
 
-**None of this is gated**, and it should be. The check that would catch a
-violation is a parity test asserting that every item's `protocolByStack` entry
-matches the table above for each stack, run in CI. Until that exists, this
-contract is a document.
+Both send a hint rather than a capability declaration, because neither can
+build a declaration it trusts: the MSE probe is the one that reports
+`com.apple.fps` on an LG. Sending `client` is the better path and is open once
+a probe carries the control described above.
+
+**Nothing here is gated.** The check worth building is one that asserts no
+client contains a protocol decision that the response could have given it —
+grep-able, since the symptom is a hardcoded `"dash"` or `"hls"` that is never
+compared against `playback.protocol`. Until that exists, this part is a
+document.

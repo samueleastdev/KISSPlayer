@@ -5,10 +5,10 @@
 // breaks. Everything else about OTNet — entitlement, viewer tokens, paywalls,
 // analytics — is deliberately absent.
 //
-// The protocol differs from the web harness on purpose. Apple asks for HLS
-// because FairPlay only ships in cbcs; webOS asks for DASH because cenc is
-// what Widevine decrypts. That rule lives in demo-items.json as
-// `protocolByStack`, not in a branch here.
+// The protocol sent is a hint, not a decision. The server holds both the
+// device declaration and the asset's variants; this client holds one of them.
+// Read `proto` back off the result and load that. See
+// contracts/playback-negotiation.
 //
 // The API key is a credential. It lives in local-config.json, which is
 // gitignored and copied into the bundle at build time. It is never logged,
@@ -71,10 +71,16 @@ struct OTNetSession {
 enum OTNet {
 
     /// Mint a playback session. `protocol` is "hls" on this stack.
-    static func resolve(protocol proto: String = "hls",
+    /// `contentId` comes from the demo catalogue, not from local config: one
+    /// list means every platform demos the same title. `protocol` is a hint
+    /// the server may override, and the caller must read `proto` back off the
+    /// result rather than assuming it got what it asked for.
+    static func resolve(contentId explicitId: String? = nil,
+                        protocol proto: String = "hls",
                         completion: @escaping (Result<OTNetSession, Error>) -> Void) {
 
-        guard let cfg = OTNetConfig.load(), let key = cfg.apiKey, let contentId = cfg.contentId else {
+        guard let cfg = OTNetConfig.load(), let key = cfg.apiKey,
+              let contentId = explicitId ?? cfg.contentId else {
             completion(.failure(Err("no OTNet config: add apiKey and contentId to "
                                     + "platforms/appletv/local-config.json (gitignored)")))
             return

@@ -264,13 +264,18 @@
     status(label);
   }
 
-  function playOtnet(protocol) {
+  function playOtnet(item) {
     stop();
     status('minting OTNet session…');
-    w.KissOtnet.resolve({ protocol: protocol }, function (err, r) {
+    /* A hint at most, never a decision. The server holds both halves - what
+       the device declared and what variants the asset has - and we hold one.
+       Whatever it answers is what we load, and if we cannot load it we say
+       so rather than guessing. See contracts/playback-negotiation. */
+    w.KissOtnet.resolve({ contentId: item.contentId }, function (err, r) {
       if (err) { status('mint failed: ' + err); return; }
-      if (r.protocol !== 'dash') {
-        status('this demo plays DASH only; the mint returned ' + r.protocol);
+      if (!CAN_PLAY[r.protocol]) {
+        status('the mint chose ' + r.protocol + ', which this stack cannot play' +
+               (r.decision && r.decision.reason ? ' (' + r.decision.reason + ')' : ''));
         return;
       }
       adBreaks = r.adBreaks || [];
@@ -299,25 +304,62 @@
 
   /* ---- stream picker ---- */
 
-  function renderPicker() {
-    var h = [], cat = w.KISS_STREAMS, i;
-    var otnetReady = w.KissOtnet && w.KissOtnet.configured();
+  /* ---- the demo catalogue ----
+   *
+   * platforms/demo-items.json, the same file the Apple TV reads, inlined at
+   * stage time. It carries identity and intent only: an OTNet item names a
+   * contentId and the mint decides the protocol, a catalogue item names a
+   * streamId and streams.json already says what type it is.
+   *
+   * An item is shown when this stack can play that type. The per-client list
+   * is contracts/client-parity/parity.json; for this one it is DASH, because
+   * the harness has no HLS loader and hands HLS to the platform's native
+   * player instead. */
+  var CAN_PLAY = { dash: true, hls: false };
 
-    if (otnetReady) {
-      h.push('<button class="stream" data-nav data-otnet="dash">OTNet · stitched VOD with ads' +
-             '<span class="meta">Server-stitched SSAI, Widevine. The demo this page exists for.</span></button>');
-    } else {
-      h.push('<button class="stream" data-nav disabled>OTNet · needs otnet.apiKey in local-config.js' +
+  function streamById(id) {
+    var cat = w.KISS_STREAMS, i;
+    if (!cat || !cat.streams) return null;
+    for (i = 0; i < cat.streams.length; i++) {
+      if (cat.streams[i].id === id) return cat.streams[i];
+    }
+    return null;
+  }
+
+  function demoItems() {
+    var demo = w.KISS_DEMO, out = [], i;
+    if (!demo || !demo.items) return out;
+    for (i = 0; i < demo.items.length; i++) {
+      var it = demo.items[i];
+      if (it.source === 'otnet') {
+        /* No protocol decision here: the mint makes it and we read it back.
+           Only availability is ours to judge. */
+        if (!(w.KissOtnet && w.KissOtnet.configured())) continue;
+        out.push({ item: it, stream: null });
+        continue;
+      }
+      var stream = streamById(it.streamId);
+      if (!stream || !CAN_PLAY[stream.type]) continue;
+      out.push({ item: it, stream: stream });
+    }
+    return out;
+  }
+
+  function renderPicker() {
+    var h = [], entries = demoItems(), i;
+
+    if (!(w.KissOtnet && w.KissOtnet.configured())) {
+      h.push('<button class="stream" data-nav disabled>OTNet items need otnet.apiKey in local-config.js' +
              '<span class="meta">Copy local-config.example.js and add a key.</span></button>');
     }
-
-    if (cat && cat.streams) {
-      for (i = 0; i < cat.streams.length; i++) {
-        var s = cat.streams[i];
-        if (s.type !== 'dash') continue;
-        h.push('<button class="stream" data-nav data-i="' + i + '">' + esc(s.name) +
-               '<span class="meta">' + esc((s.properties || []).join(', ')) + '</span></button>');
-      }
+    for (i = 0; i < entries.length; i++) {
+      var it = entries[i].item;
+      h.push('<button class="stream" data-nav data-i="' + i + '">' + esc(it.title) +
+             '<span class="meta">' + esc(it.subtitle || '') + '</span></button>');
+    }
+    if (!entries.length) {
+      h.push('<button class="stream" data-nav disabled>No demo items apply to this stack' +
+             '<span class="meta">See contracts/demo-layout.</span></button>');
     }
     $('pick').innerHTML = h.join('');
 
@@ -325,10 +367,11 @@
     for (i = 0; i < btns.length; i++) {
       (function (btn) {
         btn.onclick = function () {
-          var proto = btn.getAttribute('data-otnet');
-          if (proto) { playOtnet(proto); return; }
           var idx = btn.getAttribute('data-i');
-          if (idx !== null) playCatalogue(cat.streams[+idx]);
+          if (idx === null) return;
+          var entry = entries[+idx];
+          if (entry.item.source === 'otnet') playOtnet(entry.item);
+          else playCatalogue(entry.stream);
         };
       })(btns[i]);
     }

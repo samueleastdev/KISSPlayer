@@ -91,7 +91,7 @@ The [support list](platforms/SUPPORT.md) is long — every TV OS, operator box, 
 
 Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with MSE. They differ in *which* MSE bugs they have — which is what the harness is for — not in needing new code. Only two are genuine ports: **Roku** (BrightScript) and **Apple tvOS** (no WebKit at all).
 
-Every probe, on every stack, emits [one report shape](platforms/contract/README.md), so a webOS report and an Apple TV report read as one table. `./build.sh validate-reports` enforces it.
+Every probe, on every stack, emits [one report shape](contracts/probe-contract/SKILL.md), so a webOS report and an Apple TV report read as one table. `./build.sh validate-reports` enforces it.
 
 **Measured so far: LG webOS and Apple tvOS.** Two completely different stacks, same contract:
 

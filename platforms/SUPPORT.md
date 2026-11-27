@@ -14,7 +14,7 @@ a feeling: a box is only ticked when there is a dated report in
 ## The list is shorter than it looks
 
 Sixty-odd targets, but only **three playback stacks** — and the
-[probe contract](contract/README.md) is what lets one report shape cover all of
+[probe contract](../contracts/probe-contract/SKILL.md) is what lets one report shape cover all of
 them:
 
 | Stack | Covers | Probe |

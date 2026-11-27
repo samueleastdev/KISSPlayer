@@ -65,3 +65,19 @@ dev-mode passphrase) must never be pasted into a doc, a report or an issue.
   goes in `platforms/harness/local-config.js`, which is gitignored.
 - **Never log** licence payloads, keys, key ids, auth headers or URL query strings.
 - Every phase keeps the previous phases' test gates green.
+
+## Contracts
+
+More than one client implements the same behaviour, and the Apple TV client
+cannot import the web one — there is no WebKit on tvOS — so it hand ports
+every decision instead. Those ports drift silently.
+
+[`contracts/`](contracts/README.md) is where the rules live.
+
+**Read the contract before changing a client. Write the rule back into it
+afterwards. Never just change the code.**
+
+```bash
+./build.sh validate-reports   # probe-contract: schema + sanitisation
+./build.sh parity             # client-parity: no capability silently dropped
+```

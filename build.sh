@@ -63,6 +63,7 @@ Utilities:
   collect       Run a throwaway report collector for the 'POST' button.
   streams       Re-verify every URL in platforms/streams.json.
   validate-reports  Check committed reports against the probe contract.
+  parity        Check every client against contracts/client-parity.
   icons         Regenerate the app icons.
 
 Options:
@@ -468,9 +469,50 @@ build_appletv() {
     fi
 }
 
+check_parity() {
+    echo -e "${GREEN}Client parity${NC}"
+    echo -e "${DIM}contracts/client-parity/SKILL.md: every capability is either${NC}"
+    echo -e "${DIM}implemented or explicitly recorded as impossible, with a reason.${NC}"
+    echo
+    PARITY="$BASE_DIR/contracts/client-parity/parity.json" python3 - <<'PYP'
+import json, os, sys
+
+doc = json.load(open(os.environ['PARITY']))
+caps = doc['capabilities']
+clients = doc['clients']
+G, R, Y, D, N = '\033[0;32m', '\033[0;31m', '\033[1;33m', '\033[2m', '\033[0m'
+missing = 0
+
+for name, client in clients.items():
+    done = set(client.get('implements', []))
+    cannot = client.get('cannot', {}) or {}
+    gaps = [c for c in caps if c not in done and c not in cannot]
+    unknown = [c for c in list(done) + list(cannot) if c not in caps]
+
+    print(f'{name}  {D}{client.get("language","?")}, {client.get("path","?")}{N}')
+    print(f'  implements {len(done)}/{len(caps)}')
+    for c, why in cannot.items():
+        print(f'  {Y}cannot{N} {c}')
+        print(f'         {D}{why}{N}')
+    for c in gaps:
+        missing += 1
+        print(f'  {R}MISSING{N} {c}  {D}{caps[c]}{N}')
+        print(f'         {D}implement it, or record why this client cannot{N}')
+    for c in unknown:
+        missing += 1
+        print(f'  {R}UNKNOWN{N} {c}  {D}not in the capabilities list{N}')
+    print()
+
+if missing:
+    print(f'{R}{missing} capability gap(s). Add to implements, or to cannot with a reason.{N}')
+    sys.exit(1)
+print(f'{G}Parity holds across {len(clients)} client(s), {len(caps)} capabilities.{N}')
+PYP
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
-    SCHEMA="$PLAT/contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
+    SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
 import json, os, sys, glob
 
 schema = json.load(open(os.environ['SCHEMA']))
@@ -839,6 +881,7 @@ case "$TARGET" in
     androidtv|android|firetv|fire) build_androidtv ;;
     appletv|tvos)   build_appletv ;;
     validate-reports) validate_reports ;;
+    parity)         check_parity ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

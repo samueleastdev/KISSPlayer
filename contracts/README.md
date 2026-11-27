@@ -1,0 +1,58 @@
+# Contracts
+
+**Read the contract before changing a client. Write the rule back into it
+afterwards. Never just change the code.**
+
+| Contract | Governs |
+|---|---|
+| [probe-contract](probe-contract/SKILL.md) | **The master contract.** What every client must answer, in one shape, and the rule that `null` means "cannot be asked" while `false` means "asked, and no" |
+| [client-parity](client-parity/SKILL.md) | What the product does, and which clients do it. Gated |
+| [playback-negotiation](playback-negotiation/SKILL.md) | Which protocol a client asks for and which key system it wires up |
+| [demo-layout](demo-layout/SKILL.md) | The demo surface, so the difference you notice is the device and not the app |
+
+## Why these exist as prose
+
+**Because the Apple TV client cannot import the web one.** There is no
+`WebKit.framework` in the tvOS SDK, so `otnet.js`, `dash-min.js` and
+`drm-min.js` have nowhere to run there, and the Swift client hand ports every
+decision they encode: how to mint an OTNet session, how to synthesise a
+licence URL, what to strip from a URL before recording it, how to split a
+timeline into ad blocks. An ExoPlayer client will hand port them a third time.
+
+Those ports do not fail loudly when they drift. They produce a plausible wrong
+answer on one platform while the others stay right:
+
+- The Swift client wrote `device.platform`; the collector read
+  `capabilities.platform`. The report saved as `device.json` with
+  `platform None`. Nothing errored.
+- Query-string stripping is implemented **nine times across three languages**
+  — JavaScript, Swift and the Python validator. Each copy is one edit away
+  from committing a session token to a public repository.
+- A FairPlay CKC comes back raw from one server and base64 from another, and
+  the difference is invisible until playback silently fails.
+
+## Clients
+
+| Client | Stack | Lives in | Language |
+|---|---|---|---|
+| Web harness | `mse` | [`platforms/harness`](../platforms/harness) | ES5, no dependencies |
+| Apple TV | `avplayer` | [`platforms/appletv`](../platforms/appletv) | Swift, AVFoundation |
+| Android | `exoplayer` | — | planned |
+
+## What is enforced, and what is on trust
+
+A contract with a gate is a standard. A contract without one is a document,
+and documents drift.
+
+| Check | Enforces | Command |
+|---|---|---|
+| Report schema + sanitisation | probe-contract | `./build.sh validate-reports` |
+| Capability coverage per client | client-parity | `./build.sh parity` |
+| Protocol and key-system pairing | playback-negotiation | **nothing yet** |
+| Demo layout | demo-layout | **nothing yet** |
+
+The two gaps are real and named in their own contracts rather than left
+implied. The next gate worth building is a parity test asserting every
+`protocolByStack` entry in `demo-items.json` matches the table in
+playback-negotiation — that one is cheap and would have caught a protocol
+chosen from a lying capability probe.

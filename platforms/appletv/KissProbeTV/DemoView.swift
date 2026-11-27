@@ -1,4 +1,4 @@
-// The demo, built to platforms/contract/demo.md.
+// The demo, built to contracts/demo-layout/SKILL.md.
 //
 // Same four things down the screen as the web demo, in the same order, with
 // the same colours and the same badge wording: full-bleed video, a segmented

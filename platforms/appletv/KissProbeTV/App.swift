@@ -6,7 +6,7 @@
 //
 // It is NOT a port of the web harness and shares no code with it. tvOS has no
 // WebKit — there is no WebKit.framework in the tvOS SDK — so there is nothing
-// to port it onto. What the two share is platforms/contract.
+// to port it onto. What the two share is contracts/.
 
 import AVFoundation
 import SwiftUI

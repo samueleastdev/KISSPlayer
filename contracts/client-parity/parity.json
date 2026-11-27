@@ -1,0 +1,52 @@
+{
+  "note": "What each client must do, and what it is allowed not to do. Gated by ./build.sh parity. A client that silently drops a capability fails the build; a client that legitimately cannot do something records why, here, once.",
+
+  "schema": "kiss-parity/1",
+
+  "capabilities": {
+    "probe.report": "Emit a kiss-probe/2 report",
+    "probe.codecs": "Report codec support, with the method used to ask",
+    "probe.keySystems": "Report key systems, with trustworthy set honestly",
+    "probe.conformance": "Run playback-stack conformance tests",
+    "probe.sanitise": "Strip query strings; never record keys or key ids",
+    "demo.layout": "The demo layout from the demo-layout contract",
+    "demo.segmentedTimeline": "One block per period, ads distinguished",
+    "demo.adBadge": "Ad badge over the picture during a break",
+    "demo.adEvents": "Emit ad break start and end",
+    "demo.controls": "Play/pause, seek, D-pad operable",
+    "source.otnet": "Resolve an OTNet content id to a playable stream",
+    "drm.playback": "Play a DRM-protected stream",
+    "stream.dash": "Play DASH",
+    "stream.hls": "Play HLS"
+  },
+
+  "clients": {
+    "mse": {
+      "path": "platforms/harness",
+      "language": "ES5",
+      "implements": [
+        "probe.report", "probe.codecs", "probe.keySystems", "probe.conformance",
+        "probe.sanitise", "demo.layout", "demo.segmentedTimeline", "demo.adBadge",
+        "demo.adEvents", "demo.controls", "source.otnet", "drm.playback",
+        "stream.dash"
+      ],
+      "cannot": {
+        "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement."
+      }
+    },
+
+    "avplayer": {
+      "path": "platforms/appletv",
+      "language": "Swift",
+      "implements": [
+        "probe.report", "probe.codecs", "probe.keySystems", "probe.sanitise",
+        "demo.layout", "demo.segmentedTimeline", "demo.adBadge", "demo.adEvents",
+        "demo.controls", "source.otnet", "drm.playback", "stream.hls"
+      ],
+      "cannot": {
+        "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
+        "stream.dash": "AVFoundation has no MPD parser. Verified: no WebKit.framework in the tvOS SDK either, so there is no web fallback."
+      }
+    }
+  }
+}

@@ -1,4 +1,19 @@
+---
+name: demo-layout
+description: >
+  The demo surface every client builds, so the difference you notice is the
+  device and not the app. Read this before touching player.html, player.js,
+  DemoView.swift, SegmentedTimeline, AdBadge, demo-items.json or
+  protocolByStack. Also read it before drawing a progress bar, before adding
+  a control, when an ad break needs to be visible on screen, and when one
+  platform's demo looks different from another's.
+---
+
 # The demo contract
+
+> **One layout, one catalogue, every platform. A client shows only the items
+> its stack can actually play, draws the timeline as the blocks the stream is
+> really made of, and says on screen when it is inside an ad break.**
 
 The probe answers *"does this device do X"*. The demo answers *"would a person
 accept this"* — and that second question only means anything if the demo looks
@@ -9,13 +24,13 @@ One layout. One catalogue. Every platform.
 
 | Platform | Demo | Status |
 |---|---|---|
-| `mse` | [`harness/player.html`](../harness/player.html) | built |
-| `avplayer` | [`appletv/`](../appletv/) | built |
+| `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | built |
+| `avplayer` | [`platforms/appletv/`](../../platforms/appletv/) | built |
 | `exoplayer` | — | planned |
 
 ## One catalogue
 
-[`platforms/demo-items.json`](../demo-items.json), copied into every build the
+[`platforms/demo-items.json`](../../platforms/demo-items.json), copied into every build the
 same way `streams.json` is. Not duplicated, not re-typed per platform: the
 whole point is that the Apple TV and the LG are playing the same five things.
 

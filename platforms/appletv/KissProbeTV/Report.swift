@@ -1,6 +1,7 @@
 // The probe contract, in Swift.
 //
-// These types mirror platforms/contract/probe-report.schema.json one for one.
+// These types mirror contracts/probe-contract/probe-report.schema.json
+// one for one.
 // If the schema changes, this changes with it — the point of the contract is
 // that an Apple TV report and a webOS report read as one table, and that only
 // holds while both emit the same shape.

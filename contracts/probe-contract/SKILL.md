@@ -1,14 +1,67 @@
+---
+name: probe-contract
+description: >
+  The master contract. What every KissPlayer client must answer, in one shape,
+  on every playback stack. Read this before touching buildReport, ProbeReport,
+  Report.swift, probe-report.schema.json, anything under platforms/reports, the
+  collector in build.sh, or validate-reports. Also read it before adding a
+  capability field, before writing false where you mean "this platform cannot
+  be asked", and when two devices produce reports that will not sit in the same
+  table.
+---
+
 # The probe contract
 
-One report shape, three playback stacks. A probe on a Samsung, an Apple TV and
+> **A client answers only what its stack can actually be asked, in one shape,
+> and says how it asked. `null` means the question is meaningless here;
+> `false` means it was asked and the answer was no. Nothing may guess a
+> plausible value to fill a field.**
+
+## Corollaries
+
+Each of these has been violated in this repo, which is why it is written down.
+
+- **Never report `false` for a question the platform cannot answer.** An Apple
+  TV has no `SourceBuffer`, so `changeType: false` would be a measurement
+  nobody took. It is `null`.
+- **Never report a capability without recording how you asked.** This webOS set
+  answers *yes* to `com.apple.fps` — for `cenc` init data only. Ask with `skd`
+  or `sinf` and it correctly refuses. The answer is only as good as the
+  question, so `method` travels with it.
+- **Never trust a platform's answer to a question it predates.** The same set
+  accepts a deliberately invalid `encryptionScheme`, so every scheme it claims
+  is meaningless. Probes carry a control and set `trustworthy: false` when the
+  control passes.
+- **Never let a URL into a report with its query string attached.** Session
+  tokens live there and these files are committed to a public repository.
+- **Never record a key id.** A DRM block is reduced to provider, container and
+  a key *count*.
+
+## Why the naive version fails
+
+The shortest path is for each platform to emit whatever its stack makes easy,
+and to reconcile later. It fails immediately and quietly.
+
+It already did: the Swift client wrote `device.platform` while the collector
+read `capabilities.platform`, so the first Apple TV report saved as
+`device.json` with `platform None`. Nothing errored. A report existed, it
+looked fine, and it was unreadable alongside every other report.
+
+The deeper version of the same failure is `false`-where-you-mean-`null`. A
+device matrix built from those reports will state, in a table, that an Apple TV
+does not support `changeType` — which is true in the way that "this brick does
+not support `changeType`" is true, and worthless. That is how a matrix starts
+claiming things nobody measured.
+
+## One report shape, three playback stacks. A probe on a Samsung, an Apple TV and
 a Fire TV should produce reports you can put side by side and read as one
 table — otherwise each platform drifts into answering its own questions and
 the device matrix becomes a pile of anecdotes.
 
 | Stack | Platforms | Probe | Status |
 |---|---|---|---|
-| `mse` | webOS, Tizen, VIDAA, HbbTV, desktop/mobile browsers | [`harness/`](../harness/) — ES5, no dependencies | built |
-| `avplayer` | tvOS, iOS, iPadOS, macOS native | [`appletv/`](../appletv/) — Swift, AVFoundation | built for tvOS |
+| `mse` | webOS, Tizen, VIDAA, HbbTV, desktop/mobile browsers | [`harness/`](../../platforms/harness/) — ES5, no dependencies | built |
+| `avplayer` | tvOS, iOS, iPadOS, macOS native | [`appletv/`](../../platforms/appletv/) — Swift, AVFoundation | built for tvOS |
 | `exoplayer` | Android TV, Fire TV, Android | not written yet | **planned** |
 
 The three cannot share code. tvOS has no WebKit at all — verified against the
@@ -154,7 +207,7 @@ repository and attach to a public issue:
 2. Put anything stack-specific in `capabilities.platformSpecific` — it is never
    compared across stacks, so it can be any shape.
 3. Report to the same collector (`./build.sh collect`), which takes a JSON
-   `POST` and writes to [`../reports/`](../reports/).
+   `POST` and writes to [`platforms/reports/`](../../platforms/reports/).
 4. Validate before committing: `./build.sh validate-reports`.
 
 The collector is deliberately dumb — an HTTP listener that accepts a POST body

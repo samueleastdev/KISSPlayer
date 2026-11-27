@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://kissplayer.local/probe"
+        version="1.0.0"
+        viewmodes="maximized">
+
+  <!-- 3.0 is the 2017 sets, and matches the configuration known to install on
+       the Samsung in this office. A television older than required_version
+       refuses the package outright rather than installing something it cannot
+       run, so this is a floor, not a target. Widen it only after testing on
+       the older set. -->
+  <!-- The package id is exactly ten characters. Tizen requires it and does not
+       explain it: eleven characters fails with "install failed[118]" and
+       nothing else. The application id is that package id, a dot, and a name.
+       Carried over from Audibase, where it cost an afternoon. -->
+  <tizen:application id="KPr0bE9xZq.KissProbe"
+                     package="KPr0bE9xZq"
+                     required_version="3.0"/>
+
+  <name>KissPlayer Probe</name>
+  <description>Capability and MSE conformance probe for KissPlayer</description>
+  <icon src="icon-512x423.png"/>
+  <content src="index.html"/>
+
+  <tizen:profile name="tv"/>
+  <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
+
+  <!-- Both of these, not one. A widget runs from a file, so every request it
+       makes is cross origin and is checked against BOTH Tizen's own <access>
+       whitelist and the engine's content security policy. Naming hosts and
+       leaving the policy unset is the combination that shows a loading screen
+       and never moves — with nothing logged, on a set with no inspector.
+       The probe fetches manifests and segments from public CDNs that change,
+       so narrowing either would mean editing the app to add a test stream. -->
+  <access origin="*" subdomains="true"/>
+  <tizen:content-security-policy>*</tizen:content-security-policy>
+
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+
+  <tizen:metadata key="http://tizen.org/metadata/app_ui_type/base_screen_resolution" value="extensive"/>
+
+  <!-- hwkey-event lets the app see Back (keyCode 10009). The harness moves
+       focus to the tab strip on the first Back and lets the second one
+       through, so the set can still close it. -->
+  <tizen:setting screen-orientation="landscape"
+                 context-menu="disable"
+                 background-support="disable"
+                 encryption="disable"
+                 install-location="auto"
+                 hwkey-event="enable"/>
+</widget>

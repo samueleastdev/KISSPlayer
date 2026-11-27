@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KissPlayer Demo</title>
+<!-- KISS_BEACON_META -->
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="player.css">
+</head>
+<body tabindex="0">
+
+<!-- Same inline fault reporter as the probe, and for the same reason: on a
+     retail set this is the only way a blank screen says anything. Kept
+     duplicated rather than shared, because a shared file that fails to load
+     takes the reporting with it. ES5, no dependencies. -->
+<script>
+(function (w, d) {
+  var tag = d.querySelector('meta[name="kiss-beacon"]');
+  var beacon = tag ? tag.getAttribute('content') : null;
+  var sent = [], seq = 0;
+  w.__kissBeacon = beacon;
+  w.__kissReport = function (what) {
+    if (!beacon) return;
+    try {
+      var im = new Image();
+      sent.push(im);
+      if (sent.length > 400) sent.shift();
+      seq++;
+      im.src = beacon + '?t=' + new Date().getTime() + '&n=' + seq +
+               '&m=' + encodeURIComponent('demo: ' + String(what).slice(0, 880));
+    } catch (e) {}
+  };
+  w.__kissReport('boot: demo page parsed, ' + navigator.userAgent);
+  w.onerror = function (msg, file, line) {
+    w.__kissReport('FAULT ' + msg + ' @ ' + (file || '?') + ':' + (line || 0));
+    try {
+      var box = d.getElementById('fault');
+      if (box) { box.style.display = 'block'; box.textContent = msg + '\n' + (file || '?') + ':' + (line || 0); }
+    } catch (e) {}
+    return false;
+  };
+})(window, document);
+</script>
+
+<pre id="fault"></pre>
+
+<div id="stage">
+  <video id="v" playsinline></video>
+
+  <!-- Ad badge. Sits over the picture because that is where a viewer looks,
+       and it is the visible half of the ad-event requirement: the player
+       knows it is inside a break and says so. -->
+  <div id="ad-badge" hidden>
+    <span id="ad-label">Ad</span>
+    <span id="ad-count"></span>
+    <span id="ad-remain"></span>
+  </div>
+
+  <div id="controls">
+    <div id="bar-wrap">
+      <!-- Segmented, not a single bar with markers painted on it.
+           A server-stitched stream genuinely IS a sequence of blocks --
+           ad, content, ad, content -- so the timeline says so: one pill per
+           block, sized by its real duration, ads in amber. That is also the
+           shape Prime Video uses, and it reads correctly from across a room
+           in a way a thin marker on a continuous bar does not.
+           Built by player.js from the mint's ad breaks. -->
+      <div id="bar">
+        <div id="chunks"></div>
+        <div id="knob"></div>
+      </div>
+      <div id="times"><span id="t-now">0:00</span><span id="t-dur">0:00</span></div>
+    </div>
+    <div id="buttons">
+      <button id="btn-play" data-nav>Play</button>
+      <button id="btn-back" data-nav>&laquo; 10s</button>
+      <button id="btn-fwd" data-nav>10s &raquo;</button>
+      <button id="btn-stop" data-nav>Stop</button>
+      <a id="btn-probe" href="index.html" data-nav>Probe</a>
+    </div>
+    <div id="pick-wrap">
+      <div id="pick" class="list">loading&hellip;</div>
+    </div>
+    <div id="demo-status">pick a stream</div>
+  </div>
+</div>
+
+<script>window.KISS_LOCAL = window.KISS_LOCAL || {};</script>
+<script src="local-config.js" onerror="void 0"></script>
+<!-- KISS_STREAMS_INLINE -->
+<script src="nav.js"></script>
+<script src="probe.js"></script>
+<script src="dash-min.js"></script>
+<script src="drm-min.js"></script>
+<script src="otnet.js"></script>
+<script src="player.js"></script>
+</body>
+</html>

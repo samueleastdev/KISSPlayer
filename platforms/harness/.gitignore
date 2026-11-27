@@ -1,0 +1,3 @@
+# Never commit local device config: licence tokens, collector endpoints,
+# anything environment-specific. This repo is open source.
+local-config.js

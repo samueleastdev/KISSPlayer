@@ -1,0 +1,168 @@
+/* Demo page only. The probe keeps style.css to itself.
+   Sized for a 1080p television read from across a room: nothing under 18px,
+   focus always visible, no hover-only affordances. */
+
+#stage {
+  position: relative;
+  width: 100%;
+  background: #000;
+}
+
+/* style.css sizes the probe's video with an element selector --
+   `video { width:100%; max-width:860px; height:320px; border:2px }` -- which
+   is right for a stat panel and wrong for a viewing surface. An id selector
+   does not override properties it never mentions, so max-width, height and
+   border have to be named explicitly or the demo plays in an 860px box in
+   the corner of a 1080p screen. */
+#v {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: 62vh;
+  border: 0;
+  background: #000;
+}
+
+/* ---- ad badge ---- */
+#ad-badge {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  background: rgba(190, 120, 0, 0.92);
+  color: #fff;
+  font-size: 20px;
+  font-weight: bold;
+  padding: 8px 14px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}
+#ad-badge span { margin-right: 10px; }
+#ad-badge span:last-child { margin-right: 0; font-weight: normal; opacity: 0.9; }
+
+/* ---- controls ---- */
+#controls { padding: 14px 18px 22px; }
+
+#bar-wrap { margin-bottom: 12px; }
+
+#bar {
+  position: relative;
+  height: 18px;
+  margin: 10px 0 2px;
+}
+
+/* One pill per block of the timeline. Each sits at its real proportional
+   offset and width, so the bar is a picture of the stitch: a long ad, a
+   content run, a long ad. The 4px gap is cut out of the right edge of each
+   pill rather than added between them, so the offsets stay true. */
+#chunks { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+
+#chunks .chunk { position: absolute; top: 0; bottom: 0; }
+
+#chunks .pill {
+  position: absolute;
+  left: 0;
+  right: 4px;
+  top: 4px;
+  bottom: 4px;
+  background: #363c44;
+  border-radius: 5px;
+  overflow: hidden;
+}
+#chunks .chunk.last .pill { right: 0; }
+
+/* An ad block is amber even before you reach it: knowing a break is coming
+   is the point of showing it at all. */
+#chunks .chunk.ad .pill { background: #4a3410; }
+
+/* What has been loaded, under what has been played. */
+#chunks .buf {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0;
+  background: rgba(255, 255, 255, 0.16);
+}
+#chunks .fill {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0;
+  background: #3b9dff;
+}
+#chunks .chunk.ad .fill { background: #f0a01e; }
+
+/* The block being played rises slightly, the way Prime's does. Kept to the
+   pill so the bar's overall height never changes and nothing reflows. */
+#chunks .chunk.live .pill { top: 1px; bottom: 1px; }
+
+#knob {
+  position: absolute;
+  top: 1px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+#times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 18px;
+  color: #9aa3ad;
+  margin-top: 6px;
+}
+
+#buttons { margin-bottom: 14px; }
+#buttons button,
+#buttons a {
+  font-size: 20px;
+  padding: 10px 18px;
+  margin-right: 10px;
+  background: #22262b;
+  color: #e6e9ec;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+#buttons button:focus,
+#buttons a:focus,
+#pick .stream:focus {
+  outline: none;
+  border-color: #3b9dff;
+  background: #2c333b;
+}
+
+#pick-wrap { margin-bottom: 10px; }
+#pick .stream {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 19px;
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  background: #1b1f24;
+  color: #e6e9ec;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#pick .stream .meta {
+  display: block;
+  font-size: 15px;
+  color: #8b949e;
+  margin-top: 3px;
+}
+
+#demo-status {
+  font-size: 17px;
+  color: #9aa3ad;
+  min-height: 22px;
+}
+
+@media (max-width: 700px) {
+  #v { max-height: 40vh; }
+  #buttons button, #buttons a { font-size: 17px; padding: 9px 12px; }
+}

@@ -1,0 +1,364 @@
+/* Demo page. ES5 only, callbacks, zero dependencies.
+ *
+ * A real viewing surface rather than a stat panel: full-width picture,
+ * play/pause, seek, a timeline with the ad breaks drawn on it, and a badge
+ * that says when you are inside one.
+ *
+ * It is still not KissPlayer. It drives the same deliberately dumb loader the
+ * probe uses; the difference is that a person can watch it and operate it.
+ * Everything it shows comes from the loader and the mint, so the demo cannot
+ * claim anything the probe could not measure.
+ *
+ * Seeking is bounded by what the sliding window holds, and the bar shows that
+ * explicitly. A loader with no index and no fetch-on-seek cannot honestly
+ * offer scrubbing across a whole programme, so it does not pretend to: the
+ * seekable part is the part drawn as buffered.
+ */
+(function (w, d) {
+  'use strict';
+
+  var video, dispose = null, adBreaks = [], duration = 0;
+  var chunks = [], chunkEls = [];
+  var currentAd = null;
+
+  function $(id) { return d.getElementById(id); }
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function report(m) { if (w.__kissReport) w.__kissReport(m); }
+  function status(m) { $('demo-status').innerHTML = esc(m); report('status: ' + m); }
+
+  function clock(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  /* ---- timeline rendering ---- */
+
+  function pct(t) {
+    if (!duration) return 0;
+    var p = (t / duration) * 100;
+    return p < 0 ? 0 : (p > 100 ? 100 : p);
+  }
+
+  /* Split the timeline into the blocks it is actually made of.
+   *
+   * The ad breaks come from the mint, and everything between them is content,
+   * so the result for this stitch is seven blocks that line up exactly with
+   * the seven periods in the manifest. A stream with no breaks collapses to a
+   * single block and the bar looks like an ordinary one. */
+  function buildChunks() {
+    var out = [], i, cursor = 0;
+    var sorted = adBreaks.slice().sort(function (a, b) { return a.startTime - b.startTime; });
+
+    for (i = 0; i < sorted.length; i++) {
+      var b = sorted[i];
+      var s0 = b.startTime, e0 = b.startTime + b.duration;
+      if (s0 > cursor + 0.5) out.push({ start: cursor, end: s0, ad: false, adIndex: -1 });
+      out.push({ start: s0, end: e0, ad: true, adIndex: i });
+      cursor = e0;
+    }
+    if (duration > cursor + 0.5) out.push({ start: cursor, end: duration, ad: false, adIndex: -1 });
+    if (!out.length && duration) out.push({ start: 0, end: duration, ad: false, adIndex: -1 });
+    return out;
+  }
+
+  /* DOM built once per stream, then only widths are touched each tick. On a
+     2016 engine rebuilding this markup four times a second is visible. */
+  function renderChunks() {
+    chunks = buildChunks();
+    chunkEls = [];
+    var host = $('chunks'), i;
+    host.innerHTML = '';
+    for (i = 0; i < chunks.length; i++) {
+      var c = chunks[i];
+      var left = pct(c.start), width = pct(c.end) - left;
+
+      var el = d.createElement('div');
+      el.className = 'chunk' + (c.ad ? ' ad' : '') + (i === chunks.length - 1 ? ' last' : '');
+      el.style.left = left + '%';
+      el.style.width = width + '%';
+
+      var pill = d.createElement('div');
+      pill.className = 'pill';
+      var buf = d.createElement('div');
+      buf.className = 'buf';
+      var fill = d.createElement('div');
+      fill.className = 'fill';
+      pill.appendChild(buf);
+      pill.appendChild(fill);
+      el.appendChild(pill);
+      host.appendChild(el);
+
+      chunkEls.push({ el: el, buf: buf, fill: fill });
+    }
+  }
+
+  function fraction(c, t) {
+    var span = c.end - c.start;
+    if (span <= 0) return 0;
+    var f = (t - c.start) / span;
+    return f < 0 ? 0 : (f > 1 ? 1 : f);
+  }
+
+  /* How far into this block the loaded data reaches. */
+  function bufferedTo(c) {
+    var b, i, reach = c.start;
+    try { b = video.buffered; } catch (e) { return c.start; }
+    for (i = 0; i < b.length; i++) {
+      if (b.end(i) < c.start || b.start(i) > c.end) continue;
+      var end = b.end(i) < c.end ? b.end(i) : c.end;
+      if (end > reach) reach = end;
+    }
+    return reach;
+  }
+
+  function drawBar(t) {
+    var i;
+    for (i = 0; i < chunkEls.length; i++) {
+      var c = chunks[i], refs = chunkEls[i];
+      refs.fill.style.width = (fraction(c, t) * 100) + '%';
+      refs.buf.style.width = (fraction(c, bufferedTo(c)) * 100) + '%';
+      var live = t >= c.start && t < c.end;
+      /* Only write the class when it changes: a style write per chunk per
+         tick is what makes an old TV stutter. */
+      if (live !== refs.live) {
+        refs.live = live;
+        refs.el.className = 'chunk' + (c.ad ? ' ad' : '') +
+                            (i === chunks.length - 1 ? ' last' : '') +
+                            (live ? ' live' : '');
+      }
+    }
+    $('knob').style.left = pct(t) + '%';
+  }
+
+  /* Which ad break, if any, the playhead is inside. This is the thing a host
+     application needs events for; here it just paints a badge. */
+  function adAt(t) {
+    var i;
+    for (i = 0; i < adBreaks.length; i++) {
+      var b = adBreaks[i];
+      if (t >= b.startTime && t < b.startTime + b.duration) return { index: i, brk: b };
+    }
+    return null;
+  }
+
+  function drawAdBadge(t) {
+    var hit = adAt(t);
+    var badge = $('ad-badge');
+    if (!hit) {
+      if (currentAd !== null) {
+        report('ad break ended (' + currentAd.brk.type + ')');
+        currentAd = null;
+      }
+      badge.hidden = true;
+      return;
+    }
+    if (!currentAd || currentAd.index !== hit.index) {
+      /* The event a real player must emit, stood in for by a log line. */
+      report('ad break started: ' + hit.brk.type + ' ' + (hit.index + 1) + '/' + adBreaks.length +
+             ' at ' + Math.round(hit.brk.startTime) + 's for ' + Math.round(hit.brk.duration) + 's' +
+             (hit.brk.skippable ? ' (skippable)' : ''));
+      currentAd = hit;
+      $('ad-label').textContent = hit.brk.type === 'preroll' ? 'Ad \u00b7 before' :
+                                  hit.brk.type === 'postroll' ? 'Ad \u00b7 after' : 'Ad';
+      $('ad-count').textContent = (hit.index + 1) + ' of ' + adBreaks.length;
+    }
+    var left = Math.ceil(hit.brk.startTime + hit.brk.duration - t);
+    $('ad-remain').textContent = left + 's left' + (hit.brk.skippable ? ' \u00b7 skippable' : '');
+    badge.hidden = false;
+  }
+
+  function tick() {
+    if (!video) return;
+    /* Last-resort scale. If the loader could not work out a timeline length,
+       the element often can once it has media, and a bar with no scale is
+       worse than one built from the element's own answer. */
+    if (!duration && isFinite(video.duration) && video.duration > 0) {
+      duration = video.duration;
+      renderChunks();
+    }
+    var t = video.currentTime || 0;
+    $('t-now').textContent = clock(t);
+    $('t-dur').textContent = clock(duration);
+    $('btn-play').textContent = video.paused ? 'Play' : 'Pause';
+    drawBar(t);
+    drawAdBadge(t);
+  }
+
+  /* ---- seeking, honestly bounded ---- */
+
+  function seekable(t) {
+    var b, i;
+    try { b = video.buffered; } catch (e) { return false; }
+    for (i = 0; i < b.length; i++) {
+      if (t >= b.start(i) && t <= b.end(i)) return true;
+    }
+    return false;
+  }
+
+  function seekBy(delta) {
+    if (!video) return;
+    var target = (video.currentTime || 0) + delta;
+    if (target < 0) target = 0;
+    if (duration && target > duration) target = duration;
+    if (!seekable(target)) {
+      /* Say what is wrong rather than appearing to seek and freezing. The
+         loader holds a window, not the programme. */
+      status('that point is not loaded — this demo can only seek inside the ' +
+             'buffered window shown on the bar');
+      return;
+    }
+    video.currentTime = target;
+    status('seek to ' + clock(target));
+  }
+
+  function togglePlay() {
+    if (!video) return;
+    if (video.paused) {
+      var pr = video.play();
+      /* play() returns undefined on these engines rather than a promise. */
+      if (pr && pr['catch']) pr['catch'](function (e) { status('play refused: ' + (e.name || e)); });
+      status('playing');
+    } else {
+      video.pause();
+      status('paused');
+    }
+    /* Repaint now rather than waiting up to 250ms for the next tick. On a
+       television a button that does not change the instant you press OK
+       reads as a dropped keypress. */
+    tick();
+  }
+
+  /* ---- playback ---- */
+
+  function stop() {
+    if (dispose) { try { dispose(); } catch (e) {} dispose = null; }
+    try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
+    adBreaks = []; duration = 0; currentAd = null;
+    renderChunks();
+    $('ad-badge').hidden = true;
+    tick();
+  }
+
+  function startDash(opts, label) {
+    w.KissDashProbe.play({
+      url: opts.url,
+      video: video,
+      drm: opts.drm || null,
+      timeline: 'real',
+      aheadSeconds: 60,
+      behindSeconds: 30,
+      maxSegmentsPerPeriod: 400,
+      onLog: function (line) { report('play: ' + line); },
+      onStat: function (st) {
+        if (st.timelineDuration && st.timelineDuration !== duration) {
+          duration = st.timelineDuration;
+          renderChunks();
+        }
+      },
+      onDispose: function (fn) { dispose = fn; }
+    });
+    status(label);
+  }
+
+  function playOtnet(protocol) {
+    stop();
+    status('minting OTNet session…');
+    w.KissOtnet.resolve({ protocol: protocol }, function (err, r) {
+      if (err) { status('mint failed: ' + err); return; }
+      if (r.protocol !== 'dash') {
+        status('this demo plays DASH only; the mint returned ' + r.protocol);
+        return;
+      }
+      adBreaks = r.adBreaks || [];
+      renderChunks();
+
+      var drm = null;
+      if (r.drm) {
+        var lic = w.KissOtnet.licenceUrl(r, 'widevine');
+        if (!lic) { status('encrypted but the mint returned no session token'); return; }
+        drm = { licenceUrl: lic, system: 'widevine' };
+      }
+      startDash({ url: r.url, drm: drm },
+                (r.title || 'OTNet') + ' — ' + adBreaks.length + ' ad break(s)' +
+                (r.drm ? ', Widevine' : ', clear'));
+    });
+  }
+
+  function playCatalogue(s) {
+    stop();
+    if (s.type !== 'dash') {
+      status(s.type.toUpperCase() + ' is not supported by this demo — it drives the DASH loader only');
+      return;
+    }
+    startDash({ url: s.url }, s.name);
+  }
+
+  /* ---- stream picker ---- */
+
+  function renderPicker() {
+    var h = [], cat = w.KISS_STREAMS, i;
+    var otnetReady = w.KissOtnet && w.KissOtnet.configured();
+
+    if (otnetReady) {
+      h.push('<button class="stream" data-nav data-otnet="dash">OTNet · stitched VOD with ads' +
+             '<span class="meta">Server-stitched SSAI, Widevine. The demo this page exists for.</span></button>');
+    } else {
+      h.push('<button class="stream" data-nav disabled>OTNet · needs otnet.apiKey in local-config.js' +
+             '<span class="meta">Copy local-config.example.js and add a key.</span></button>');
+    }
+
+    if (cat && cat.streams) {
+      for (i = 0; i < cat.streams.length; i++) {
+        var s = cat.streams[i];
+        if (s.type !== 'dash') continue;
+        h.push('<button class="stream" data-nav data-i="' + i + '">' + esc(s.name) +
+               '<span class="meta">' + esc((s.properties || []).join(', ')) + '</span></button>');
+      }
+    }
+    $('pick').innerHTML = h.join('');
+
+    var btns = $('pick').querySelectorAll('.stream');
+    for (i = 0; i < btns.length; i++) {
+      (function (btn) {
+        btn.onclick = function () {
+          var proto = btn.getAttribute('data-otnet');
+          if (proto) { playOtnet(proto); return; }
+          var idx = btn.getAttribute('data-i');
+          if (idx !== null) playCatalogue(cat.streams[+idx]);
+        };
+      })(btns[i]);
+    }
+  }
+
+  /* ---- boot ---- */
+
+  video = $('v');
+
+  $('btn-play').onclick = togglePlay;
+  $('btn-back').onclick = function () { seekBy(-10); };
+  $('btn-fwd').onclick = function () { seekBy(10); };
+  $('btn-stop').onclick = function () { stop(); status('stopped'); };
+
+  /* D-pad, because this runs on a television. Left/right seek, OK toggles.
+     The remote's own play/pause keys are mapped where the engine exposes
+     them as standard keyCodes. */
+  d.addEventListener('keydown', function (e) {
+    var k = e.keyCode;
+    if (k === 37) { seekBy(-10); e.preventDefault(); }          /* left */
+    else if (k === 39) { seekBy(10); e.preventDefault(); }      /* right */
+    else if (k === 32 || k === 415 || k === 19) { togglePlay(); e.preventDefault(); } /* space, play, pause */
+    else if (k === 413) { stop(); e.preventDefault(); }         /* stop */
+  }, false);
+
+  setInterval(tick, 250);
+  renderPicker();
+  status(w.KissOtnet && w.KissOtnet.configured()
+    ? 'ready — pick a stream. Arrows seek, OK plays and pauses.'
+    : 'ready — no OTNet key configured, so only the clear DASH catalogue is listed.');
+
+  if (w.KissNav && w.KissNav.focusFirst) w.KissNav.focusFirst();
+})(window, document);

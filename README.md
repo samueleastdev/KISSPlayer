@@ -18,6 +18,18 @@ This is meant as an educational and prototyping tool, not a production player. C
 
 ---
 
+## Current state
+
+**The player described below is an earlier prototype in `src/`, and it is being replaced.** What exists today is an [architecture proposal](docs/architecture/README.md) and a [device harness](platforms/README.md) that runs on real televisions. The harness exists to settle the questions the player will be built on, before it is written.
+
+![The device harness on an LG webOS TV, playing a server-stitched stream with DRM and ad breaks. The timeline is split into one block per period — amber for the four ad breaks, grey for the content between them.](platforms/docs/images/lg-otnet-ssai-demo.png)
+
+LG webOS (Chrome 53), 2026-11-27: a server-stitched SSAI stream with four ad breaks, Widevine licence acquired on the device, seven periods placed on the real timeline, 0 dropped frames. Measured, with a [committed report](platforms/reports/).
+
+To be clear about what that picture is: it is the **harness**, not KissPlayer. The thing playing is a deliberately dumb sequential loader with just enough EME to fetch one licence. It is worth showing because it is the first evidence that the hard parts of this target — multi-period ad insertion, DRM, a 2016-era TV browser — are reachable at all.
+
+---
+
 ## Installation
 
 ```
@@ -97,7 +109,10 @@ If a pull request can be understood in under 10 seconds, it is probably perfect.
 
 ## Not a Production Player
 
-KissPlayer is not Shaka Player, Dash.js, Bitmovin, or PrestoPlay.  
+KissPlayer is not Shaka Player, Dash.js, Bitmovin, or PrestoPlay.
+
+**This list describes the `src/` prototype.** Three of these — DRM, multi-period manifests and Smart TV quirks — have since been demonstrated on a real device by the harness, which is what the photograph above shows. They are unhandled by the prototype, not out of scope for the project.
+
 It does not handle:
 
 - DRM systems

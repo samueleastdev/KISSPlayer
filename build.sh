@@ -1,0 +1,658 @@
+#!/bin/bash
+#
+# KissPlayer device harness: build, package and deploy the probe to a real TV.
+#
+# Shape deliberately matches the OTNetAI build.sh so the muscle memory
+# transfers: ./build.sh <target> [run].
+#
+# No credentials anywhere in this file. Device-specific config lives in
+# platforms/harness/local-config.js, which is gitignored.
+
+set -o pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; DIM='\033[2m'; NC='\033[0m'
+
+BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLAT="$BASE_DIR/platforms"
+BUILD="$PLAT/build"
+RUN=false
+PORT="${KISS_PORT:-8080}"
+COLLECT_PORT="${KISS_COLLECT_PORT:-8099}"
+
+TIZEN_APP_ID="KPr0bE9xZq.KissProbe"
+TIZEN_PKG_ID="KPr0bE9xZq"
+LG_APP_ID="com.kissplayer.probe"
+
+# Node 20 for the ares CLI: it breaks on newer Node with
+# "isDate is not a function". Same workaround as OTNetAI.
+ares_env() {
+    if [ -d "$HOME/.nvm/versions/node/v20.20.1" ]; then
+        PATH="$HOME/.nvm/versions/node/v20.20.1/bin:$PATH" "$@"
+    else
+        "$@"
+    fi
+}
+
+lan_ip() {
+    local ip
+    ip=$(ipconfig getifaddr en0 2>/dev/null)
+    [ -z "$ip" ] && ip=$(ipconfig getifaddr en1 2>/dev/null)
+    [ -z "$ip" ] && ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "$ip"
+}
+
+usage() {
+    cat <<EOF
+Usage: $0 <target> [run] [options]
+
+Packaged app targets (install onto the device):
+  tizen         Samsung TV. Packages a signed .wgt, installs, launches.
+  lg            LG webOS TV. Packages an .ipk, installs, launches.
+
+Browser targets (the device opens a URL this machine serves):
+  vidaa         Hisense VIDAA. Prints the URL to type into the TV browser.
+  androidtv     Android TV / Google TV. 'run' pushes the URL via adb.
+  firetv        Fire TV. Same as androidtv (Silk or Chrome).
+  hbbtv         HbbTV device. Prints the URL.
+  web           Desktop and mobile browsers.
+
+Utilities:
+  serve         Serve the harness over plain http on the LAN and stop.
+  collect       Run a throwaway report collector for the 'POST' button.
+  streams       Re-verify every URL in platforms/streams.json.
+  icons         Regenerate the app icons.
+
+Options:
+  run                 Install and launch (packaged targets), or push the URL
+                      (androidtv/firetv). Without it you get a build only.
+  -p, --port=N        Harness port. Default $PORT.
+  -d, --device=ID     adb device for androidtv/firetv.
+  -t, --target=NAME   Tizen sdb target, or webOS device name. Without it,
+                      whatever is connected.
+
+Environment (none committed — all of these are machine- or house-specific):
+  KISS_BEACON         Where the app reports. On a retail TV there is no
+                      console, no inspector and no dlog, so without this a
+                      blank screen tells you nothing. Run './build.sh collect'
+                      and pass the URL it prints.
+  KISS_COLLECT_PORT   Collector port. Default $COLLECT_PORT. Change it if
+                      something else already holds that port; KISS_BEACON
+                      must then use the same number.
+  KISS_TIZEN_HOST     TV address, e.g. 192.168.8.207. Reconnects sdb, which
+                      forgets the set every time it sleeps.
+  KISS_TIZEN_AUTHOR_PW  Signing password. Unset, the CLI prompts.
+  KISS_WEBOS_DEVICE   Registered webOS device name.
+  KISS_ADB_DEVICE     adb device for androidtv/firetv.
+
+Why plain http, not https: the DASH ad-period test stream
+(dash-vod-multiperiod-ads) resolves its middle period over http://. Served
+over https the browser blocks it as mixed content and the ad period silently
+resolves empty. Serving the harness over http keeps that test honest.
+
+Examples:
+  $0 tizen run
+  $0 lg run
+  $0 androidtv run
+  $0 serve
+  $0 streams
+EOF
+    exit 1
+}
+
+[ $# -eq 0 ] && usage
+
+TARGET="$1"; shift
+ADB_DEVICE=""
+DEV_TARGET=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        run) RUN=true ;;
+        -p=*|--port=*) PORT="${1#*=}" ;;
+        -p|--port) shift; PORT="$1" ;;
+        -d=*|--device=*) ADB_DEVICE="${1#*=}" ;;
+        -d|--device) shift; ADB_DEVICE="$1" ;;
+        -t=*|--target=*) DEV_TARGET="${1#*=}" ;;
+        -t|--target) shift; DEV_TARGET="$1" ;;
+        -h|--help) usage ;;
+        *) echo -e "${RED}Unknown option: $1${NC}"; usage ;;
+    esac
+    shift
+done
+
+# ---------------------------------------------------------------------------
+# Staging. Every target builds from the same staged folder: the harness plus
+# streams.json. There is no bundler and no dependency on purpose — the probe
+# must run on a 2016 TV, and a build step is one more thing to be wrong.
+# ---------------------------------------------------------------------------
+stage() {
+    local out="$1"; shift
+    echo -e "${GREEN}Staging harness -> ${out#$BASE_DIR/}${NC}"
+    rm -rf "$out"
+    mkdir -p "$out"
+    cp "$PLAT/harness/"*.html "$PLAT/harness/"*.css "$PLAT/harness/"*.js "$out/" 2>/dev/null
+    # local-config.example.js is a template, not something to ship.
+    rm -f "$out/local-config.example.js"
+    cp "$PLAT/streams.json" "$out/"
+    # Carry a real local-config.js if the developer has one.
+    if [ -f "$PLAT/harness/local-config.js" ]; then
+        cp "$PLAT/harness/local-config.js" "$out/"
+        echo -e "${DIM}  included local-config.js (gitignored, not committed)${NC}"
+    else
+        # The page loads this unconditionally; an absent file is a 404 the
+        # fault handler would report as a resource failure. Ship an empty one.
+        echo '/* no local config */' > "$out/local-config.js"
+    fi
+
+    # Inline the catalogue. A packaged widget runs from file://, where an XHR
+    # for a sibling file is not reliable, and a silent failure there looks
+    # like a broken harness rather than a missing catalogue.
+    STREAMS_SRC="$PLAT/streams.json" STAGE_OUT="$out" python3 - <<'PY'
+import json, os
+src, out = os.environ['STREAMS_SRC'], os.environ['STAGE_OUT']
+data = json.load(open(src))
+with open(os.path.join(out, 'streams-inline.js'), 'w') as f:
+    f.write('/* Generated at stage time from platforms/streams.json. */\n')
+    f.write('window.KISS_STREAMS = ')
+    json.dump(data, f, separators=(',', ':'))
+    f.write(';\n')
+# Every page gets the same treatment. The demo page needs the catalogue and
+# the beacon exactly as much as the probe does, and substituting only
+# index.html left it with neither on a packaged widget -- an empty stream list
+# and no way to report why.
+beacon = os.environ.get('KISS_BEACON', '').strip()
+pages = [f for f in ('index.html', 'player.html')
+         if os.path.exists(os.path.join(out, f))]
+for name in pages:
+    page = os.path.join(out, name)
+    html = open(page).read()
+    html = html.replace('<!-- KISS_STREAMS_INLINE -->',
+                        '<script src="streams-inline.js"></script>')
+    if beacon:
+        html = html.replace('<!-- KISS_BEACON_META -->',
+                            '<meta name="kiss-beacon" content="%s">' % beacon)
+    open(page, 'w').write(html)
+print('  inlined %d streams into %s%s' % (len(data['streams']), ', '.join(pages),
+      ', beacon -> ' + beacon if beacon else ''))
+PY
+
+    for extra in "$@"; do
+        cp "$extra" "$out/" || return 1
+    done
+    echo -e "${DIM}  $(ls -1 "$out" | wc -l | tr -d ' ') files, $(du -sh "$out" | cut -f1)${NC}"
+    if [ -z "${KISS_BEACON:-}" ]; then
+        echo -e "${DIM}  no beacon. On a retail TV there is no console — build with${NC}"
+        echo -e "${DIM}  KISS_BEACON=http://$(lan_ip):$COLLECT_PORT/ to see anything at all.${NC}"
+    fi
+}
+
+banner() {
+    echo -e "${GREEN}"
+    echo "================================================================"
+    printf '  %s\n' "$@"
+    echo "================================================================"
+    echo -e "${NC}"
+}
+
+serve_bg() {
+    local dir="$1" ip; ip=$(lan_ip)
+    if lsof -ti "tcp:$PORT" >/dev/null 2>&1; then
+        echo -e "${YELLOW}Port $PORT already in use — reusing whatever is there.${NC}"
+    else
+        ( cd "$dir" && exec python3 -m http.server "$PORT" --bind 0.0.0.0 ) \
+            >"$BUILD/serve.log" 2>&1 &
+        echo $! > "$BUILD/serve.pid"
+        sleep 1
+    fi
+    echo "http://$ip:$PORT/"
+}
+
+# ---------------------------------------------------------------------------
+build_tizen() {
+    command -v tizen >/dev/null 2>&1 || {
+        echo -e "${RED}The 'tizen' CLI is not on PATH.${NC}"
+        echo "  Install Tizen Studio with the TV extension, then add"
+        echo "  ~/tizen-studio/tools/ide/bin and ~/tizen-studio/tools to PATH."
+        return 1
+    }
+
+    local out="$BUILD/tizen"
+    # 512x423 is the shape Samsung draws an app icon in; a square one gets
+    # letterboxed into it.
+    stage "$out" "$PLAT/tizen/config.xml" "$PLAT/tizen/icon-512x423.png" || return 1
+
+    echo -e "${YELLOW}Packaging .wgt...${NC}"
+    # Signing needs a 'devportal' security profile holding an author.p12.
+    # Tizen refuses to install an unsigned package, and the CLI prompts for
+    # the author and distributor passwords separately on a fresh install.
+    # KISS_TIZEN_AUTHOR_PW keeps the password out of this file.
+    local author_pw="${KISS_TIZEN_AUTHOR_PW:-}"
+    if [ -n "$author_pw" ] && command -v expect >/dev/null 2>&1; then
+        expect -c '
+spawn tizen package -t wgt -s devportal -- '"$out"'
+expect {
+    "Author password:" { send "'"$author_pw"'\r"; exp_continue }
+    "Distributor1 password:" { send "tizenpkcs12passfordsigner\r"; exp_continue }
+    "password:" { send "'"$author_pw"'\r"; exp_continue }
+    "Yes: (Y), No: (N)" { send "N\r"; exp_continue }
+    eof
+}' || return 1
+    else
+        [ -z "$author_pw" ] && echo -e "${DIM}  KISS_TIZEN_AUTHOR_PW not set; the CLI will prompt.${NC}"
+        tizen package -t wgt -s devportal -- "$out" || return 1
+    fi
+
+    local wgt
+    wgt=$(ls "$out"/*.wgt 2>/dev/null | head -1)
+    [ -n "$wgt" ] || { echo -e "${RED}No .wgt produced. Usually a missing or expired 'devportal' profile.${NC}"; return 1; }
+    banner "Samsung Tizen .wgt" "$wgt"
+
+    $RUN || return 0
+
+    local sdb_bin target
+    sdb_bin=$(command -v sdb 2>/dev/null || true)
+    [ -n "$sdb_bin" ] || sdb_bin="$HOME/tizen-studio/tools/sdb"
+    [ -x "$sdb_bin" ] || sdb_bin="$HOME/.tizen-extension-platform/server/sdktools/data/tools/sdb"
+
+    # The television takes a DHCP address and changes it, and sdb forgets it
+    # on every sleep. KISS_TIZEN_HOST reconnects without hunting for the
+    # address again; it is not committed, because it is a house address.
+    if [ -n "${KISS_TIZEN_HOST:-}" ] && [ -x "$sdb_bin" ]; then
+        echo -e "${DIM}  sdb connect ${KISS_TIZEN_HOST}:26101${NC}"
+        "$sdb_bin" connect "${KISS_TIZEN_HOST}:26101" >/dev/null 2>&1
+    fi
+
+    # `tizen install` wants the MODEL name, not the address. sdb prints the
+    # address first and the model last, so take the last field. Filtering on
+    # 'device' followed by whitespace skips both the "List of devices
+    # attached" header and the "* Server has started successfully *" line
+    # that sdb emits when it starts its daemon.
+    target="${DEV_TARGET:-${KISS_TIZEN_TARGET:-}}"
+    if [ -z "$target" ] && [ -x "$sdb_bin" ]; then
+        target=$("$sdb_bin" devices 2>/dev/null | awk '/device[ \t]/ {print $NF}' | head -1)
+    fi
+    if [ -z "$target" ]; then
+        echo -e "${RED}No Tizen device connected.${NC}"
+        echo "  KISS_TIZEN_HOST=192.168.8.207 ./build.sh tizen run"
+        echo "  or: $sdb_bin connect <tv-ip>:26101"
+        echo ""
+        echo "  The TV also needs this machine's IP in its Developer Mode dialog"
+        echo "  (Apps, then 1 2 3 4 5 on the remote), and a full power cycle —"
+        echo "  a soft restart does not take."
+        return 1
+    fi
+    echo -e "${YELLOW}Target: $target${NC}"
+
+    tizen uninstall -p "$TIZEN_APP_ID" -t "$target" 2>/dev/null
+    tizen install -n "$wgt" -t "$target" || {
+        echo -e "${RED}Install failed.${NC}"
+        echo "  install failed[118] means one of two things, both silent:"
+        echo "    - the package id is not exactly ten characters, or"
+        echo "    - it was signed with something other than the devportal profile."
+        return 1
+    }
+    tizen run -p "$TIZEN_APP_ID" -t "$target" || return 1
+
+    # Deliberately not suggesting dlog. On a retail set `sdb shell` answers
+    # `closed` and there is no dlog to read, so the beacon is the only output.
+    if [ -n "${KISS_BEACON:-}" ]; then
+        echo -e "${GREEN}Launched. The set is reporting to ${KISS_BEACON}${NC}"
+    else
+        echo -e "${YELLOW}Launched — but with no beacon, a retail set has no console${NC}"
+        echo "  and will tell you nothing. If the screen is blank or wrong:"
+        echo "    ./build.sh collect                               # in another terminal"
+        echo "    KISS_BEACON=http://$(lan_ip):$COLLECT_PORT/ ./build.sh tizen run"
+    fi
+}
+
+build_lg() {
+    ares_env command -v ares-package >/dev/null 2>&1 || {
+        echo -e "${RED}The webOS CLI is not available.${NC}"
+        echo "  npm i -g @webosose/ares-cli      (and Node 20: nvm install 20.20.1)"
+        return 1
+    }
+
+    local out="$BUILD/lg"
+    stage "$out" "$PLAT/lg/appinfo.json" "$PLAT/lg/icon.png" "$PLAT/lg/largeIcon.png" || return 1
+
+    echo -e "${YELLOW}Packaging .ipk...${NC}"
+    ares_env ares-package "$out" -o "$out" --no-minify || return 1
+
+    local ipk
+    ipk=$(ls "$out"/*.ipk 2>/dev/null | head -1)
+    [ -n "$ipk" ] || { echo -e "${RED}No .ipk produced.${NC}"; return 1; }
+    banner "LG webOS .ipk" "$ipk"
+
+    $RUN || return 0
+
+    # Resolve the registered device name.
+    #
+    # `ares-setup-device -F` emits JSON, not the table its name suggests, and
+    # it interleaves `[Info]` log lines with it — so neither a plain awk on
+    # columns nor a strict json.loads is safe. Pull every "name" with a regex
+    # over the raw text, which survives both, and drop the built-in emulator
+    # entries. (An earlier awk took the leading `{` as the device name, which
+    # then failed as `No matched device <name>` and looked like a TV problem.)
+    # Let ares choose the device.
+    #
+    # It already has the concept of a default device, set by ares-setup-device,
+    # and resolving it here instead was a mistake: stale registrations
+    # accumulate (old addresses, CI fixtures named things like `e2e_tv`), and
+    # picking the first one silently installs nowhere and reports a connection
+    # timeout that reads like a dead television. Audibase passes no device at
+    # all on this same machine and ares resolves it correctly every time.
+    #
+    # So: pass -d only when the caller actually named one.
+    local dev="${DEV_TARGET:-${KISS_WEBOS_DEVICE:-}}"
+    local dflag=()
+    if [ -n "$dev" ]; then
+        dflag=(-d "$dev")
+        echo -e "${YELLOW}Device: $dev${NC}"
+    else
+        echo -e "${DIM}Installing on the default webOS device (ares-setup-device sets it;${NC}"
+        echo -e "${DIM}--target=<name> or KISS_WEBOS_DEVICE overrides it).${NC}"
+    fi
+
+    ares_env ares-install "${dflag[@]}" --remove "$LG_APP_ID" 2>/dev/null
+    ares_env ares-install "${dflag[@]}" "$ipk" || {
+        # Deliberately not naming one cause. The ares error above is the
+        # evidence; these are the candidates, cheapest to check first.
+        echo -e "${RED}Install failed. Read the ares error above — then, in order:${NC}"
+        echo "  - 'No matched device': that name is not registered. ares-setup-device -F"
+        echo "  - Connection timed out: the registration points at an address the TV"
+        echo "    no longer has, or you are on a stale entry. Try --target=<name> with"
+        echo "    the one you actually use, or re-run ares-setup-device."
+        echo "  - Reachable but refused: Developer Mode has lapsed (~50 hours)."
+        echo "    Reopen the Developer Mode app on the TV and extend it."
+        return 1
+    }
+    ares_env ares-launch "${dflag[@]}" "$LG_APP_ID" || return 1
+
+    echo -e "${GREEN}Launched.${NC}"
+    # Unlike Tizen, the LG gives a real debugger — reach for it before the beacon.
+    echo "  Logs:      ares-log -f"
+    echo "  Debugger:  ares-inspect ${dev:+-d $dev} --app $LG_APP_ID"
+    echo "             (prints a URL — open it in Chrome for console, network"
+    echo "              and the video element, against the TV's Chromium)"
+    if [ -n "${KISS_BEACON:-}" ]; then
+        echo "  Beacon:    ${KISS_BEACON}"
+    fi
+}
+
+build_browser_target() {
+    local label="$1" hint="$2"
+    local out="$BUILD/web"
+    stage "$out" || return 1
+    local url; url=$(serve_bg "$out")
+    banner "$label" "$url" "" "$hint"
+}
+
+build_androidtv() {
+    local out="$BUILD/web"
+    stage "$out" || return 1
+    local url; url=$(serve_bg "$out")
+    banner "Android TV / Fire TV" "$url"
+
+    $RUN || { echo "Open that URL in the TV's browser, or re-run with 'run' to push it via adb."; return 0; }
+
+    command -v adb >/dev/null 2>&1 || { echo -e "${RED}adb not on PATH.${NC}"; return 1; }
+    local dev="${ADB_DEVICE:-${KISS_ADB_DEVICE:-}}"
+    if [ -z "$dev" ]; then
+        dev=$(adb devices | awk '/\tdevice$/ {print $1; exit}')
+    fi
+    [ -n "$dev" ] || {
+        echo -e "${RED}No adb device.${NC}  adb connect <tv-ip>:5555"
+        return 1
+    }
+    echo -e "${YELLOW}Device: $dev${NC}"
+    adb -s "$dev" shell am start -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1 \
+        && echo -e "${GREEN}Pushed. If nothing opened, the TV has no default browser —${NC}" \
+        && echo "  install one (Silk on Fire TV, Chrome on Google TV) and retry."
+    echo -e "${DIM}Logs: adb -s $dev logcat | grep -i chromium${NC}"
+}
+
+build_serve() {
+    local out="$BUILD/web"
+    stage "$out" || return 1
+    local url; url=$(serve_bg "$out")
+    banner "Harness served (plain http, so the xlink ad period resolves)" \
+           "$url" "" \
+           "Stop: kill \$(cat platforms/build/serve.pid)"
+}
+
+build_collect() {
+    mkdir -p "$PLAT/reports"
+    local ip; ip=$(lan_ip)
+
+    # Check the port before binding. A Python traceback for "address already
+    # in use" is noise that hides a one-line problem, and the holder is often
+    # something you want left alone rather than killed.
+    if lsof -ti "tcp:$COLLECT_PORT" >/dev/null 2>&1; then
+        local holder
+        holder=$(lsof -i "tcp:$COLLECT_PORT" -sTCP:LISTEN 2>/dev/null | awk 'NR==2 {print $1" (pid "$2")"}')
+        echo -e "${RED}Port $COLLECT_PORT is already in use${NC}${holder:+ by $holder}."
+        echo ""
+        echo "  Use another port — the beacon must match:"
+        echo "    KISS_COLLECT_PORT=$((COLLECT_PORT + 1)) ./build.sh collect"
+        echo "    KISS_BEACON=http://$ip:$((COLLECT_PORT + 1))/ ./build.sh lg run"
+        echo ""
+        echo "  Or free it, once you know what it is:"
+        echo "    lsof -i tcp:$COLLECT_PORT"
+        return 1
+    fi
+    banner "Collector + beacon listener" "http://$ip:$COLLECT_PORT/" "" \
+           "Build with the beacon so a TV with no console can speak:" \
+           "  KISS_BEACON=http://$ip:$COLLECT_PORT/ ./build.sh tizen run" \
+           "" \
+           "Log lines print here live. Reports land in platforms/reports/." \
+           "Ctrl-C to stop."
+    REPORT_DIR="$PLAT/reports" PORT="$COLLECT_PORT" python3 - <<'PY'
+import json, os, datetime, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse, parse_qs
+
+OUT = os.environ['REPORT_DIR']
+# 1x1 transparent GIF. An image response needs no CORS and the page reads
+# nothing from it, which is why this path works from a file:// widget on a
+# 2016 engine where an XHR POST does not.
+GIF = bytes([
+    0x47,0x49,0x46,0x38,0x39,0x61,0x01,0x00,0x01,0x00,0x80,0x00,0x00,
+    0x00,0x00,0x00,0xff,0xff,0xff,0x21,0xf9,0x04,0x01,0x00,0x00,0x00,
+    0x00,0x2c,0x00,0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x00,0x02,0x02,
+    0x44,0x01,0x00,0x3b])
+
+blobs = {}   # id -> {total, parts{index: text}}
+C = {'g': '\033[0;32m', 'y': '\033[1;33m', 'r': '\033[0;31m', 'd': '\033[2m', 'n': '\033[0m'}
+
+
+def save(data, how):
+    plat = (data.get('capabilities') or {}).get('platform') or {}
+    name = '-'.join(str(x) for x in [
+        plat.get('name', 'device'), plat.get('version', ''), plat.get('model', '')
+    ] if x).replace(' ', '_').replace('/', '_').replace(':', '_')
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    path = os.path.join(OUT, f'{stamp}-{name}.json')
+    with open(path, 'w') as f:
+        json.dump(data, f, indent=2)
+
+    caps = data.get('capabilities') or {}
+    t1 = caps.get('tier1Presence') or {}
+    t3 = caps.get('tier3Behaviour') or {}
+    conf = data.get('conformance') or []
+    print(f'\n{C["g"]}REPORT SAVED{C["n"]} {os.path.basename(path)}  ({how})')
+    print(f'  platform        {plat.get("name")} {plat.get("version") or ""} {plat.get("model") or ""}')
+    if plat.get('engine'):
+        print(f'  engine          {plat["engine"]}')
+    print(f'  MSE             {t1.get("mse")}   streaming body {t1.get("streamingResponses")}')
+    print(f'  changeType      present={t3.get("changeTypePresent")} callable={t3.get("changeTypeCallable")}'
+          + (f'  {t3.get("changeTypeError")}' if t3.get('changeTypeError') else ''))
+    for t in conf:
+        mark = C['g'] + 'pass' + C['n'] if t.get('pass') else C['r'] + 'FAIL' + C['n']
+        print(f'  {mark} {t.get("name")}')
+        if t.get('detail'):
+            print(f'       {C["d"]}{t["detail"]}{C["n"]}')
+    for s in (data.get('streamProbes') or []):
+        print(f'  stream {s.get("url")}: periods={s.get("periods")} segs={s.get("segments")} '
+              f'emsg={len(s.get("emsg") or [])} errors={s.get("errors")}')
+    print()
+    sys.stdout.flush()
+
+
+class H(BaseHTTPRequestHandler):
+    def _cors(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
+
+    def do_OPTIONS(self):
+        self.send_response(204); self._cors(); self.end_headers()
+
+    def _gif(self):
+        self.send_response(200); self._cors()
+        self.send_header('Content-Type', 'image/gif')
+        self.send_header('Content-Length', str(len(GIF)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        try:
+            self.wfile.write(GIF)
+        except Exception:
+            pass
+
+    def do_GET(self):
+        q = parse_qs(urlparse(self.path).query)
+
+        # A chunk of a report, split across image requests.
+        if 'blob' in q:
+            bid = q['blob'][0]
+            i = int(q.get('i', ['0'])[0])
+            of = int(q.get('of', ['1'])[0])
+            b = blobs.setdefault(bid, {'total': of, 'parts': {}})
+            b['parts'][i] = q.get('d', [''])[0]
+            got = len(b['parts'])
+            print(f'{C["d"]}  blob {bid} {got}/{of}{C["n"]}', end='\r')
+            sys.stdout.flush()
+            if got == of:
+                text = ''.join(b['parts'][k] for k in sorted(b['parts']))
+                del blobs[bid]
+                try:
+                    save(json.loads(text), f'{of} beacon chunks')
+                except Exception as e:
+                    print(f'\n{C["r"]}  blob {bid} reassembled but is not JSON: {e}{C["n"]}')
+            self._gif()
+            return
+
+        # A log line.
+        if 'm' in q:
+            msg = q['m'][0]
+            colour = C['r'] if msg.startswith('FAULT') or 'FAIL' in msg else (
+                C['y'] if msg.startswith('boot') else C['d'])
+            ts = datetime.datetime.now().strftime('%H:%M:%S')
+            print(f'{C["d"]}{ts}{C["n"]} {colour}{msg}{C["n"]}')
+            sys.stdout.flush()
+            self._gif()
+            return
+
+        self._gif()
+
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(n)
+        try:
+            data = json.loads(body)
+        except Exception as e:
+            self.send_response(400); self._cors(); self.end_headers()
+            print(f'{C["r"]}  bad JSON on POST: {e}{C["n"]}')
+            return
+        save(data, 'XHR POST')
+        self.send_response(200); self._cors()
+        self.send_header('Content-Type', 'application/json'); self.end_headers()
+        self.wfile.write(b'{"ok":true}')
+
+    def log_message(self, *a):
+        pass
+
+
+print(f'{C["d"]}listening. Waiting for the television to say something...{C["n"]}')
+sys.stdout.flush()
+HTTPServer(('0.0.0.0', int(os.environ['PORT'])), H).serve_forever()
+PY
+}
+
+build_streams() {
+    echo -e "${GREEN}Re-verifying platforms/streams.json${NC}"
+    echo -e "${DIM}A stale URL is the usual reason a device test fails for no apparent reason.${NC}"
+    echo
+    STREAMS="$PLAT/streams.json" python3 - <<'PY'
+import json, os, re, subprocess, sys
+
+cat = json.load(open(os.environ['STREAMS']))
+bad = []
+
+for s in cat['streams']:
+    url = s['url']
+    r = subprocess.run(
+        ['curl', '-s', '-m', '25', '-L', '-w', '\n%{http_code}', url],
+        capture_output=True, text=True)
+    parts = r.stdout.rsplit('\n', 1)
+    body, code = (parts[0], parts[1].strip()) if len(parts) == 2 else ('', '000')
+
+    notes = []
+    ok = code == '200'
+    if ok:
+        periods = len(re.findall(r'<Period', body))
+        if 'multi-period' in s['properties']:
+            if periods >= 2:
+                notes.append(f'{periods} periods OK')
+            else:
+                ok = False
+                notes.append(f'claims multi-period but has {periods}')
+        if 'scte35' in s['properties']:
+            if re.search(r'scte35|scte-35', body, re.I):
+                notes.append('scte35 present')
+            else:
+                ok = False
+                notes.append('claims scte35, none found')
+        if 'drm' in s['properties']:
+            n = len(re.findall(r'ContentProtection', body))
+            notes.append(f'{n} ContentProtection' if n else 'claims drm, none found')
+            ok = ok and n > 0
+        if s['type'] == 'hls':
+            n = len(re.findall(r'EXT-X-STREAM-INF', body))
+            notes.append(f'{n} variants' if n else 'no variants')
+
+    mark = '\033[0;32mOK  \033[0m' if ok else '\033[0;31mFAIL\033[0m'
+    print(f'{mark} {code}  {s["id"]}')
+    if notes:
+        print(f'          \033[2m{", ".join(notes)}\033[0m')
+    if not ok:
+        bad.append(s['id'])
+
+print()
+if bad:
+    print(f'\033[0;31m{len(bad)} stream(s) need attention: {", ".join(bad)}\033[0m')
+    print('Fix the URL or the claimed properties, then update "verified".')
+    sys.exit(1)
+print(f'\033[0;32mAll {len(cat["streams"])} streams verified.\033[0m')
+for g in cat.get('gaps', []):
+    print(f'\033[1;33mgap\033[0m {g["id"]}: {g["need"]}')
+PY
+}
+
+mkdir -p "$BUILD"
+
+case "$TARGET" in
+    tizen)      build_tizen ;;
+    lg|webos)   build_lg ;;
+    vidaa)      build_browser_target "Hisense VIDAA" \
+                  "Open that URL in the TV's browser. VIDAA has no sideload path worth using for a test harness." ;;
+    hbbtv)      build_browser_target "HbbTV device" \
+                  "Point the device's application URL at that address." ;;
+    web)        build_browser_target "Desktop / mobile browser" \
+                  "Open it on this machine, or on a phone on the same network." ;;
+    androidtv|android|firetv|fire) build_androidtv ;;
+    serve)      build_serve ;;
+    collect)    build_collect ;;
+    streams)    build_streams ;;
+    icons)      ( cd "$PLAT" && python3 tools-make-icons.py ) ;;
+    *)          echo -e "${RED}Unknown target: $TARGET${NC}"; usage ;;
+esac

@@ -1,0 +1,212 @@
+{
+  "$comment": [
+    "Test stream catalogue. Every entry was verified reachable and its claimed",
+    "properties confirmed by fetching the manifest on 2026-11-27.",
+    "",
+    "PUBLIC STREAMS ONLY. No credentials, tokens or licence keys in this file,",
+    "ever — this repo is open source. Streams needing a DRM token live in",
+    "harness/local-config.js (gitignored); see local-config.example.js.",
+    "",
+    "`verified` is the date the URL and properties were last confirmed. Stale",
+    "entries are the usual reason a device test fails for no apparent reason:",
+    "re-run `./build.sh streams` to recheck them all."
+  ],
+  "streams": [
+    {
+      "id": "dash-vod-clear",
+      "name": "DASH VOD · clear · multi-rate",
+      "url": "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "static",
+        "single-period",
+        "clear",
+        "avc",
+        "multi-rate",
+        "segmenttemplate"
+      ],
+      "phase": 1,
+      "tests": "The Phase 1 baseline. If this does not play, nothing else matters."
+    },
+    {
+      "id": "dash-vod-multiperiod-ads",
+      "name": "DASH VOD · 3 periods · xlink ad period",
+      "url": "https://dash.akamaized.net/dash264/TestCases/5c/nomor/5_1c.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "static",
+        "multi-period",
+        "xlink",
+        "ad-insertion",
+        "clear"
+      ],
+      "phase": 1,
+      "tests": "Content → ad → content. The DASH-IF period-based ad insertion case: three periods where the middle one is a remote xlink period resolved at load.",
+      "warnings": [
+        "The xlink href is http://, not https://. Served over https the browser blocks it as mixed content and the middle period resolves empty. Run the harness over http on the LAN to exercise the xlink path — ./build.sh serve does this."
+      ]
+    },
+    {
+      "id": "dash-vod-multiperiod-ads-alt",
+      "name": "DASH VOD · 3 periods · xlink ad period (alt)",
+      "url": "https://dash.akamaized.net/dash264/TestCases/5b/nomor/6.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "static",
+        "multi-period",
+        "xlink",
+        "ad-insertion",
+        "clear"
+      ],
+      "phase": 1,
+      "tests": "Second opinion on the same shape, different encode. Use when 5_1c behaves oddly to tell a stream problem from a player problem."
+    },
+    {
+      "id": "dash-live-multiperiod-scte35",
+      "name": "DASH live · multi-period · in-band SCTE-35",
+      "url": "https://livesim2.dashif.org/livesim2/periods_60/scte35_1/testpic_2s/Manifest.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "dynamic",
+        "multi-period",
+        "scte35",
+        "emsg",
+        "inbandeventstream",
+        "clear",
+        "2s-segments"
+      ],
+      "phase": 3,
+      "tests": "The closest public stream to real SSAI: a new period every 60s AND in-band SCTE-35 emsg boxes. Exercises period transition, timestampOffset, manifest refresh and ad markers at once. This is the headline ad test until a bespoke manifest exists."
+    },
+    {
+      "id": "dash-live-scte35",
+      "name": "DASH live · in-band SCTE-35",
+      "url": "https://livesim2.dashif.org/livesim2/scte35_1/testpic_2s/Manifest.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "dynamic",
+        "single-period",
+        "scte35",
+        "emsg",
+        "clear"
+      ],
+      "phase": 7,
+      "tests": "Ad markers without period changes. Isolates emsg parsing from period transition when the multi-period case fails."
+    },
+    {
+      "id": "dash-live-segtimeline",
+      "name": "DASH live · SegmentTimeline",
+      "url": "https://livesim2.dashif.org/livesim2/segtimeline_1/testpic_2s/Manifest.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "dynamic",
+        "segmenttimeline",
+        "clear"
+      ],
+      "phase": 3,
+      "tests": "Explicit SegmentTimeline rather than @duration. Different SegmentIndex implementation path."
+    },
+    {
+      "id": "dash-live-lowlatency",
+      "name": "DASH live · low latency · chunked CMAF",
+      "url": "https://livesim2.dashif.org/livesim2/chunkdur_1/ato_1/testpic_2s/Manifest.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "dynamic",
+        "low-latency",
+        "chunked-cmaf",
+        "availabilitytimeoffset",
+        "clear"
+      ],
+      "phase": 6,
+      "tests": "Needs ReadableStream on the fetch response. Expected to fall back to standard latency on every legacy TV — confirming that fallback is the test."
+    },
+    {
+      "id": "dash-drm-multidrm",
+      "name": "DASH VOD · Widevine + PlayReady · CENC",
+      "url": "https://media.axprod.net/TestVectors/v7-MultiDRM-SingleKey/Manifest_1080p.mpd",
+      "type": "dash",
+      "verified": "2026-11-27",
+      "properties": [
+        "static",
+        "drm",
+        "widevine",
+        "playready",
+        "cenc",
+        "multi-drm"
+      ],
+      "phase": 4,
+      "requiresLocalConfig": "drm.axinom",
+      "tests": "Axinom public multi-DRM test vector. Needs a licence token: see harness/local-config.example.js. No token is committed to this repo."
+    },
+    {
+      "id": "hls-vod-fmp4",
+      "name": "HLS VOD · fMP4 · 24 variants",
+      "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
+      "type": "hls",
+      "verified": "2026-11-27",
+      "properties": [
+        "vod",
+        "fmp4",
+        "multi-variant",
+        "clear",
+        "ext-x-map"
+      ],
+      "phase": 2,
+      "tests": "Apple's reference fMP4 HLS. The HLS Phase 2 baseline, and the native-playback path on iOS."
+    },
+    {
+      "id": "hls-vod-ts",
+      "name": "HLS VOD · MPEG-TS",
+      "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+      "type": "hls",
+      "verified": "2026-11-27",
+      "properties": [
+        "vod",
+        "mpeg-ts",
+        "multi-variant",
+        "clear"
+      ],
+      "phase": 7,
+      "tests": "Requires the transmux module. Until then, expect a clear unsupported error — that is the correct result, not a failure."
+    },
+    {
+      "id": "hls-live",
+      "name": "HLS live",
+      "url": "https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8",
+      "type": "hls",
+      "verified": "2026-11-27",
+      "properties": [
+        "live",
+        "clear"
+      ],
+      "phase": 3,
+      "tests": "HLS live edge and playlist reload."
+    }
+  ],
+  "gaps": [
+    {
+      "id": "hls-discontinuity-ads",
+      "need": "HLS VOD with EXT-X-DISCONTINUITY ad breaks and EXT-X-DATERANGE markers",
+      "status": "No reliable public stream found. Checked: Apple bipbop advanced (fMP4 and TS), mux.dev test-streams, Unified Streaming demo, livesim2 (serves DASH only on the multi-period paths). None carry discontinuities.",
+      "blocks": "Phase 2 HLS discontinuity → Period mapping, which README §8 flags as the main Phase 2 risk.",
+      "action": "Needs a packaged fixture. Shaka-packager or Unified Packager can cut one from clear content with a mid-roll. Until it exists, the DASH multi-period cases are the only ad-break coverage, and the HLS side of Decision 1 stays unverified.",
+      "partiallyAnswered": "PARTIAL, 2026-11-27: an OTNet stitched mint supplies this shape and it was measured on LG webOS (6 x EXT-X-DISCONTINUITY, 4 x EXT-X-DATERANGE with SCTE35-OUT) - see platforms/docs/otnet.md. That settles the manifest shape a parser must handle, NOT the decode path: the OTNet stream is cbcs-encrypted and needs a key, so a clear fixture is still required to close this gap."
+    },
+    {
+      "id": "dash-inline-ad-periods",
+      "need": "DASH VOD multi-period where ad periods are inline rather than xlink",
+      "status": "Both public multi-period cases (5b, 5c) use xlink, which forces http and is blocked over https.",
+      "blocks": "Nothing — the period model is the same. But it means the committed ad test cannot run over https.",
+      "action": "A bespoke manifest with inline ad periods would remove the http constraint. Low priority.",
+      "partiallyAnswered": "PARTIAL, 2026-11-27: an OTNet stitched DASH mint is exactly this shape - 7 inline periods, xlink=0, content/ad/content/ad/content/postroll - measured on LG webOS. It also needs no http, so it removes that constraint. Still not a closed gap: the stream is cenc-encrypted, so it is not a clear fixture."
+    }
+  ]
+}

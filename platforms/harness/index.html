@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KissPlayer Device Probe</title>
+<!-- KISS_BEACON_META -->
+<link rel="stylesheet" href="style.css">
+</head>
+<body tabindex="0">
+
+<!-- Fault reporting, inline and first, because on a retail Samsung there is
+     no inspector, `sdb shell` answers `closed`, and nothing is logged
+     anywhere you can read. The only way off the set is the network.
+
+     An image request needs no CORS and reads no response, so it works from a
+     file:// widget on a 2016 engine where an XHR POST does not. Learned the
+     hard way on Audibase; see platforms/docs/tizen.md.
+
+     This block is plain ES5 and must stay that way: it has to survive a
+     parse error in everything that follows, which is exactly when it matters
+     most. -->
+<script>
+(function (w, d) {
+  var tag = d.querySelector('meta[name="kiss-beacon"]');
+  var beacon = tag ? tag.getAttribute('content') : null;
+  // Held, because an Image nothing refers to can be collected before it has
+  // sent anything, and the reports that go missing are the ones that arrive
+  // in a burst.
+  var sent = [];
+  var seq = 0;
+  w.__kissBeacon = beacon;
+  w.__kissReport = function (what) {
+    if (!beacon) return;
+    try {
+      var im = new Image();
+      sent.push(im);
+      if (sent.length > 400) sent.shift();
+      seq++;
+      im.src = beacon + '?t=' + new Date().getTime() + '&n=' + seq +
+               '&m=' + encodeURIComponent(String(what).slice(0, 900));
+    } catch (e) {}
+  };
+  // Chunked, for anything too big for one URL — the probe report.
+  w.__kissReportBlob = function (id, text) {
+    if (!beacon) return 0;
+    var size = 800, total = Math.ceil(text.length / size), i;
+    for (i = 0; i < total; i++) {
+      try {
+        var im = new Image();
+        sent.push(im);
+        im.src = beacon + '?blob=' + encodeURIComponent(id) +
+                 '&i=' + i + '&of=' + total +
+                 '&d=' + encodeURIComponent(text.substr(i * size, size));
+      } catch (e) {}
+    }
+    return total;
+  };
+
+  w.__kissReport('boot: html parsed, ' + navigator.userAgent);
+
+  w.onerror = function (msg, file, line, col, err) {
+    var stack = (err && err.stack) ? '\n' + err.stack : '';
+    w.__kissReport('FAULT ' + msg + ' @ ' + (file || '?') + ':' + (line || 0) + stack);
+    // Paint it too: on a TV, read across a room, this is often the whole
+    // diagnosis.
+    try {
+      var box = d.getElementById('fault');
+      if (box) {
+        box.style.display = 'block';
+        box.textContent = msg + '\n' + (file || '?') + ':' + (line || 0);
+      }
+    } catch (e) {}
+    return false;
+  };
+  d.addEventListener('error', function (e) {
+    // A script or stylesheet that 404s raises this with the element as the
+    // target rather than the window. Worth reporting, not worth covering the
+    // screen for.
+    if (e.target && e.target !== w) {
+      w.__kissReport('resource failed: ' + (e.target.src || e.target.href || '?'));
+    }
+  }, true);
+})(window, document);
+</script>
+
+<pre id="fault"></pre>
+
+<header>
+  <h1>KissPlayer Device Probe</h1>
+  <div id="device-line">detecting&hellip;</div>
+</header>
+
+<nav id="tabs">
+  <button class="tab" data-panel="p-caps"  data-nav>Capabilities</button>
+  <button class="tab" data-panel="p-conf"  data-nav>Conformance</button>
+  <button class="tab" data-panel="p-play"  data-nav>Streams</button>
+  <button class="tab" data-panel="p-rep"   data-nav>Report</button>
+  <!-- A page, not a panel: the demo is a viewing surface with its own
+       controls, and it should not inherit the probe's stat-panel layout. -->
+  <a class="tab" href="player.html" data-nav>Demo &raquo;</a>
+</nav>
+
+<main>
+  <section id="p-caps" class="panel">
+    <p class="hint">Three tiers. Tier&nbsp;1 asks whether the API exists, tier&nbsp;2 asks
+    the device what it supports, tier&nbsp;3 builds a real MediaSource and tries it.
+    <strong>Disagreement between tier&nbsp;2 and tier&nbsp;3 is the interesting
+    result</strong> &mdash; it means this device lies, and that is what the quirks
+    table is for.</p>
+    <div id="caps-out" class="out">running&hellip;</div>
+  </section>
+
+  <section id="p-conf" class="panel">
+    <p class="hint">MSE behaviour tests. These answer the open questions in
+    <code>docs/architecture/compatibility.md</code> &sect;5 &mdash; every one of those is
+    a hypothesis until a real device answers it.</p>
+    <button id="run-conf" data-nav>Run conformance tests</button>
+    <div id="conf-out" class="out">not run</div>
+  </section>
+
+  <section id="p-play" class="panel">
+    <p class="hint">Plays a stream with a deliberately dumb sequential MSE loader
+    &mdash; lowest representation, no ABR, no recovery. It is a stream probe, not a
+    player: minimal variables, so a failure means the device or the stream.
+    <strong>This is not KissPlayer</strong> &mdash; the player is not written yet.</p>
+    <!-- Video first, list second. With the list first the video sits below the
+         fold on a 1080p set and plays where nobody can see it. -->
+    <div id="player-wrap">
+      <video id="v" controls playsinline></video>
+      <div id="play-stat" class="out small">idle &mdash; pick a stream below</div>
+    </div>
+    <div id="stream-list" class="list">loading catalogue&hellip;</div>
+  </section>
+
+  <section id="p-rep" class="panel">
+    <p class="hint">Sanitised: no tokens, no licence payloads, no URL query
+    strings. Safe to attach to a public issue &mdash; which is the point, since this
+    repo is open source.</p>
+    <button id="mk-rep" data-nav>Build report</button>
+    <button id="send-rep" data-nav>Send to collector</button>
+    <button id="dl-rep" data-nav>Download JSON</button>
+    <div id="rep-out" class="out mono">not built</div>
+  </section>
+</main>
+
+<footer id="status">Use the arrow keys / D-pad. OK selects. Back returns to the tabs, then exits.</footer>
+
+<script>window.KISS_LOCAL = window.KISS_LOCAL || {};</script>
+<script src="local-config.js" onerror="void 0"></script>
+<!-- KISS_STREAMS_INLINE -->
+<script src="nav.js"></script>
+<script src="probe.js"></script>
+<script src="conformance.js"></script>
+<script src="dash-min.js"></script>
+<script src="drm-min.js"></script>
+<script src="otnet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

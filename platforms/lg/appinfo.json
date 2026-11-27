@@ -1,0 +1,20 @@
+{
+  "id": "com.kissplayer.probe",
+  "version": "1.0.0",
+  "vendor": "KissPlayer",
+  "type": "web",
+  "main": "index.html",
+  "title": "KissPlayer Probe",
+  "appDescription": "Capability and MSE conformance probe for KissPlayer",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#101418",
+  "bgColor": "#101418",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "supportPortraitMode": false,
+  "requiredPermissions": [
+    "time.query",
+    "internet.access"
+  ]
+}

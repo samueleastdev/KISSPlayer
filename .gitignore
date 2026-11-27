@@ -42,3 +42,10 @@ static/devtools
 *.local
 .yarn/install-state.gz
 .yarn/berry
+
+# Credentials. Nothing in this repo reads a .env — device and source config
+# lives in platforms/harness/local-config.js — but an ignored .env is cheaper
+# than a leaked one.
+.env
+.env.*
+!.env.example

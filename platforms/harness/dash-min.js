@@ -1,0 +1,1025 @@
+/* Minimal DASH stream probe. ES5 only, XHR, callbacks.
+ *
+ * NOT the player, and not a prototype of it. Deliberately dumb: lowest
+ * representation, strictly sequential, no ABR, no recovery, no retry. The
+ * point is to have as few variables as possible, so when a stream fails on a
+ * TV you learn something about the device or the stream rather than about
+ * this code.
+ *
+ * It does do three things on purpose, because they are what the ad test needs:
+ *   - resolves xlink:href remote periods (how DASH ad periods arrive)
+ *   - sets timestampOffset per period (how a period transition works at all)
+ *   - walks appended segments for `emsg` boxes (how in-band SCTE-35 arrives)
+ */
+(function (w) {
+  'use strict';
+
+  function get(url, type, cb) {
+    var x = new XMLHttpRequest();
+    x.open('GET', url, true);
+    if (type) x.responseType = type;
+    x.timeout = 25000;
+    x.onload = function () {
+      if (x.status >= 200 && x.status < 300) cb(null, type === 'arraybuffer' ? x.response : x.responseText);
+      else cb('HTTP ' + x.status + ' ' + url.split('?')[0]);
+    };
+    x.onerror = function () { cb('network/CORS error: ' + url.split('?')[0]); };
+    x.ontimeout = function () { cb('timeout: ' + url.split('?')[0]); };
+    try { x.send(); } catch (e) { cb('send threw: ' + e.message); }
+  }
+
+  function baseOf(url) { return url.substring(0, url.lastIndexOf('/') + 1); }
+
+  function resolve(base, ref) {
+    if (!ref) return base;
+    if (/^https?:\/\//i.test(ref)) return ref;
+    if (ref.charAt(0) === '/') {
+      var m = /^(https?:\/\/[^/]+)/i.exec(base);
+      return (m ? m[1] : '') + ref;
+    }
+    if (ref === './') return base;
+    return base + ref;
+  }
+
+  function kids(el, name) {
+    var out = [], c = el.childNodes, i;
+    for (i = 0; i < c.length; i++) {
+      if (c[i].nodeType === 1 && (c[i].localName || c[i].nodeName.replace(/^.*:/, '')) === name) out.push(c[i]);
+    }
+    return out;
+  }
+  function attr(el, n, dflt) {
+    var v = el.getAttribute(n);
+    return (v === null || v === '') ? dflt : v;
+  }
+  function baseUrlIn(el) {
+    var b = kids(el, 'BaseURL');
+    return b.length ? (b[0].textContent || '').replace(/^\s+|\s+$/g, '') : null;
+  }
+  function dur(s) {
+    if (!s) return null;
+    var m = /^P(?:([\d.]+)Y)?(?:([\d.]+)M)?(?:([\d.]+)D)?(?:T(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?)?$/.exec(s);
+    if (!m) return null;
+    return (+(m[3] || 0)) * 86400 + (+(m[4] || 0)) * 3600 + (+(m[5] || 0)) * 60 + (+(m[6] || 0));
+  }
+
+  /* ---- MPD parsing (SegmentTemplate only: $Number$ and $Time$) ---- */
+
+  function parseTemplate(el, repId, bandwidth) {
+    if (!el) return null;
+    var timescale = +attr(el, 'timescale', 1);
+    var tl = [], tlNode = kids(el, 'SegmentTimeline')[0], t = 0, i, s, list;
+
+    if (tlNode) {
+      list = kids(tlNode, 'S');
+      for (i = 0; i < list.length; i++) {
+        s = list[i];
+        var ta = s.getAttribute('t');
+        if (ta !== null) t = +ta;
+        var d = +attr(s, 'd', 0), r = +attr(s, 'r', 0);
+        tl.push({ t: t, d: d, r: r });
+        t += d * (r + 1);
+      }
+    }
+
+    function subst(tpl, number, time) {
+      if (!tpl) return '';
+      return tpl
+        .replace(/\$RepresentationID\$/g, repId)
+        .replace(/\$Bandwidth\$/g, String(bandwidth))
+        .replace(/\$Number(%0(\d+)d)?\$/g, function (_, p, width) {
+          var v = String(number);
+          if (width) while (v.length < +width) v = '0' + v;
+          return v;
+        })
+        .replace(/\$Time\$/g, String(time))
+        .replace(/\$\$/g, '$');
+    }
+
+    return {
+      timescale: timescale,
+      /* In timescale units. A player's timestampOffset is
+         periodStart - presentationTimeOffset/timescale; ignoring it is what
+         made the live multi-period case land at twice the epoch. */
+      presentationTimeOffset: +attr(el, 'presentationTimeOffset', 0),
+      duration: attr(el, 'duration', null) ? +attr(el, 'duration', 0) : null,
+      startNumber: +attr(el, 'startNumber', 1),
+      initTpl: attr(el, 'initialization', ''),
+      mediaTpl: attr(el, 'media', ''),
+      timeline: tl,
+      subst: subst
+    };
+  }
+
+  /* Expand a template into a bounded segment list. Capped, because an
+     unbounded list is exactly the memory failure the design avoids. */
+  function expand(tmpl, periodDuration, cap) {
+    var out = [], i, j, n = tmpl.startNumber, time, count;
+    cap = cap || 400;
+
+    if (tmpl.timeline.length) {
+      for (i = 0; i < tmpl.timeline.length && out.length < cap; i++) {
+        var e = tmpl.timeline[i];
+        time = e.t;
+        for (j = 0; j <= e.r && out.length < cap; j++) {
+          out.push({ number: n, time: time, dur: e.d / tmpl.timescale });
+          time += e.d; n++;
+        }
+      }
+    } else if (tmpl.duration) {
+      var segDur = tmpl.duration / tmpl.timescale;
+      count = periodDuration ? Math.ceil(periodDuration / segDur) : cap;
+      if (count > cap) count = cap;
+      for (i = 0; i < count; i++) {
+        out.push({ number: n + i, time: (n + i - tmpl.startNumber) * tmpl.duration, dur: segDur });
+      }
+    }
+    return out;
+  }
+
+  function parsePeriodEl(pEl, mpdBase, inheritedBase, index) {
+    var pBase = resolve(inheritedBase, baseUrlIn(pEl) || '');
+    var period = {
+      id: attr(pEl, 'id', 'P' + index),
+      start: dur(attr(pEl, 'start', null)),
+      duration: dur(attr(pEl, 'duration', null)),
+      video: null, audio: null,
+      adMarkers: []
+    };
+
+    var evs = kids(pEl, 'EventStream'), i;
+    for (i = 0; i < evs.length; i++) {
+      period.adMarkers.push({ where: 'EventStream', scheme: attr(evs[i], 'schemeIdUri', '?'), events: kids(evs[i], 'Event').length });
+    }
+
+    var sets = kids(pEl, 'AdaptationSet');
+    for (i = 0; i < sets.length; i++) {
+      var as = sets[i];
+      var asBase = resolve(pBase, baseUrlIn(as) || '');
+      var ct = (attr(as, 'contentType', '') || attr(as, 'mimeType', '')).toLowerCase();
+      var inband = kids(as, 'InbandEventStream');
+      var k;
+      for (k = 0; k < inband.length; k++) {
+        period.adMarkers.push({ where: 'InbandEventStream', scheme: attr(inband[k], 'schemeIdUri', '?'), events: null });
+      }
+
+      var reps = kids(as, 'Representation'), best = null;
+      for (k = 0; k < reps.length; k++) {
+        var r = reps[k];
+        var bw = +attr(r, 'bandwidth', 0);
+        var codecs = attr(r, 'codecs', attr(as, 'codecs', ''));
+        var mime = attr(r, 'mimeType', attr(as, 'mimeType', ''));
+        var tmplEl = kids(r, 'SegmentTemplate')[0] || kids(as, 'SegmentTemplate')[0];
+        var cand = {
+          id: attr(r, 'id', 'R' + k),
+          bandwidth: bw,
+          codecs: codecs,
+          mime: mime,
+          width: +attr(r, 'width', 0) || null,
+          height: +attr(r, 'height', 0) || null,
+          base: resolve(asBase, baseUrlIn(r) || ''),
+          tmpl: parseTemplate(tmplEl, attr(r, 'id', 'R' + k), bw)
+        };
+        if (!cand.tmpl) continue;
+        /* lowest bandwidth: fastest to fetch, least likely to be the variable */
+        if (!best || cand.bandwidth < best.bandwidth) best = cand;
+      }
+      if (!best) continue;
+
+      var isVideo = ct.indexOf('video') >= 0 || (best.mime || '').indexOf('video') >= 0;
+      var isAudio = ct.indexOf('audio') >= 0 || (best.mime || '').indexOf('audio') >= 0;
+      if (isVideo && !period.video) period.video = best;
+      else if (isAudio && !period.audio) period.audio = best;
+    }
+    return period;
+  }
+
+  /* Parse, then resolve any xlink remote periods. This is how DASH ad periods
+     arrive, so the ad test depends on it. */
+  function parseMpd(text, url, cb) {
+    var xml;
+    try { xml = new DOMParser().parseFromString(text, 'application/xml'); }
+    catch (e) { cb('XML parse failed: ' + e.message); return; }
+
+    var mpd = xml.documentElement;
+    if (!mpd || (mpd.localName || mpd.nodeName) !== 'MPD') { cb('not an MPD'); return; }
+
+    var mpdBase = resolve(baseOf(url), baseUrlIn(mpd) || '');
+    var out = {
+      live: attr(mpd, 'type', 'static') === 'dynamic',
+      duration: dur(attr(mpd, 'mediaPresentationDuration', null)),
+      minimumUpdatePeriod: dur(attr(mpd, 'minimumUpdatePeriod', null)),
+      periods: [],
+      notes: []
+    };
+
+    var pEls = kids(mpd, 'Period'), pending = 0, i, finished = false;
+    var slots = new Array(pEls.length);
+
+    function maybeDone() {
+      if (finished || pending > 0) return;
+      finished = true;
+      var flat = [], k;
+      for (k = 0; k < slots.length; k++) if (slots[k]) flat.push(slots[k]);
+      /* fill in period starts where the manifest left them implicit */
+      var t = 0;
+      for (k = 0; k < flat.length; k++) {
+        if (flat[k].start === null || flat[k].start === undefined) flat[k].start = t;
+        t = flat[k].start + (flat[k].duration || 0);
+      }
+      out.periods = flat;
+      cb(null, out);
+    }
+
+    for (i = 0; i < pEls.length; i++) {
+      (function (pEl, idx) {
+        var href = pEl.getAttribute('xlink:href') ||
+                   pEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (!href) {
+          slots[idx] = parsePeriodEl(pEl, mpdBase, mpdBase, idx);
+          return;
+        }
+        /* An xlink period: the ad slot. Resolve it. */
+        var abs = resolve(mpdBase, href);
+        var mixed = (w.location.protocol === 'https:' && /^http:/i.test(abs));
+        if (mixed) {
+          out.notes.push('xlink period ' + idx + ' is http:// but the page is https:// — the browser will block it. ' +
+                         'Serve the harness over http (./build.sh serve) to exercise the ad period.');
+          slots[idx] = { id: 'xlink-blocked-' + idx, start: dur(attr(pEl, 'start', null)),
+                         duration: dur(attr(pEl, 'duration', null)), video: null, audio: null,
+                         adMarkers: [{ where: 'xlink', scheme: abs, events: null }], blocked: 'mixed-content' };
+          return;
+        }
+        pending++;
+        get(abs, '', function (err, body) {
+          pending--;
+          if (err) {
+            out.notes.push('xlink period ' + idx + ' failed to resolve: ' + err);
+            slots[idx] = { id: 'xlink-failed-' + idx, start: dur(attr(pEl, 'start', null)),
+                           duration: dur(attr(pEl, 'duration', null)), video: null, audio: null,
+                           adMarkers: [{ where: 'xlink', scheme: abs, events: null }], blocked: err };
+          } else {
+            try {
+              var rx = new DOMParser().parseFromString(body, 'application/xml');
+              var rp = rx.documentElement &&
+                       ((rx.documentElement.localName || '') === 'Period'
+                          ? rx.documentElement
+                          : kids(rx.documentElement, 'Period')[0]);
+              if (rp) {
+                slots[idx] = parsePeriodEl(rp, mpdBase, baseOf(abs), idx);
+                slots[idx].fromXlink = true;
+                slots[idx].adMarkers.push({ where: 'xlink', scheme: abs, events: null });
+              } else {
+                out.notes.push('xlink period ' + idx + ' had no <Period>');
+              }
+            } catch (e) {
+              out.notes.push('xlink period ' + idx + ' parse failed: ' + e.message);
+            }
+          }
+          maybeDone();
+        });
+      })(pEls[i], i);
+    }
+    maybeDone();
+  }
+
+  /* ---- emsg scan: how in-band SCTE-35 actually arrives ---- */
+  function scanEmsg(buf) {
+    var dv, u8, pos = 0, found = [], size, type, i, s;
+    try { u8 = new Uint8Array(buf); dv = new DataView(buf); } catch (e) { return found; }
+
+    while (pos + 8 <= u8.length) {
+      size = dv.getUint32(pos);
+      type = String.fromCharCode(u8[pos + 4], u8[pos + 5], u8[pos + 6], u8[pos + 7]);
+      if (size === 1) break;            /* 64-bit size: not worth handling here */
+      if (size < 8) break;
+
+      if (type === 'emsg') {
+        /* read scheme_id_uri.
+           v0: scheme_id_uri is the first field after version+flags.
+           v1: it follows timescale(4) + presentation_time(8) +
+               event_duration(4) + id(4) = 20 bytes.
+           This was 16, which is the count with `id` forgotten, and it put
+           the read 4 bytes early: every v1 scheme came back with four
+           bytes of the id glued to the front of the string, e.g.
+           "k\tnrurn:scte:scte35:2013:bin". */
+        var ver = u8[pos + 8];
+        var p = pos + 12 + (ver === 1 ? 20 : 0);
+        s = '';
+        for (i = p; i < pos + size && i < u8.length && u8[i] !== 0 && s.length < 120; i++) {
+          s += String.fromCharCode(u8[i]);
+        }
+        found.push({ version: ver, scheme: s, bytes: size });
+      }
+      pos += size;
+    }
+    return found;
+  }
+
+  /* ---- box readers ----
+   *
+   * Where a period's media actually sits on its own timeline. The probe needs
+   * this to place a period rather than trusting the manifest's arithmetic:
+   * `tfdt.baseMediaDecodeTime` is what the bytes say, and the manifest is only
+   * what the packager claims. When the two disagree the bytes win, which is
+   * the whole reason the earlier version put live periods in the wrong place.
+   *
+   * Only two boxes, read by path, no general parser. */
+  function findBox(u8, start, end, type) {
+    var pos = start;
+    while (pos + 8 <= end) {
+      var size = (u8[pos] << 24 | u8[pos + 1] << 16 | u8[pos + 2] << 8 | u8[pos + 3]) >>> 0;
+      var t = String.fromCharCode(u8[pos + 4], u8[pos + 5], u8[pos + 6], u8[pos + 7]);
+      if (size < 8) return null;
+      if (t === type) return { start: pos, end: Math.min(pos + size, end), body: pos + 8 };
+      pos += size;
+    }
+    return null;
+  }
+
+  function findPath(buf, path) {
+    var u8;
+    try { u8 = new Uint8Array(buf); } catch (e) { return null; }
+    var start = 0, end = u8.length, i, box = null;
+    for (i = 0; i < path.length; i++) {
+      box = findBox(u8, start, end, path[i]);
+      if (!box) return null;
+      start = box.body; end = box.end;
+    }
+    return { u8: u8, box: box };
+  }
+
+  function u32(u8, o) {
+    return (u8[o] << 24 | u8[o + 1] << 16 | u8[o + 2] << 8 | u8[o + 3]) >>> 0;
+  }
+
+  /* The track's own timescale, from the init segment. tfdt is expressed in
+     this, not in the SegmentTemplate's timescale, and assuming they match is
+     a bug waiting for the one stream where they do not. */
+  function mdhdTimescale(initBuf) {
+    var found = findPath(initBuf, ['moov', 'trak', 'mdia', 'mdhd']);
+    if (!found) return null;
+    var u8 = found.u8, body = found.box.body;
+    var version = u8[body];
+    /* body: version(1) flags(3), then v0 creation(4) modified(4) timescale(4)
+       or v1 creation(8) modified(8) timescale(4). */
+    return u32(u8, body + 4 + (version === 1 ? 16 : 8));
+  }
+
+  /* Decode time of the first sample in a media segment, in track timescale. */
+  function tfdtBaseTime(segBuf) {
+    var found = findPath(segBuf, ['moof', 'traf', 'tfdt']);
+    if (!found) return null;
+    var u8 = found.u8, body = found.box.body;
+    var version = u8[body];
+    if (version === 1) {
+      return u32(u8, body + 4) * 4294967296 + u32(u8, body + 8);
+    }
+    return u32(u8, body + 4);
+  }
+
+  /* ---- gap jumping ----
+   *
+   * A stitched stream does not hand you one continuous buffer. Measured on
+   * this OTNet stitch: the preroll's media ends at 78.999999 while the next
+   * period starts at 79.104000, because the period's declared duration
+   * overshoots the media inside it by 104ms. The element stops dead in that
+   * hole -- readyState drops to 1, currentTime stays put, and nothing starts
+   * it again. Seen on the television as a freeze at the end of the preroll.
+   *
+   * Every mature player does this; Shaka calls it smallGapLimit and jumps
+   * anything under half a second. It is the reason the same stream plays
+   * there and froze here, and it is why the architecture proposal makes gap
+   * detection and jumping a BufferController responsibility rather than an
+   * optional extra.
+   *
+   * Only forward, only over holes small enough to be a packaging artefact,
+   * and every jump is logged and counted. A big hole is a real failure and
+   * must stay visible rather than being papered over. */
+  function gapJumper(video, stat, log) {
+    var LIMIT = 0.5;
+    var lastTarget = -1, lastAt = 0, lastT = -1, stalledTicks = 0;
+    var timer = setInterval(function () {
+      if (video.paused) { lastT = video.currentTime; stalledTicks = 0; return; }
+
+      /* Stall detection by progress, not by readyState.
+       *
+       * Two earlier versions of this guard both failed on the same hole:
+       *   - skipping while `seeking` -- a seek into the hole never completes,
+       *     so `seeking` stays true forever and the rescue never ran;
+       *   - skipping while `readyState > 2` -- the element reports
+       *     HAVE_ENOUGH_DATA at 78.830 because there *is* data at 79.104,
+       *     just not reachable. currentTime froze while readyState stayed 4.
+       *
+       * The only reliable signal is that the playhead has stopped moving
+       * while nothing is paused. Measured frozen at 78.830 with readyState 4
+       * and the decoded frame count static at 2370. */
+      var now0 = video.currentTime;
+      if (Math.abs(now0 - lastT) > 0.02) { lastT = now0; stalledTicks = 0; return; }
+      stalledTicks++;
+      if (stalledTicks < 3) return;
+
+      var b, i, next = null, t = video.currentTime;
+      try { b = video.buffered; } catch (e) { return; }
+
+      /* The hole is measured from the end of the range the playhead sits in,
+         not from the playhead itself. Measuring from currentTime makes the
+         hole look as big as however early the element gave up: stalled at
+         78.600 inside a range ending 79.000, the real 104ms hole measured
+         0.504s and was wrongly refused as too big to jump. */
+      var cur = t;
+      for (i = 0; i < b.length; i++) {
+        if (t >= b.start(i) && t <= b.end(i)) { cur = b.end(i); break; }
+      }
+      for (i = 0; i < b.length; i++) {
+        if (b.start(i) > t) { next = b.start(i); break; }
+      }
+      if (next === null) return;
+
+      /* Only rescue a stall that is actually at the edge of the data. With
+         a second of playable media still ahead, a frozen playhead is some
+         other problem and jumping would skip content -- at startup the
+         playhead sits at 0 inside the first range, and an unguarded jump
+         there would leap straight over the preroll. */
+      if (cur - t > 1.0) return;
+
+      var gap = next - cur;
+      if (next <= t) return;
+      if (gap < 0) gap = 0;
+      if (gap > LIMIT) {
+        if (!stat.bigGapReported) {
+          stat.bigGapReported = true;
+          log('stalled at ' + t.toFixed(3) + ' with a ' + gap.toFixed(3) +
+              's hole to ' + next.toFixed(3) + ' -- too big to jump, leaving it visible');
+        }
+        return;
+      }
+
+      /* Loop protection: if the same target did not take, do not sit here
+         re-issuing it forever. Two attempts, then leave it visible. */
+      var target = next + 0.001;
+      var now = new Date().getTime();
+      if (Math.abs(target - lastTarget) < 0.002 && now - lastAt < 3000) return;
+      lastTarget = target; lastAt = now;
+
+      stat.gapJumps = (stat.gapJumps || 0) + 1;
+      log('gap jump ' + stat.gapJumps + ': ' + t.toFixed(3) + ' -> ' + target.toFixed(3) +
+          ' (' + Math.round(gap * 1000) + 'ms hole at a period boundary)');
+      try { video.currentTime = target; } catch (e) {}
+    }, 250);
+    return function () { clearInterval(timer); };
+  }
+
+  /* ---- sequential playback ---- */
+
+  function play(opts) {
+    var url = opts.url, video = opts.video, log = opts.onLog || function () {};
+    var onStat = opts.onStat || function () {};
+    var cancelled = false;
+    var stat = {
+      url: url.split('?')[0], periods: 0, periodIndex: 0, segments: 0, bytes: 0,
+      emsg: [], adMarkers: [], firstFrameMs: null, errors: [], notes: []
+    };
+    var t0 = Date.now();
+
+    function fail(msg) {
+      if (cancelled) return;
+      stat.errors.push(msg);
+      log('FAIL ' + msg);
+      onStat(stat);
+    }
+
+    get(url, '', function (err, text) {
+      if (cancelled) return;
+      if (err) { fail('manifest: ' + err); return; }
+      log('manifest ' + text.length + ' bytes');
+
+      parseMpd(text, url, function (pe, mpd) {
+        if (cancelled) return;
+        if (pe) { fail(pe); return; }
+
+        stat.periods = mpd.periods.length;
+        stat.notes = mpd.notes.slice(0);
+        var i, j;
+        for (i = 0; i < mpd.periods.length; i++) {
+          for (j = 0; j < mpd.periods[i].adMarkers.length; j++) {
+            stat.adMarkers.push({ period: mpd.periods[i].id, marker: mpd.periods[i].adMarkers[j] });
+          }
+        }
+        log(mpd.periods.length + ' period(s), ' + (mpd.live ? 'live' : 'VOD') +
+            ', ' + stat.adMarkers.length + ' ad marker(s) in the manifest');
+        for (i = 0; i < stat.notes.length; i++) log('NOTE ' + stat.notes[i]);
+        onStat(stat);
+
+        var playable = [];
+        for (i = 0; i < mpd.periods.length; i++) if (mpd.periods[i].video) playable.push(mpd.periods[i]);
+        if (!playable.length) { fail('no period with a parsable video SegmentTemplate'); return; }
+
+        startMse(mpd, playable);
+      });
+    });
+
+    function startMse(mpd, periods) {
+      if (typeof w.MediaSource !== 'function') { fail('no MediaSource on this device'); return; }
+
+      var v0 = periods[0].video;
+      var vMime = (v0.mime || 'video/mp4') + '; codecs="' + v0.codecs + '"';
+      var supported = true;
+      try { supported = MediaSource.isTypeSupported(vMime); } catch (e) {}
+      if (!supported) { fail('device does not support ' + vMime); return; }
+
+      /* DRM, when the caller supplied a licence url.
+       *
+       * Keys go on before the object URL, because `setMediaKeys` has to win
+       * the race against the first `encrypted` event, and on these engines
+       * the ordering is not something to find out the hard way. Everything
+       * after this point is identical for clear and encrypted streams. */
+      function withKeys(next) {
+        if (!opts.drm || !opts.drm.licenceUrl) { next(); return; }
+        if (!w.KissDrm) { fail('stream is encrypted but drm-min.js is not loaded'); return; }
+        w.KissDrm.attach({
+          video: video,
+          licenceUrl: opts.drm.licenceUrl,
+          system: opts.drm.system,
+          videoMime: vMime,
+          onLog: log
+        }, function (err) {
+          if (err) { fail(err); return; }
+          next();
+        });
+      }
+
+      withKeys(function () {
+      var mode = opts.timeline === 'real' ? 'real' : 'compact';
+
+      /* Total presentation length, from the periods themselves. Needed by
+         anything drawing a seek bar, and it is also what makes `duration`
+         finite rather than Infinity on an MSE stream. */
+      var timelineEnd = 0;
+      for (var pq = 0; pq < periods.length; pq++) {
+        var pe = (periods[pq].start || 0) + (periods[pq].duration || 0);
+        if (pe > timelineEnd) timelineEnd = pe;
+      }
+      /* A single-period VOD carries its length on the MPD rather than on the
+         Period, so summing periods gives zero and anything drawing a timeline
+         gets nothing to scale against. Observed on dash-vod-clear: playing
+         fine, seek bar empty. */
+      if (!timelineEnd && mpd.duration) timelineEnd = mpd.duration;
+      stat.timelineDuration = timelineEnd || null;
+
+      var ms = new MediaSource();
+      var objUrl = URL.createObjectURL(ms);
+      video.src = objUrl;
+
+      /* Start playback from a media event, not from a check after each
+         append.
+
+         The old version tested video.readyState after appending each
+         segment, so if the element had not caught up by the time the last
+         segment landed, play() was never called at all and the probe sat
+         on a black rectangle with a full buffer. Observed on a Chromium 53
+         LG: every segment appended, no "first frame" line, no picture. */
+      var started = false;
+      function onPlayable() {
+        if (started || cancelled) return;
+        started = true;
+        stat.firstFrameMs = Date.now() - t0;
+        log('first frame ready at ' + stat.firstFrameMs + 'ms, readyState=' + video.readyState);
+        onStat(stat);
+        try {
+          var p = video.play();
+          // play() returns undefined before Chrome 50 (Tizen 3.0 is 47), so
+          // only chain when there is something to chain.
+          if (p && p['catch']) {
+            p['catch'](function (err) {
+              log('play() rejected: ' + (err && err.name ? err.name : err));
+            });
+          }
+        } catch (e) {
+          log('play() threw: ' + (e && e.name ? e.name : e));
+        }
+      }
+      video.addEventListener('loadeddata', onPlayable, false);
+      video.addEventListener('canplay', onPlayable, false);
+
+      var stopGapWatch = gapJumper(video, stat, log);
+
+      opts.onDispose && opts.onDispose(function () {
+        cancelled = true;
+        try { stopGapWatch(); } catch (e) {}
+        try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+        try { video.removeAttribute('src'); video.load(); } catch (e) {}
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+      });
+
+      ms.addEventListener('sourceopen', function () {
+        if (cancelled) return;
+        /* Video and, when the stream has one and the device will take it,
+           audio. The probe was video-only for a long time, which is fine for
+           "did the bytes append" and useless for "does this look right to a
+           person" -- a demo with no sound is not a demo. Audio is optional
+           rather than required: a video-only probe result is still a result,
+           and refusing to play at all because one AdaptationSet is awkward
+           would lose the measurement. */
+        var tracks = [], sb;
+        try { sb = ms.addSourceBuffer(vMime); }
+        catch (e) { fail('addSourceBuffer(' + vMime + '): ' + e.message); return; }
+        tracks.push({ kind: 'video', sb: sb, mime: vMime, timescale: null });
+        log('SourceBuffer ' + vMime);
+
+        var a0 = periods[0].audio;
+        if (a0) {
+          var aMime = (a0.mime || 'audio/mp4') + '; codecs="' + a0.codecs + '"';
+          var aOk = true;
+          try { aOk = MediaSource.isTypeSupported(aMime); } catch (e) { aOk = false; }
+          if (aOk) {
+            try {
+              tracks.push({ kind: 'audio', sb: ms.addSourceBuffer(aMime), mime: aMime, timescale: null });
+              log('SourceBuffer ' + aMime);
+            } catch (e) {
+              log('WARN audio addSourceBuffer(' + aMime + ') failed: ' + e.message + ' -- continuing video only');
+            }
+          } else {
+            log('WARN device rejects ' + aMime + ' -- continuing video only');
+          }
+        } else {
+          log('no audio AdaptationSet in this stream');
+        }
+        /* Measurements and eviction are driven off the video buffer: it is
+           the larger of the two and the one that runs out first. */
+        var vsb = tracks[0].sb;
+        /* Only in real mode: in compact mode the appended timeline is
+           deliberately shorter than the declared one, and claiming the
+           declared duration would make the element wait for media that is
+           never coming. */
+        if (mode === 'real' && timelineEnd) {
+          try { ms.duration = timelineEnd; } catch (e) { log('WARN ms.duration threw: ' + (e.name || e)); }
+        }
+        var pi = 0;
+
+        /* Where the next period's media gets placed, in presentation seconds.
+         *
+         * The probe appends periods back to back instead of at their real
+         * timeline positions, and that is the difference between a test that
+         * exercises a period transition and one that only looks like it does.
+         *
+         * Appending at the true positions is what a player must do, but a
+         * player also fetches the whole period. This fetches a handful of
+         * segments per period, so the true timeline came out as islands --
+         * 0-8s, then 250-270s, then 560-568s on the DASH-IF ad case. Playback
+         * reached 8s, found a 242-second hole and stalled there forever. Every
+         * period was appended and the device never decoded across a single
+         * boundary, which is the one thing the ad test exists to prove.
+         *
+         * Compacted, the same fetch plays content -> ad -> content straight
+         * through, so the transition is actually decoded and actually visible
+         * on the television. The real offset is still computed and logged for
+         * comparison. */
+        var timelineBase = 0;
+        var trackTimescale = null;
+
+        /* Two placement modes, because the two things you want from this are
+         * not the same thing.
+         *
+         *   'compact'  periods back to back, a few segments each. For streams
+         *              whose periods are minutes long (the DASH-IF ad cases
+         *              are 250s / 60s / 250s), sampling is the only option,
+         *              and compacting is what makes the samples contiguous
+         *              enough to decode across a boundary at all.
+         *
+         *   'real'     true timeline, whole periods, stop at a budget. For a
+         *              stream already stitched into abutting periods -- an
+         *              OTNet stitch is 79s + 76s + 79s + ... with no gaps --
+         *              this plays exactly as the source intends: ads of their
+         *              real length, in their real places. Compacting such a
+         *              stream to a few seconds per period just flicks between
+         *              ad and content.
+         *
+         * Compact stays the default: most of the catalogue needs it. */
+        /* A sliding window, not a fixed budget.
+         *
+         * The first attempt appended a flat 170s and called endOfStream. It
+         * played the preroll, all of the first content period and into the
+         * midroll, then stopped dead at 171.104s with `ended` true -- which
+         * on a television is indistinguishable from a failure, and is not
+         * watching the stream, it is watching the first third of it.
+         *
+         * Fetching the whole 542s up front is not the answer either: at
+         * ~1.1Mbps that is ~70MB in one SourceBuffer, and the capacity test
+         * on this set stopped at its own ceiling rather than the device's, so
+         * the real limit is unknown. Instead keep `ahead` seconds in front of
+         * the playhead and drop what is `behind` it. Memory stays flat and the
+         * stream plays to the end.
+         *
+         * Eviction is safe to rely on here because the Conformance panel
+         * measured it on this device: remove() took buffered from 8s to 0s by
+         * updateend, in 2ms. On a device where that failed this would need to
+         * verify rather than trust -- which is the open question in
+         * compatibility.md §5 and exactly why the probe asks it. */
+        var ahead = typeof opts.aheadSeconds === 'number' ? opts.aheadSeconds : 0;
+        var behind = typeof opts.behindSeconds === 'number' ? opts.behindSeconds : 0;
+        var budget = opts.budgetSeconds || 0;
+
+        function bufferedSeconds() {
+          var t = 0, i;
+          try {
+            for (i = 0; i < vsb.buffered.length; i++) t += vsb.buffered.end(i) - vsb.buffered.start(i);
+          } catch (e) {}
+          return t;
+        }
+
+        /* End of the buffered run the playhead is sitting in, treating the
+           period-boundary holes as part of the same run.
+           
+           Measuring only the one range the playhead is inside under-counts
+           badly on a stitched stream: with the playhead at 39s and a hole at
+           79.000, it reported 40s ahead while the buffer actually reached
+           362s, so the throttle never engaged and memory grew anyway. Small
+           holes are coalesced with the same 0.5s limit the gap jumper uses,
+           so both agree on what counts as continuous. */
+        function bufferedAhead() {
+          var t = video.currentTime, i, end = null;
+          try {
+            for (i = 0; i < vsb.buffered.length; i++) {
+              var st = vsb.buffered.start(i), en = vsb.buffered.end(i);
+              if (end === null) {
+                if (t >= st - 0.25 && t <= en) end = en;
+              } else if (st - end <= 0.5) {
+                end = en;
+              } else {
+                break;
+              }
+            }
+          } catch (e) {}
+          return end === null ? 0 : end - t;
+        }
+
+        /* Hold off fetching while there is already enough in front.
+         *
+         * Never while playback has not started. The throttle measures ahead
+         * of `currentTime`, and before the first frame that is 0 forever, so
+         * a throttle that applies then can wait on a drain that cannot
+         * happen. It deadlocked exactly once, and only because audio was
+         * queued behind it; the interleaving above is the real fix, but a
+         * throttle that can wedge the loader should not be left armed before
+         * there is a playhead to measure from. */
+        function playbackStarted() {
+          return video.currentTime > 0.05;
+        }
+
+        function room(next) {
+          if (cancelled) return;
+          if (!ahead || !playbackStarted() || bufferedAhead() <= ahead) { next(); return; }
+          setTimeout(function () { room(next); }, 500);
+        }
+
+        /* Drop what playback has gone past, in chunks worth the call.
+           Every track, not just video: evicting one buffer and letting the
+           other grow defeats the point, and audio is the one nobody notices
+           until the set runs out of memory. */
+        function evictOne(track, next) {
+          var target = video.currentTime - behind, start = null;
+          try { if (track.sb.buffered.length) start = track.sb.buffered.start(0); } catch (e) {}
+          if (start === null || target - start < 15) { next(); return; }
+
+          var settled = false;
+          function off() { try { track.sb.removeEventListener('updateend', onEnd); } catch (e) {} }
+          function onEnd() { if (settled) return; settled = true; off(); next(); }
+          track.sb.addEventListener('updateend', onEnd, false);
+          try { track.sb.remove(start, target); }
+          catch (e) {
+            settled = true; off();
+            log('WARN ' + track.kind + ' remove threw: ' + (e.name || e));
+            next(); return;
+          }
+          setTimeout(function () { if (settled) return; settled = true; off(); next(); }, 5000);
+        }
+
+        function evict(next) {
+          if (cancelled) return;
+          if (!behind) { next(); return; }
+          var k = 0;
+          (function step() {
+            if (cancelled) return;
+            if (k >= tracks.length) { next(); return; }
+            evictOne(tracks[k++], step);
+          })();
+        }
+
+        if (mode === 'real') {
+          log('timeline: real, whole periods at their true offsets' +
+              (ahead ? ', keeping ' + ahead + 's ahead and dropping past ' + behind + 's' : '') +
+              (budget ? ', stopping after ' + budget + 's' : '') + '.');
+        } else {
+          log('timeline: compacted back-to-back so playback crosses each ' +
+              'boundary. Real offsets are logged but not used.');
+        }
+
+        function nextPeriod() {
+          if (cancelled) return;
+          if (pi >= periods.length) {
+            log('all periods appended, ' + timelineBase.toFixed(2) + 's contiguous');
+            try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+            onStat(stat);
+            return;
+          }
+          if (budget && bufferedSeconds() >= budget) {
+            log('budget of ' + budget + 's reached after ' + pi + ' period(s); stopping');
+            try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+            onStat(stat);
+            return;
+          }
+          var period = periods[pi];
+          stat.periodIndex = pi;
+          log('--- period ' + pi + ' "' + period.id + '"' +
+              (period.fromXlink ? ' (from xlink: an ad period)' : '') +
+              ' start=' + period.start + ' rep=' + period.video.id +
+              ' ' + Math.round(period.video.bandwidth / 1000) + 'kbps');
+
+          /* Tracks are loaded INTERLEAVED, not one after the other.
+           *
+           * Filling video first and audio afterwards deadlocks, and it took a
+           * wedged television to see why: with two SourceBuffers the element
+           * stays at HAVE_NOTHING until both have data at the current
+           * position, so `canplay` never fires, playback never starts,
+           * currentTime stays at 0, the buffer-ahead throttle therefore never
+           * releases -- and the audio it is waiting for is queued behind that
+           * throttle. Video full, audio empty, nothing playing, forever.
+           *
+           * Interleaving by segment index keeps both buffers growing
+           * together, which is what makes the element ready, and is what a
+           * real player does anyway. */
+          var ctx = [], k;
+          for (k = 0; k < tracks.length; k++) {
+            var tr = tracks[k];
+            var rep = tr.kind === 'video' ? period.video : period.audio;
+            if (!rep || !rep.tmpl) {
+              if (tr.kind === 'audio') log('period has no audio representation; video only here');
+              continue;
+            }
+            var tmpl = rep.tmpl;
+            /* Each track carries its own presentationTimeOffset and its own
+               timescale; reusing video's for audio puts the audio in the
+               wrong place, which is worse than having none. */
+            var pto = (tmpl.presentationTimeOffset || 0) / (tmpl.timescale || 1);
+            ctx.push({
+              track: tr, rep: rep, tmpl: tmpl,
+              trueOffset: (period.start || 0) - pto,
+              segs: expand(tmpl, period.duration, opts.maxSegmentsPerPeriod || 4)
+            });
+          }
+          if (!ctx.length || !ctx[0].segs.length) {
+            log('WARN period has nothing loadable');
+            pi++; nextPeriod(); return;
+          }
+
+          function endPeriod() {
+            try {
+              if (vsb.buffered.length) timelineBase = vsb.buffered.end(vsb.buffered.length - 1);
+            } catch (e) {}
+            stat.appendedSeconds = +timelineBase.toFixed(2);
+            pi++;
+            nextPeriod();
+          }
+
+          function appendSeg(c, seg, data, next) {
+            stat.bytes += data.byteLength;
+            if (c.track.kind === 'video') {
+              var em = scanEmsg(data), q;
+              for (q = 0; q < em.length; q++) {
+                stat.emsg.push({ period: period.id, number: seg.number, version: em[q].version, scheme: em[q].scheme });
+                log('EMSG period=' + period.id + ' seg=' + seg.number + ' scheme=' + em[q].scheme);
+              }
+            }
+            appendOne(c.track.sb, data, function (ae) {
+              if (cancelled) return;
+              if (ae) { log('WARN append ' + c.track.kind + ' seg ' + seg.number + ': ' + ae); endPeriod(); return; }
+              if (c.track.kind === 'video') stat.segments++;
+              onStat(stat);
+              next();
+            });
+          }
+
+          /* Step 3: the rest, one segment index at a time across every track,
+             so neither buffer runs far ahead of the other. */
+          function remaining() {
+            var si = 1, longest = 0, n;
+            for (n = 0; n < ctx.length; n++) {
+              if (ctx[n].segs.length > longest) longest = ctx[n].segs.length;
+            }
+            (function nextIndex() {
+              if (cancelled) return;
+              if (si >= longest) { endPeriod(); return; }
+              if (budget && bufferedSeconds() >= budget) {
+                log('budget of ' + budget + 's reached mid-period; stopping');
+                try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+                onStat(stat);
+                return;
+              }
+              var idx = si++;
+              room(function () {
+                var ti2 = 0;
+                (function nextTrackSeg() {
+                  if (cancelled) return;
+                  if (ti2 >= ctx.length) { evict(nextIndex); return; }
+                  var c = ctx[ti2++];
+                  var seg = c.segs[idx];
+                  if (!seg) { nextTrackSeg(); return; }
+                  var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
+                  get(su, 'arraybuffer', function (se2, sd2) {
+                    if (cancelled) return;
+                    if (se2) { log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2); endPeriod(); return; }
+                    appendSeg(c, seg, sd2, nextTrackSeg);
+                  });
+                })();
+              });
+            })();
+          }
+
+          /* Step 2: the first media segment of each track, which is where
+             that track's timestampOffset gets decided. */
+          function firstSegments() {
+            var fi = 0;
+            (function nextFirst() {
+              if (cancelled) return;
+              if (fi >= ctx.length) { remaining(); return; }
+              var c = ctx[fi++];
+              var s0 = c.segs[0];
+              if (!s0) { nextFirst(); return; }
+              var u0 = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, s0.number, s0.time));
+              get(u0, 'arraybuffer', function (se, sd) {
+                if (cancelled) return;
+                if (se) { log('WARN ' + c.track.kind + ' segment ' + s0.number + ': ' + se); endPeriod(); return; }
+
+                var baseTime = tfdtBaseTime(sd);
+                var scale = c.track.timescale || c.tmpl.timescale || 1;
+                var offset;
+                if (mode === 'real') {
+                  offset = c.trueOffset;
+                } else if (baseTime === null) {
+                  offset = c.trueOffset;
+                  log('no tfdt in ' + c.track.kind + '; falling back to manifest offset ' + offset.toFixed(3));
+                } else {
+                  offset = timelineBase - (baseTime / scale);
+                }
+                try { c.track.sb.timestampOffset = offset; }
+                catch (ex) { log('WARN ' + c.track.kind + ' timestampOffset=' + offset + ' threw: ' + ex.name); }
+
+                if (c.track.kind === 'video') {
+                  if (mode === 'real') {
+                    log('placed at its real ' + c.trueOffset.toFixed(2) + 's' +
+                        ' (timestampOffset ' + offset.toFixed(3) + ')');
+                  } else {
+                    log('placed at ' + timelineBase.toFixed(2) + 's' +
+                        ' (timestampOffset ' + offset.toFixed(3) +
+                        '; on the real timeline a player would use ' + c.trueOffset.toFixed(3) + ')');
+                  }
+                }
+                appendSeg(c, s0, sd, nextFirst);
+              });
+            })();
+          }
+
+          /* Step 1: every init segment, before any media. */
+          var ci = 0;
+          (function nextInit() {
+            if (cancelled) return;
+            if (ci >= ctx.length) { firstSegments(); return; }
+            var c = ctx[ci++];
+            var initUrl = resolve(c.rep.base, c.tmpl.subst(c.tmpl.initTpl, 0, 0));
+            get(initUrl, 'arraybuffer', function (e, data) {
+              if (cancelled) return;
+              if (e) { log('WARN ' + c.track.kind + ' init failed: ' + e); endPeriod(); return; }
+              stat.bytes += data.byteLength;
+              var ts = mdhdTimescale(data);
+              if (ts) c.track.timescale = ts;
+              appendOne(c.track.sb, data, function (ae) {
+                if (cancelled) return;
+                if (ae) { log('WARN ' + c.track.kind + ' init append: ' + ae); endPeriod(); return; }
+                nextInit();
+              });
+            });
+          })();
+        }
+
+        nextPeriod();
+      }, false);
+      });
+    }
+
+    function appendOne(sb, data, cb) {
+      var settled = false;
+      function onEnd() { if (settled) return; settled = true; off(); cb(null); }
+      function onErr() { if (settled) return; settled = true; off(); cb('SourceBuffer error event'); }
+      function off() { try { sb.removeEventListener('updateend', onEnd); sb.removeEventListener('error', onErr); } catch (e) {} }
+      sb.addEventListener('updateend', onEnd, false);
+      sb.addEventListener('error', onErr, false);
+      try { sb.appendBuffer(data); } catch (e) { settled = true; off(); cb(e.name || e.message); }
+      setTimeout(function () { if (settled) return; settled = true; off(); cb('updateend timeout'); }, 20000);
+    }
+
+    return { cancel: function () { cancelled = true; } };
+  }
+
+  w.KissDashProbe = { play: play, parseMpd: parseMpd, scanEmsg: scanEmsg };
+})(window);

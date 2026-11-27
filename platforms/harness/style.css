@@ -1,0 +1,97 @@
+/* Deliberately plain CSS: no grid, no custom properties, no clamp().
+   webOS 3 is Chrome 38 and Tizen 2.4 older still. 10-foot readable throughout. */
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0;
+  background: #101418; color: #e8edf2;
+  font: 20px/1.5 "Helvetica Neue", Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+header { padding: 16px 24px 8px; border-bottom: 2px solid #22303c; }
+h1 { margin: 0; font-size: 28px; font-weight: 600; }
+#device-line { margin-top: 4px; color: #8fa6bb; font-size: 18px; }
+
+nav { padding: 12px 24px; border-bottom: 2px solid #22303c; }
+.tab {
+  background: #1a2430; color: #cfe0ee; border: 2px solid #2b3b4a;
+  font-size: 22px; padding: 10px 20px; margin-right: 8px; cursor: pointer;
+}
+.tab.active { background: #2563a8; border-color: #4e9be8; color: #fff; }
+
+main { padding: 16px 24px 80px; }
+.panel { display: none; }
+.panel.active { display: block; }
+
+.hint { color: #9fb4c8; font-size: 18px; max-width: 60em; margin: 0 0 16px; }
+.hint code { background: #1a2430; padding: 1px 5px; }
+
+button {
+  background: #1a2430; color: #cfe0ee; border: 2px solid #2b3b4a;
+  font-size: 22px; padding: 12px 22px; margin: 0 8px 12px 0; cursor: pointer;
+}
+/* Focus must be unmistakable: on a TV an invisible focus ring means a lost user. */
+[data-nav]:focus, button:focus {
+  outline: none;
+  border-color: #ffd34d; background: #30405220;
+  box-shadow: 0 0 0 4px #ffd34d;
+}
+
+.out {
+  background: #0a0e12; border: 1px solid #22303c;
+  padding: 14px 16px; margin-top: 12px; overflow-x: auto;
+}
+.out.small { font-size: 17px; }
+.mono { font-family: Menlo, Consolas, monospace; font-size: 15px; white-space: pre-wrap; word-break: break-all; }
+
+table { border-collapse: collapse; width: 100%; font-size: 18px; }
+th, td { text-align: left; padding: 6px 12px 6px 0; vertical-align: top; }
+th { color: #8fa6bb; font-weight: 600; border-bottom: 1px solid #22303c; }
+tr.disagree td { background: #3a2410; }
+
+.yes  { color: #5ddb8a; }
+.no   { color: #ff7b72; }
+.warn { color: #ffd34d; }
+.dim  { color: #6f8498; }
+
+h2 { font-size: 22px; margin: 22px 0 8px; color: #cfe0ee; }
+h2:first-child { margin-top: 0; }
+
+.list { margin-bottom: 20px; }
+.stream {
+  display: block; width: 100%; text-align: left;
+  border: 2px solid #2b3b4a; background: #16202b;
+  padding: 12px 16px; margin: 0 0 8px; font-size: 20px;
+}
+.stream .meta { display: block; color: #8fa6bb; font-size: 16px; margin-top: 3px; }
+.stream .tags { display: block; color: #6f8498; font-size: 15px; margin-top: 3px; }
+.stream.needs-config { border-color: #6b5a20; }
+
+/* The video sits at the top of the Streams panel and keeps its box even
+   before any media loads, so "nothing is playing" and "the player is not on
+   screen" never look the same. A bare <video> with no source collapses to
+   about 150px and reads as a gap. */
+#player-wrap { margin: 0 0 20px; }
+video {
+  width: 100%; max-width: 860px;
+  height: 320px;
+  background: #000;
+  display: block;
+  border: 2px solid #22303c;
+}
+
+footer {
+  position: fixed; bottom: 0; left: 0; right: 0;
+  background: #0a0e12; border-top: 2px solid #22303c;
+  padding: 10px 24px; font-size: 17px; color: #8fa6bb;
+}
+
+/* Fault banner. Hidden until window.onerror fires, then it is the whole
+   diagnosis on a set with no console. Read across a room, so it is large. */
+#fault {
+  display: none;
+  margin: 0; padding: 16px 24px;
+  background: #5a1010; color: #ffe8e8;
+  font: 20px/1.4 Menlo, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-word;
+  border-bottom: 3px solid #ff7b72;
+}

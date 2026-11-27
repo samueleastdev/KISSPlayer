@@ -1,8 +1,12 @@
 # KissPlayer
 
+### One player to rule them all
+
 **An adaptive streaming player built on the premise that most of the complexity in existing players is accidental, not inherent.**
 
-DASH and HLS. Zero runtime dependencies. Designed to run on a 2016 television.
+DASH and HLS. Zero runtime dependencies. Designed to run on a 2016 television — and on the sixty-odd other things in the [support list](platforms/SUPPORT.md).
+
+<img src="https://media.giphy.com/media/eKdAVlKkv1qSs/giphy.gif" alt="The One Ring" width="420">
 
 ---
 
@@ -72,6 +76,32 @@ Not predictions — findings, with [committed reports](platforms/reports/) behin
 **Server-stitched streams are not contiguous.** Measured a **104ms hole** at every ad boundary, where the ad creative's video track runs shorter than its audio. The element freezes in it at `readyState 4` — reporting it has enough data while the playhead never moves. Mainstream players jump holes under 500ms silently, which is exactly why nobody notices they exist. For this design it settles an open question: **gap detection and jumping are not optional polish. SSAI does not work without them.**
 
 **Buffer capacity is still unmeasured.** The test held 600s across 150 appends and stopped at its own ceiling, not the device's. Recorded as inconclusive rather than quietly rounded into a number — `buffer.targetSeconds` stays a guess until it is measured at a realistic bitrate.
+
+---
+
+## One player, sixty-odd targets, three stacks
+
+The [support list](platforms/SUPPORT.md) is long — every TV OS, operator box, console, stick and browser worth shipping to. It is also less daunting than it looks, because almost all of it is the **same stack**:
+
+| Stack | Covers | Probe |
+|---|---|---|
+| `mse` | nearly every smart TV, operator box, console and browser | [`harness/`](platforms/harness/) — ES5, runs on Chrome 38 |
+| `avplayer` | Apple TV, iPhone, iPad, Safari on macOS | [`appletv/`](platforms/appletv/) — Swift |
+| `exoplayer` | Android TV, Google TV, Fire TV, Android | planned |
+
+Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with MSE. They differ in *which* MSE bugs they have — which is what the harness is for — not in needing new code. Only two are genuine ports: **Roku** (BrightScript) and **Apple tvOS** (no WebKit at all).
+
+Every probe, on every stack, emits [one report shape](platforms/contract/README.md), so a webOS report and an Apple TV report read as one table. `./build.sh validate-reports` enforces it.
+
+**Measured so far: LG webOS and Apple tvOS.** Two completely different stacks, same contract:
+
+| | LG webOS (Chrome 53) | Apple TV 4K (tvOS 27.2) |
+|---|---|---|
+| Stack | `mse` | `avplayer` |
+| DASH | yes, via MSE | **no** — no MPD parser exists |
+| MPEG-TS | **no** in MSE | yes, 0 stalls, 0 dropped |
+| Dolby Vision | no | profile 5 |
+| `changeType` | absent | not applicable |
 
 ---
 

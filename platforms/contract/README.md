@@ -1,0 +1,162 @@
+# The probe contract
+
+One report shape, three playback stacks. A probe on a Samsung, an Apple TV and
+a Fire TV should produce reports you can put side by side and read as one
+table — otherwise each platform drifts into answering its own questions and
+the device matrix becomes a pile of anecdotes.
+
+| Stack | Platforms | Probe | Status |
+|---|---|---|---|
+| `mse` | webOS, Tizen, VIDAA, HbbTV, desktop/mobile browsers | [`harness/`](../harness/) — ES5, no dependencies | built |
+| `avplayer` | tvOS, iOS, iPadOS, macOS native | [`appletv/`](../appletv/) — Swift, AVFoundation | built for tvOS |
+| `exoplayer` | Android TV, Fire TV, Android | not written yet | **planned** |
+
+The three cannot share code. tvOS has no WebKit at all — verified against the
+installed SDK, there is no `WebKit.framework` in `AppleTVOS27.0.sdk` — so the
+web harness has nowhere to run there, and AVFoundation answers nothing about
+MSE. What they share is this contract.
+
+## The rule that makes reports comparable
+
+**`null` means "this platform cannot be asked". `false` means "asked, and the
+answer is no".**
+
+That distinction is the whole point. An Apple TV reporting
+`changeType: false` would be a lie — `SourceBuffer` does not exist there, so
+the question is meaningless, and the honest answer is `null`. An LG reporting
+`changeType: false` is a measurement. Collapsing the two is how a matrix
+starts claiming things nobody measured.
+
+Every field below is nullable for that reason, and a probe must leave a field
+`null` rather than guess a plausible value.
+
+## Envelope
+
+```jsonc
+{
+  "schema": "kiss-probe/2",
+  "generatedAt": "2026-11-27T13:37:05.123Z",
+  "note": "…safe to attach to a public issue…",
+
+  "device": {
+    "platform": "webos|tizen|vidaa|hbbtv|tvos|ios|android|firetv|web",
+    "stack":    "mse|avplayer|exoplayer",
+    "osVersion": "17.0",        // null when the platform will not say
+    "model":     "AppleTV14,1",
+    "engine":    "chromium 53", // null off the web
+    "userAgent": "…"            // null off the web
+  },
+
+  "capabilities": {
+    "codecs":     [ { "codec", "label", "supported", "method" } ],
+    "keySystems": [ { "system", "supported", "schemes", "trustworthy", "note" } ],
+    "protocols":  { "hls": true, "dash": false },
+    "hdr":        { "hdr10": null, "dolbyVision": null, "p3": null, "rec2020": null },
+    "platformSpecific": { }     // free-form, never compared across stacks
+  },
+
+  "conformance":  [ { "name", "pass", "detail", "answers" } ],
+  "streamProbes": [ { … see below … } ]
+}
+```
+
+### `capabilities.codecs[]`
+
+`supported` is `true`/`false`/`null`, and **`method` names how it was asked**,
+because the answer is only as good as the question:
+
+| stack | method |
+|---|---|
+| `mse` | `MediaSource.isTypeSupported` and `HTMLMediaElement.canPlayType` |
+| `avplayer` | `AVURLAsset.isPlayableExtendedMIMEType` |
+| `exoplayer` | `MediaCodecList` / `MediaCodecUtil.getDecoderInfo` |
+
+None of these is proof of decode. Only playing the stream is, which is what
+`streamProbes` is for.
+
+### `capabilities.keySystems[]`
+
+```jsonc
+{
+  "system": "widevine|playready|fairplay|clearkey",
+  "supported": true,
+  "schemes": { "cenc": true, "cbcs": null },
+  "trustworthy": false,
+  "note": "control scheme accepted; this engine ignores encryptionScheme"
+}
+```
+
+`trustworthy: false` means the probe caught the platform answering a question
+it cannot actually answer, so `schemes` must be read as unknown regardless of
+what it says. Two measured examples, both from one LG running Chrome 53:
+
+- It accepts a **deliberately invalid** `encryptionScheme`, so every scheme it
+  claims is meaningless.
+- It resolves `com.apple.fps` — but only for `cenc` init data. Ask with `skd`
+  or `sinf` and it correctly refuses. **A key-system probe must ask in that
+  system's own init data type**, or it gets a false positive. The web harness
+  currently asks every system with `['cenc','keyids']`, which is why its
+  FairPlay row is wrong.
+
+A third, for whoever writes the ExoPlayer probe: this LG's Widevine **refuses
+any configuration with `persistentState: 'not-allowed'`**. A prober that asks
+that way concludes the device supports nothing at all.
+
+### `streamProbes[]` — the genuinely comparable part
+
+```jsonc
+{
+  "id": "otnet-vod-dash",
+  "url": "https://…/master.mpd",   // query string stripped, always
+  "protocol": "dash|hls",
+  "stack": "mse|avplayer|exoplayer",
+
+  "periods": 7,            // DASH periods, or HLS discontinuity count, or null
+  "discontinuities": null,
+  "segments": 54,          // null where the stack does not expose them (AVPlayer)
+  "bytes": 13498448,       // null likewise
+
+  "firstFrameMs": 3436,
+  "playedSeconds": 104.9,
+  "stalls": 0,
+  "droppedFrames": 0,
+  "gapJumps": 0,           // holes the player had to jump; null if it is not ours to see
+
+  "adMarkers": [ { "period", "marker": { "where", "scheme" } } ],
+  "errors": []
+}
+```
+
+`firstFrameMs`, `playedSeconds`, `stalls` and `droppedFrames` are the four that
+mean the same thing on every stack, so those are the columns a device matrix
+should be built from. `segments` and `bytes` are MSE-shaped: AVPlayer and
+ExoPlayer manage their own loading and will report `null`.
+
+On Apple these come from `AVPlayerItemAccessLog`
+(`numberOfStalls`, `numberOfDroppedVideoFrames`, `durationWatched`), which is
+why they are real numbers rather than estimates.
+
+## Sanitisation, on every platform
+
+Non-negotiable, and it is what makes a report safe to commit to a public
+repository and attach to a public issue:
+
+- **URLs lose their query string** before they are recorded. Session tokens
+  live there.
+- **Never recorded:** licence payloads, licence URLs, keys, key ids, auth
+  headers, API keys. A DRM block is reduced to provider, container and a key
+  **count**.
+- Logs carry sizes and status codes, never bodies.
+
+## Adding a platform
+
+1. Answer what your stack can answer; leave the rest `null`.
+2. Put anything stack-specific in `capabilities.platformSpecific` — it is never
+   compared across stacks, so it can be any shape.
+3. Report to the same collector (`./build.sh collect`), which takes a JSON
+   `POST` and writes to [`../reports/`](../reports/).
+4. Validate before committing: `./build.sh validate-reports`.
+
+The collector is deliberately dumb — an HTTP listener that accepts a POST body
+or a sequence of `GET` beacons. Anything that can make an HTTP request can
+report, which is the only integration requirement.

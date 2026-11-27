@@ -1,0 +1,61 @@
+{
+  "note": "The demo catalogue. One list, every platform. This is NOT streams.json: that one is the test catalogue the probe walks, graded by what it exercises. This is the short, curated set a person watches to judge whether playback is actually good — so it is ordered by what is most worth showing, not by phase.",
+
+  "schema": "kiss-demo/1",
+  "verified": "2026-11-27",
+
+  "items": [
+    {
+      "id": "otnet-ssai",
+      "title": "Server-stitched ads, with DRM",
+      "subtitle": "The headline. Seven periods, four ad breaks, Widevine or FairPlay depending on the stack.",
+      "source": "otnet",
+      "requiresLocalConfig": "otnet.apiKey",
+      "contentIdFrom": "otnet.contentId",
+      "showcases": ["ssai", "multi-period", "drm", "ad-timeline", "gap-jumping"],
+      "protocolByStack": {
+        "mse": "dash",
+        "avplayer": "hls",
+        "exoplayer": "dash"
+      },
+      "note": "Protocol is per stack and not a preference: Apple needs HLS because FairPlay only ships in cbcs, and everything else takes DASH because cenc is what Widevine and PlayReady decrypt."
+    },
+    {
+      "id": "dash-ads-xlink",
+      "title": "Ad break resolved at load",
+      "subtitle": "Content, ad, content. The middle period arrives as a remote xlink when the manifest loads.",
+      "source": "catalogue",
+      "streamId": "dash-vod-multiperiod-ads",
+      "showcases": ["multi-period", "xlink", "ad-timeline"],
+      "protocolByStack": { "mse": "dash", "avplayer": null, "exoplayer": "dash" },
+      "note": "avplayer is null, not false: AVFoundation has no MPD parser, so the item simply does not appear on Apple."
+    },
+    {
+      "id": "hls-fmp4",
+      "title": "HLS, fMP4, 24 variants",
+      "subtitle": "Apple's own reference stream. The baseline every stack should manage.",
+      "source": "catalogue",
+      "streamId": "hls-vod-fmp4",
+      "showcases": ["hls", "abr"],
+      "protocolByStack": { "mse": "hls", "avplayer": "hls", "exoplayer": "hls" }
+    },
+    {
+      "id": "dash-clear",
+      "title": "Clear DASH, multi-rate",
+      "subtitle": "No ads, no DRM. If this is wrong, nothing else is worth looking at.",
+      "source": "catalogue",
+      "streamId": "dash-vod-clear",
+      "showcases": ["baseline"],
+      "protocolByStack": { "mse": "dash", "avplayer": null, "exoplayer": "dash" }
+    },
+    {
+      "id": "dash-live-scte35",
+      "title": "Live, with in-band ad markers",
+      "subtitle": "A new period every 60s and SCTE-35 emsg boxes in the segments.",
+      "source": "catalogue",
+      "streamId": "dash-live-multiperiod-scte35",
+      "showcases": ["live", "scte35", "emsg", "multi-period"],
+      "protocolByStack": { "mse": "dash", "avplayer": null, "exoplayer": "dash" }
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+# The demo contract
+
+The probe answers *"does this device do X"*. The demo answers *"would a person
+accept this"* — and that second question only means anything if the demo looks
+and behaves the same everywhere, so the difference you are seeing is the
+device and not the app someone happened to write that week.
+
+One layout. One catalogue. Every platform.
+
+| Platform | Demo | Status |
+|---|---|---|
+| `mse` | [`harness/player.html`](../harness/player.html) | built |
+| `avplayer` | [`appletv/`](../appletv/) | built |
+| `exoplayer` | — | planned |
+
+## One catalogue
+
+[`platforms/demo-items.json`](../demo-items.json), copied into every build the
+same way `streams.json` is. Not duplicated, not re-typed per platform: the
+whole point is that the Apple TV and the LG are playing the same five things.
+
+It is deliberately **not** `streams.json`. That one is the test catalogue the
+probe walks, graded by phase and by what it exercises. This one is short and
+curated, ordered by what is most worth showing a person, and led by the OTNet
+SSAI item because that is the hardest thing the player does.
+
+### `protocolByStack`
+
+Each item names the protocol per stack, and `null` means *do not show this
+item here*:
+
+```jsonc
+"protocolByStack": { "mse": "dash", "avplayer": "hls", "exoplayer": "dash" }
+```
+
+That is not a preference. **Apple needs HLS because FairPlay only ships in
+`cbcs`; everything else takes DASH because `cenc` is what Widevine and
+PlayReady decrypt.** A DASH-only item carries `"avplayer": null` and simply
+does not appear on Apple, rather than appearing and failing — AVFoundation has
+no MPD parser, and an item that cannot work is not a test, it is a bug report
+about the demo.
+
+## The layout
+
+Four things, in this order down the screen:
+
+```
+┌─────────────────────────────────────────────┐
+│                                             │
+│                 VIDEO                       │   full bleed, 16:9
+│   ┌──────────────┐                          │
+│   │ Ad · 1 of 4  │  badge, top left,        │
+│   │ 53s · skip   │  only during a break     │
+│   └──────────────┘                          │
+├─────────────────────────────────────────────┤
+│ ▓▓▓▓▓▓░░ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓      │   segmented timeline
+│ 1:18                                   9:02 │
+├─────────────────────────────────────────────┤
+│ [Pause] [« 10s] [10s »] [Stop]              │   controls
+├─────────────────────────────────────────────┤
+│ item · item · item                          │   the catalogue
+└─────────────────────────────────────────────┘
+```
+
+### The timeline is segmented, not a bar with markers on it
+
+**One block per period**, sized by its real duration, with a small gap between
+blocks. Ads amber, content grey, played portion filled.
+
+This is the part worth being strict about. A server-stitched stream genuinely
+*is* a sequence of blocks — ad, content, ad, content — and drawing it as one
+continuous bar with thin markers hides the thing you are trying to judge. On
+the OTNet item the bar has seven blocks because the manifest has seven
+periods. From across a room you can see the shape of the break pattern before
+you can read any text.
+
+Rules:
+
+- **Ad blocks are amber before you reach them.** Knowing a break is coming is
+  the point of drawing it.
+- **The block being played lifts slightly.** Never changes the bar's height,
+  so nothing reflows.
+- **Buffered shows underneath the played fill**, per block.
+- **Gaps between blocks are cut from each block's right edge**, never added
+  between them, so block offsets stay true to the timeline.
+
+### The ad badge
+
+Over the picture, top left, only while inside a break:
+
+```
+Ad · before   1 of 4   53s left · skippable
+```
+
+`before` / `after` for preroll and postroll, nothing for midrolls. The
+countdown is real, from the break's own duration.
+
+The badge is the visible half of something larger: a player driving SSAI must
+**emit events** at every boundary — break start and end, ad start and end,
+quartiles, skippability — so a host application can render a countdown, block
+seeking through a break, and report impressions. The badge is what that looks
+like when nobody has wired anything to it yet.
+
+### Controls
+
+Play/pause, ±10s, stop. D-pad operable, because most of these platforms have
+no pointer: left/right seek, OK toggles play.
+
+**Button state changes on press, not on the next tick.** On a television a
+control that does not respond instantly reads as a dropped keypress.
+
+### Seeking, honestly bounded
+
+Where the player holds a window rather than the whole programme, **seeking
+outside the buffered range says so** rather than appearing to work and
+freezing. The bar draws what is buffered; that is the seekable part.
+
+A stack that manages its own buffer (AVPlayer, ExoPlayer) has no such limit
+and should allow normal seeking.
+
+## What the demo must survive
+
+These are not hypotheticals. Each one was found on a device and each one looks
+like a crash to someone watching:
+
+1. **Sub-150ms holes at period boundaries.** Measured 104ms at every ad
+   boundary of an OTNet stitch, where the ad creative's video track runs
+   shorter than its audio. On MSE the element freezes at `readyState 4`,
+   reporting it has enough data while the playhead never moves. **Gap jumping
+   is mandatory**; AVPlayer and ExoPlayer do it for you.
+2. **Running out of buffer is not the end of the stream.** A demo that
+   appends a fixed slab and calls `endOfStream` stops dead two thirds of the
+   way through and is indistinguishable from a crash.
+3. **Audio and video must be loaded together.** Filling video first deadlocks
+   an MSE player: the element stays at `HAVE_NOTHING` until both buffers have
+   data, so playback never starts.
+
+## Adding a platform
+
+1. Read `demo-items.json`; show only items whose `protocolByStack` entry for
+   your stack is non-null.
+2. Build the layout above. Same order, same colours, same badge wording.
+3. Resolve OTNet items through the mint; everything else is a plain URL from
+   `streams.json`.
+4. Never log or display a licence URL, session token or key id.

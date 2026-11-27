@@ -11,6 +11,10 @@ attempt.
 
 ```
 platforms/
+  contract/           the shared contracts: one report shape, one demo layout
+  SUPPORT.md          every target, and how far each has got
+  demo-items.json     the demo catalogue, one list for every platform
+  appletv/            native Swift probe + demo (tvOS has no WebKit)
   harness/            the probe app: plain HTML + ES5, zero dependencies
   harness/otnet.js    OTNet source: content id -> stitched manifest URL
   harness/drm-min.js  minimal EME, used only by the OTNet source

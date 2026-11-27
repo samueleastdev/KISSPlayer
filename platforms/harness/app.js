@@ -244,7 +244,7 @@
       log('type=' + s.type + ': using native playback (video.src), not MSE');
       v.src = s.url;
       v.play && v.play();
-      var st = { url: s.url.split('?')[0], periods: 0, segments: 0, bytes: 0,
+      var st = { id: s.id, url: s.url.split('?')[0], periods: 0, segments: 0, bytes: 0,
                  emsg: [], adMarkers: [], firstFrameMs: null, errors: [], native: true };
       v.onloadeddata = function () { st.firstFrameMs = 0; renderStreamStat(st); };
       v.onerror = function () {
@@ -262,7 +262,7 @@
       video: v,
       maxSegmentsPerPeriod: 4,
       onLog: log,
-      onStat: function (st) { stats = st; renderStreamStat(st); },
+      onStat: function (st) { st.id = s.id; stats = st; renderStreamStat(st); },
       onDispose: function (fn) { activePlayback = fn; }
     });
     /* Keep whatever the last reported stats were for the report. */
@@ -288,6 +288,7 @@
     log('=== ' + s.id);
 
     var st = {
+      id: s.id,
       url: 'otnet/' + s.otnetProtocol + '/' + (getLocal('otnet.contentId') || 'unknown'),
       periods: 0, segments: 0, bytes: 0, emsg: [], adMarkers: [],
       firstFrameMs: null, errors: [], otnet: null
@@ -561,18 +562,147 @@
   }
 
   /* ---- report ---- */
+  /* ---- the probe contract ----
+   *
+   * Emitting platforms/contract/probe-report.schema.json, so a webOS report
+   * and an Apple TV report can be read as one table. The probe keeps its own
+   * three-tier shape internally -- that is the right model for MSE -- and
+   * this converts at report time. Anything MSE-specific with no counterpart
+   * on another stack goes to platformSpecific, which is never compared.
+   *
+   * `null` means "this platform cannot be asked". `false` means "asked, and
+   * no". Nothing here may guess a plausible value to fill a field. */
+
+  function contractCodecs(t2) {
+    var out = [], i;
+    function add(list) {
+      for (i = 0; i < list.length; i++) {
+        var c = list[i];
+        out.push({
+          codec: c.codec,
+          label: c.label,
+          /* The MSE answer is the one that matters for this stack. The
+             element's canPlayType answer is kept in platformSpecific,
+             because the disagreement between them is itself a finding. */
+          supported: c.mseAsserted === true ? true : (c.mseAsserted === false ? false : null),
+          method: 'MediaSource.isTypeSupported'
+        });
+      }
+    }
+    add(t2.video); add(t2.audio);
+    return out;
+  }
+
+  function contractKeySystems(ks) {
+    var out = [], name;
+    for (name in ks) {
+      if (!ks.hasOwnProperty(name)) continue;
+      var k = ks[name], sc = k.schemes;
+      out.push({
+        system: name,
+        supported: k.supported === true ? true : (k.supported === false ? false : null),
+        /* Only report schemes the control proved the device can actually be
+           asked about. Otherwise they are unknown, whatever it claimed. */
+        schemes: sc ? {
+          cenc: sc.trustworthy ? !!sc.cenc : null,
+          cbcs: sc.trustworthy ? !!sc.cbcs : null
+        } : null,
+        trustworthy: sc ? !!sc.trustworthy : null,
+        robustness: k.robustness || null,
+        note: k.note || (sc && !sc.trustworthy
+          ? 'engine accepted a deliberately invalid encryptionScheme, so any scheme it claims is meaningless'
+          : null)
+      });
+    }
+    return out;
+  }
+
+  function contractStreamProbes(stats) {
+    var out = [], i;
+    for (i = 0; i < stats.length; i++) {
+      var s = stats[i];
+      out.push({
+        id: s.id || null,
+        url: String(s.url || '').split('?')[0],
+        protocol: s.otnet ? s.otnet.protocol : (s.native ? 'hls' : 'dash'),
+        stack: 'mse',
+        periods: typeof s.periods === 'number' ? s.periods : null,
+        discontinuities: s.otnet && s.otnet.manifest
+          ? s.otnet.manifest.discontinuities : null,
+        segments: typeof s.segments === 'number' ? s.segments : null,
+        bytes: typeof s.bytes === 'number' ? s.bytes : null,
+        firstFrameMs: typeof s.firstFrameMs === 'number' ? s.firstFrameMs : null,
+        playedSeconds: typeof s.appendedSeconds === 'number' ? s.appendedSeconds : null,
+        /* The dumb loader does not detect stalls, and saying 0 would claim a
+           measurement nobody made. */
+        stalls: null,
+        droppedFrames: null,
+        gapJumps: typeof s.gapJumps === 'number' ? s.gapJumps : 0,
+        observedBitrate: null,
+        drm: s.otnet && s.otnet.drm ? {
+          provider: s.otnet.drm.provider || null,
+          container: s.otnet.drm.container || null,
+          scheme: s.otnet.decision ? s.otnet.decision.scheme : null,
+          keyCount: typeof s.otnet.drm.keyCount === 'number' ? s.otnet.drm.keyCount : null
+        } : null,
+        adMarkers: s.adMarkers || null,
+        emsg: s.emsg && s.emsg.length ? s.emsg : null,
+        errors: s.errors || [],
+        notes: null
+      });
+    }
+    return out;
+  }
+
   function buildReport() {
-    /* Sanitised by construction: we only ever put probe output in here, and
-       nothing in the probe path touches tokens, licence payloads or query
-       strings. See docs/architecture/errors.md §3. */
+    /* Sanitised by construction: only probe output goes in here, and nothing
+       in the probe path touches tokens, licence payloads or query strings.
+       See docs/architecture/errors.md §3. */
+    var c = state.caps;
+    if (!c) return { schema: 'kiss-probe/2', generatedAt: new Date().toISOString(), note: 'capabilities not probed yet' };
+
+    var p = c.platform, t1 = c.tier1Presence, t2 = c.tier2Asserted;
+
     return {
-      harnessVersion: 1,
+      schema: 'kiss-probe/2',
       generatedAt: new Date().toISOString(),
       note: 'KissPlayer device probe. Contains no credentials, licence payloads or URL query strings. Safe to attach to a public issue.',
-      capabilities: state.caps,
+
+      device: {
+        platform: p.name,
+        stack: 'mse',
+        /* webOS reports an engine version, not an OS version, and the two are
+           not the same claim. Left null rather than filled with the engine. */
+        osVersion: null,
+        model: p.model || null,
+        engine: p.engine || p.version || null,
+        userAgent: p.userAgent || null,
+        screen: t1.screen ? { w: t1.screen.w, h: t1.screen.h } : null
+      },
+
+      capabilities: {
+        codecs: contractCodecs(t2),
+        keySystems: contractKeySystems(c.keySystems || {}),
+        /* Native container support. An MSE player can carry either protocol
+           regardless; these are what the element itself will take. */
+        protocols: { hls: t2.nativeHls, dash: t2.nativeDash },
+        hdr: {
+          hdr10: t2.hdr ? t2.hdr.hdrDisplay : null,
+          dolbyVision: null,          /* not probed on this stack */
+          p3: t2.hdr ? t2.hdr.colorGamutP3 : null,
+          rec2020: t2.hdr ? t2.hdr.colorGamutRec2020 : null
+        },
+        platformSpecific: {
+          tier1Presence: t1,
+          tier3Behaviour: c.tier3Behaviour,
+          codecElementAsserted: t2.video.concat(t2.audio),
+          mp2tInMse: t2.mp2t,
+          pageUrl: w.location.protocol + '//' + w.location.host + w.location.pathname
+        }
+      },
+
       conformance: state.conf,
-      streamProbes: state.playStats,
-      pageUrl: w.location.protocol + '//' + w.location.host + w.location.pathname
+      streamProbes: contractStreamProbes(state.playStats)
     };
   }
 

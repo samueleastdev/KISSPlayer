@@ -1,0 +1,227 @@
+// Play one stream and report what AVFoundation observed.
+//
+// The deliberate difference from the web harness: that one drives the loading
+// itself, so it can count segments and bytes. AVPlayer owns its own loading,
+// so those fields are nil here and the numbers that ARE reported come from
+// AVPlayerItemAccessLog — numberOfStalls, numberOfDroppedVideoFrames,
+// durationWatched, observedBitrate. They are measurements, not estimates,
+// which is why they are the columns the contract compares across stacks.
+
+import AVFoundation
+import Foundation
+
+final class StreamProbeRunner {
+
+    struct Request {
+        let id: String
+        let url: URL
+        let proto: String      // "hls" | "dash"
+    }
+
+    private var player: AVPlayer?
+    private var item: AVPlayerItem?
+    private var timeObserver: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var startedAt: CFAbsoluteTime = 0
+    private var firstFrameMs: Double?
+    private var errors: [String] = []
+    private var notes: [String] = []
+    private var finished = false
+
+    /// Play for `seconds`, then report. The caller gets one callback, always.
+    func run(_ request: Request,
+             seconds: Double,
+             onLog: @escaping (String) -> Void,
+             completion: @escaping (StreamProbe) -> Void) {
+
+        errors = []
+        notes = []
+        firstFrameMs = nil
+        finished = false
+
+        onLog("=== \(request.id)")
+
+        // DASH is not a thing AVFoundation can open. Say so and stop, rather
+        // than handing it an MPD and reporting the resulting failure as if it
+        // told us something about the device.
+        guard request.proto != "dash" else {
+            onLog("unsupported here: AVFoundation has no DASH parser. HLS only on this stack.")
+            completion(StreamProbe(
+                id: request.id, url: sanitised(request.url.absoluteString),
+                protocol: request.proto, stack: .avplayer,
+                periods: nil, discontinuities: nil, segments: nil, bytes: nil,
+                firstFrameMs: nil, playedSeconds: nil, stalls: nil,
+                droppedFrames: nil, gapJumps: nil, observedBitrate: nil,
+                drm: nil,
+                errors: ["unsupported here: AVFoundation has no DASH parser"],
+                notes: ["Apple needs HLS; that is the native fallback path the proposal describes"]
+            ))
+            return
+        }
+
+        let asset = AVURLAsset(url: request.url)
+        let playerItem = AVPlayerItem(asset: asset)
+        let avPlayer = AVPlayer(playerItem: playerItem)
+        avPlayer.automaticallyWaitsToMinimizeStalling = true
+
+        self.item = playerItem
+        self.player = avPlayer
+        startedAt = CFAbsoluteTimeGetCurrent()
+
+        statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
+            guard let self else { return }
+            if it.status == .failed {
+                let message = it.error?.localizedDescription ?? "unknown"
+                self.errors.append("item failed: \(message)")
+                onLog("FAILED: \(message)")
+                self.finish(request, onLog: onLog, completion: completion)
+            }
+        }
+
+        // First frame: the first time the playhead actually advances. Using
+        // `readyToPlay` would report when loading finished, not when a picture
+        // existed, and on a television those are visibly different moments.
+        timeObserver = avPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 10), queue: .main
+        ) { [weak self] time in
+            guard let self, self.firstFrameMs == nil, time.seconds > 0 else { return }
+            self.firstFrameMs = (CFAbsoluteTimeGetCurrent() - self.startedAt) * 1000
+            onLog("first frame at \(Int(self.firstFrameMs!))ms")
+        }
+
+        avPlayer.play()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.finish(request, onLog: onLog, completion: completion)
+        }
+    }
+
+    private func finish(_ request: Request,
+                        onLog: @escaping (String) -> Void,
+                        completion: @escaping (StreamProbe) -> Void) {
+        guard !finished else { return }
+        finished = true
+
+        let played = player?.currentTime().seconds ?? 0
+        var stalls: Int? = nil
+        var dropped: Int? = nil
+        var bitrate: Double? = nil
+        var discontinuities: Int? = nil
+
+        if let events = item?.accessLog()?.events, !events.isEmpty {
+            stalls = events.reduce(0) { $0 + max(0, $1.numberOfStalls) }
+            dropped = events.reduce(0) { $0 + max(0, $1.numberOfDroppedVideoFrames) }
+            // Last event's observed bitrate is the one that reflects where ABR
+            // settled, rather than an average across the ramp-up.
+            let observed = events.last?.observedBitrate ?? -1
+            bitrate = observed > 0 ? observed : nil
+        } else {
+            notes.append("no access log events; stall and dropped-frame counts unavailable")
+        }
+
+        if let errorLog = item?.errorLog() {
+            for e in errorLog.events {
+                let comment = e.errorComment ?? "no comment"
+                errors.append("errorLog \(e.errorStatusCode): \(comment)")
+            }
+        }
+
+        // HLS discontinuity count is a property of the playlist, not of
+        // AVFoundation, which exposes nothing about it. Counted separately by
+        // the manifest reader so the number is comparable with the web
+        // harness's period count.
+        discontinuities = ManifestShape.discontinuities
+
+        onLog("played \(String(format: "%.1f", played))s, stalls \(stalls.map(String.init) ?? "n/a"), "
+              + "dropped \(dropped.map(String.init) ?? "n/a")")
+
+        completion(StreamProbe(
+            id: request.id,
+            url: sanitised(request.url.absoluteString),
+            protocol: request.proto,
+            stack: .avplayer,
+            periods: nil,
+            discontinuities: discontinuities,
+            // AVPlayer owns its loading; these are not ours to count.
+            segments: nil,
+            bytes: nil,
+            firstFrameMs: firstFrameMs,
+            playedSeconds: played.isFinite ? played : nil,
+            stalls: stalls,
+            droppedFrames: dropped,
+            // Gap jumping is internal to AVPlayer and not observable.
+            gapJumps: nil,
+            observedBitrate: bitrate,
+            drm: nil,
+            errors: errors,
+            notes: notes.isEmpty ? nil : notes
+        ))
+
+        teardown()
+    }
+
+    private func teardown() {
+        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        statusObservation?.invalidate()
+        statusObservation = nil
+        player?.pause()
+        player = nil
+        item = nil
+    }
+}
+
+/// Counts the ad-insertion shape in an HLS playlist, so the Apple report can
+/// be put next to the webOS one.
+///
+/// Text counting, not parsing: a count is all that is claimed. It follows the
+/// master playlist to its first variant, because the master carries no
+/// discontinuities at all — counting it and reporting zero would be a false
+/// negative on the exact thing being measured, which is a mistake the web
+/// harness made first.
+enum ManifestShape {
+    static var discontinuities: Int? = nil
+
+    static func inspect(_ url: URL, completion: @escaping (Int?, Int?) -> Void) {
+        fetch(url) { text in
+            guard let text else { completion(nil, nil); return }
+
+            if let variant = firstVariant(in: text, base: url) {
+                fetch(variant) { vtext in
+                    guard let vtext else { completion(nil, nil); return }
+                    let d = count(of: "#EXT-X-DISCONTINUITY", in: vtext)
+                    let r = count(of: "#EXT-X-DATERANGE", in: vtext)
+                    discontinuities = d
+                    completion(d, r)
+                }
+            } else {
+                let d = count(of: "#EXT-X-DISCONTINUITY", in: text)
+                let r = count(of: "#EXT-X-DATERANGE", in: text)
+                discontinuities = d
+                completion(d, r)
+            }
+        }
+    }
+
+    private static func fetch(_ url: URL, _ done: @escaping (String?) -> Void) {
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            done(data.flatMap { String(data: $0, encoding: .utf8) })
+        }.resume()
+    }
+
+    private static func firstVariant(in text: String, base: URL) -> URL? {
+        let lines = text.components(separatedBy: .newlines)
+        for (i, line) in lines.enumerated() where line.hasPrefix("#EXT-X-STREAM-INF") {
+            for candidate in lines.dropFirst(i + 1) {
+                let trimmed = candidate.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+                return URL(string: trimmed, relativeTo: base)?.absoluteURL
+            }
+        }
+        return nil
+    }
+
+    private static func count(of needle: String, in haystack: String) -> Int {
+        haystack.components(separatedBy: needle).count - 1
+    }
+}

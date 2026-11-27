@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/samueleastdev/KISSPlayer/platforms/contract/probe-report.schema.json",
+  "title": "KissPlayer probe report",
+  "description": "One shape for every platform probe. null means 'this platform cannot be asked'; false means 'asked, and the answer is no'. See README.md in this directory.",
+  "type": "object",
+  "required": ["schema", "generatedAt", "device", "capabilities"],
+  "additionalProperties": false,
+
+  "properties": {
+    "schema": { "const": "kiss-probe/2" },
+    "generatedAt": { "type": "string" },
+    "note": { "type": "string" },
+
+    "device": {
+      "type": "object",
+      "required": ["platform", "stack"],
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "enum": ["webos", "tizen", "vidaa", "hbbtv", "tvos", "ios", "macos",
+                   "android", "androidtv", "firetv", "web", "windows", "unknown"]
+        },
+        "stack": { "enum": ["mse", "avplayer", "exoplayer"] },
+        "osVersion": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "engine": { "type": ["string", "null"] },
+        "userAgent": { "type": ["string", "null"] },
+        "screen": {
+          "type": ["object", "null"],
+          "properties": {
+            "w": { "type": ["number", "null"] },
+            "h": { "type": ["number", "null"] }
+          }
+        }
+      }
+    },
+
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "codecs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["codec", "supported"],
+            "properties": {
+              "codec": { "type": "string" },
+              "label": { "type": ["string", "null"] },
+              "supported": { "type": ["boolean", "null"] },
+              "method": {
+                "description": "How the question was asked. The answer is only as good as the question.",
+                "type": ["string", "null"]
+              }
+            }
+          }
+        },
+
+        "keySystems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["system", "supported"],
+            "properties": {
+              "system": { "type": "string" },
+              "supported": { "type": ["boolean", "null"] },
+              "schemes": {
+                "type": ["object", "null"],
+                "properties": {
+                  "cenc": { "type": ["boolean", "null"] },
+                  "cbcs": { "type": ["boolean", "null"] }
+                }
+              },
+              "trustworthy": {
+                "description": "false when the probe caught the platform answering a question it cannot actually answer. schemes must then be read as unknown.",
+                "type": ["boolean", "null"]
+              },
+              "robustness": { "type": ["string", "null"] },
+              "note": { "type": ["string", "null"] }
+            }
+          }
+        },
+
+        "protocols": {
+          "type": "object",
+          "properties": {
+            "hls": { "type": ["boolean", "null"] },
+            "dash": { "type": ["boolean", "null"] }
+          }
+        },
+
+        "hdr": {
+          "type": "object",
+          "properties": {
+            "hdr10": { "type": ["boolean", "null"] },
+            "dolbyVision": { "type": ["boolean", "null"] },
+            "p3": { "type": ["boolean", "null"] },
+            "rec2020": { "type": ["boolean", "null"] }
+          }
+        },
+
+        "platformSpecific": {
+          "description": "Free-form. Never compared across stacks.",
+          "type": ["object", "null"]
+        }
+      }
+    },
+
+    "conformance": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["name", "pass"],
+        "properties": {
+          "name": { "type": "string" },
+          "pass": { "type": ["boolean", "null"] },
+          "detail": { "type": ["string", "null"] },
+          "answers": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "streamProbes": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "id": { "type": ["string", "null"] },
+          "url": {
+            "description": "Query string stripped. Session tokens live there.",
+            "type": "string",
+            "not": { "pattern": "\\?" }
+          },
+          "protocol": { "enum": ["dash", "hls", "mp4", null] },
+          "stack": { "enum": ["mse", "avplayer", "exoplayer", null] },
+
+          "periods": { "type": ["integer", "null"] },
+          "discontinuities": { "type": ["integer", "null"] },
+          "segments": { "type": ["integer", "null"] },
+          "bytes": { "type": ["integer", "null"] },
+
+          "firstFrameMs": { "type": ["number", "null"] },
+          "playedSeconds": { "type": ["number", "null"] },
+          "stalls": { "type": ["integer", "null"] },
+          "droppedFrames": { "type": ["integer", "null"] },
+          "gapJumps": { "type": ["integer", "null"] },
+          "observedBitrate": { "type": ["number", "null"] },
+
+          "drm": {
+            "description": "Reduced. Provider, container and a key COUNT, never key ids.",
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "provider": { "type": ["string", "null"] },
+              "container": { "type": ["string", "null"] },
+              "scheme": { "type": ["string", "null"] },
+              "keyCount": { "type": ["integer", "null"] }
+            }
+          },
+
+          "adMarkers": { "type": ["array", "null"] },
+          "emsg": { "type": ["array", "null"] },
+          "errors": { "type": "array", "items": { "type": "string" } },
+          "notes": { "type": ["array", "null"] }
+        }
+      }
+    }
+  }
+}

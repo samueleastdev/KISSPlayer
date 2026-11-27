@@ -371,6 +371,49 @@ not the ad. Any client must survive sub-150ms holes in a stitched stream,
 permanently — which is a better thing to write into a contract than a
 packaging change.
 
+## The other stack: FairPlay on Apple TV
+
+The HLS stitch is `cbcs`/FairPlay, which this LG provably cannot decrypt — and
+which an Apple TV can. So the same OTNet title reaches two devices through two
+entirely different DRM systems, from one mint:
+
+| | LG webOS | Apple TV 4K |
+|---|---|---|
+| Protocol | DASH | HLS |
+| Scheme | `cenc` | `cbcs` |
+| Key system | Widevine | FairPlay |
+| Player | `dash-min.js` + `drm-min.js`, MSE | `AVPlayer` + `AVContentKeySession` |
+| Licence | 629 bytes | 876 bytes |
+
+Measured on `AppleTV14,1`, tvOS 27.2.1, 2026-11-27:
+
+```
+demo: DRM certificate 1253 bytes
+demo: DRM key requested
+demo: DRM challenge 6848 bytes -> licence server
+demo: DRM licence 876 bytes (raw), key set
+demo: ad break started: preroll 1/4 at 0s for 79s (skippable)
+demo: ad break ended (preroll)        <- exactly 79s later
+demo: at 0.0s / 542s playing
+```
+
+Duration resolves to 542s, matching the DASH stitch's 542.272s, and the
+preroll ends precisely on its declared boundary.
+
+Two things worth recording for anyone writing a FairPlay client against
+OTNet:
+
+- **The licence URL is synthesised exactly as it is for Widevine**, with
+  `&system=fairplay` instead. The certificate comes from
+  `playback.drm.fairplay.certificateUrl`.
+- **The CKC comes back raw, not base64.** Servers differ, and the difference
+  is invisible until playback silently fails, so
+  [`FairPlay.swift`](../appletv/KissProbeTV/FairPlay.swift) tries base64 and
+  falls back to raw rather than assuming either.
+
+Apple needs no gap jumping here: `AVPlayer` handles the 104ms holes itself,
+the same way Shaka does.
+
 ## What it still cannot do
 
 **HLS.** The harness has no HLS loader, and OTNet packages HLS as

@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to local-config.json and fill in. local-config.json is gitignored. NOTHING IN HERE IS EVER COMMITTED - this repo is open source, and that includes vendor test tokens.",
+  "apiKey": null,
+  "baseUrl": "https://otnet.io",
+  "contentId": "6a70656a40f957eb6b2e16ed"
+}

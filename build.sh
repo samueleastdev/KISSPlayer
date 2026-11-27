@@ -48,6 +48,8 @@ Usage: $0 <target> [run] [options]
 Packaged app targets (install onto the device):
   tizen         Samsung TV. Packages a signed .wgt, installs, launches.
   lg            LG webOS TV. Packages an .ipk, installs, launches.
+  appletv       Apple TV. Native Swift probe - tvOS has no WebKit, so the
+                web harness cannot run there. Needs xcodegen.
 
 Browser targets (the device opens a URL this machine serves):
   vidaa         Hisense VIDAA. Prints the URL to type into the TV browser.
@@ -60,6 +62,7 @@ Utilities:
   serve         Serve the harness over plain http on the LAN and stop.
   collect       Run a throwaway report collector for the 'POST' button.
   streams       Re-verify every URL in platforms/streams.json.
+  validate-reports  Check committed reports against the probe contract.
   icons         Regenerate the app icons.
 
 Options:
@@ -379,6 +382,144 @@ build_lg() {
     fi
 }
 
+build_appletv() {
+    command -v xcodegen >/dev/null 2>&1 || {
+        echo -e "${RED}xcodegen is not on PATH.${NC}"
+        echo "  brew install xcodegen"
+        return 1
+    }
+
+    local out="$PLAT/appletv"
+
+    # The catalogue is copied in rather than duplicated, so the Apple probe
+    # and the web harness always test the same list. Same reason the web
+    # stage inlines it.
+    cp "$PLAT/streams.json" "$out/KissProbeTV/Resources/streams.json" || return 1
+    cp "$PLAT/demo-items.json" "$out/KissProbeTV/Resources/demo-items.json" || return 1
+    echo -e "${DIM}  copied streams.json + demo-items.json into the app bundle${NC}"
+
+    # The OTNet key, if this machine has one. Gitignored on both sides, and
+    # the app reads it with a nil fallback, so its absence is normal: the
+    # demo just shows the clear items.
+    if [ -f "$out/local-config.json" ]; then
+        cp "$out/local-config.json" "$out/KissProbeTV/Resources/local-config.json"
+        echo -e "${DIM}  included local-config.json (gitignored, not committed)${NC}"
+    else
+        rm -f "$out/KissProbeTV/Resources/local-config.json"
+        echo -e "${DIM}  no local-config.json: OTNet items will be unavailable${NC}"
+    fi
+
+    echo -e "${YELLOW}Generating Xcode project...${NC}"
+    ( cd "$out" && xcodegen generate --quiet ) || return 1
+
+    # Resolve the destination. With no --target, build for whatever single
+    # device is connected; the simulator is not useful here because the
+    # questions are about real hardware decoding.
+    local dest="${DEV_TARGET:-${KISS_APPLETV_ID:-}}"
+    if [ -z "$dest" ]; then
+        dest=$(xcrun xctrace list devices 2>/dev/null \
+               | awk '/^== Devices ==/{f=1;next} /^== /{f=0} f && /\(/ {print}' \
+               | grep -viE "mac|simulator" | head -1 \
+               | sed -E 's/.*\(([0-9A-Fa-f-]{8,})\).*/\1/')
+    fi
+    if [ -z "$dest" ]; then
+        echo -e "${RED}No Apple TV found.${NC}"
+        echo "  Pair one in Xcode (Window > Devices and Simulators), then:"
+        echo "    ./build.sh appletv run --target=<device-id>"
+        echo "  xctrace lists a sleeping set under 'Devices Offline'; it is"
+        echo "  usually still reachable, so pass the id explicitly."
+        return 1
+    fi
+    echo -e "${YELLOW}Device: $dest${NC}"
+
+    $RUN || {
+        ( cd "$out" && xcodebuild -project KissProbeTV.xcodeproj -scheme KissProbeTV \
+            -destination "id=$dest" -derivedDataPath build -allowProvisioningUpdates \
+            build ) >/dev/null || return 1
+        banner "Apple TV probe built" "$out/build"
+        return 0
+    }
+
+    echo -e "${YELLOW}Building and installing...${NC}"
+    ( cd "$out" && KISS_BEACON="${KISS_BEACON:-}" xcodebuild \
+        -project KissProbeTV.xcodeproj -scheme KissProbeTV \
+        -destination "id=$dest" -derivedDataPath build \
+        -allowProvisioningUpdates build ) | tail -5 || return 1
+
+    local app
+    app=$(find "$out/build/Build/Products" -name "KissProbeTV.app" -maxdepth 3 2>/dev/null | head -1)
+    [ -n "$app" ] || { echo -e "${RED}No .app produced.${NC}"; return 1; }
+
+    xcrun devicectl device install app --device "$dest" "$app" >/dev/null 2>&1 \
+        && xcrun devicectl device process launch --device "$dest" com.kissplayer.probe.tv >/dev/null 2>&1 \
+        && echo -e "${GREEN}Launched on the Apple TV.${NC}" \
+        || {
+            echo -e "${RED}Install or launch failed.${NC}"
+            echo "  The set may be asleep, or on a different network. Wake it and retry."
+            return 1
+        }
+
+    if [ -n "${KISS_BEACON:-}" ]; then
+        echo "  Beacon:  ${KISS_BEACON}"
+    else
+        echo -e "${YELLOW}  No beacon: the probe will run but has nowhere to post.${NC}"
+        echo "    ./build.sh collect"
+        echo "    KISS_BEACON=http://$(lan_ip):$COLLECT_PORT/ ./build.sh appletv run"
+    fi
+}
+
+validate_reports() {
+    echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
+    SCHEMA="$PLAT/contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
+import json, os, sys, glob
+
+schema = json.load(open(os.environ['SCHEMA']))
+reports = sorted(glob.glob(os.path.join(os.environ['REPORTS'], '*.json')))
+bad = 0
+
+# Deliberately not a full JSON Schema implementation. The rules that actually
+# protect us are few and specific, and a dependency-free check that enforces
+# those beats pulling in a validator to enforce all of them.
+for path in reports:
+    name = os.path.basename(path)
+    try:
+        r = json.load(open(path))
+    except Exception as e:
+        print('  \033[0;31mFAIL\033[0m %s: not JSON (%s)' % (name, e)); bad += 1; continue
+
+    problems = []
+    if r.get('schema') != 'kiss-probe/2':
+        problems.append('schema is %r, expected kiss-probe/2' % r.get('schema'))
+    dev = r.get('device') or {}
+    if not dev.get('platform'): problems.append('device.platform missing')
+    if dev.get('stack') not in ('mse', 'avplayer', 'exoplayer'):
+        problems.append('device.stack is %r' % dev.get('stack'))
+
+    # The sanitisation rule, mechanically enforced. A query string is where a
+    # session token lives, and these files are committed to a public repo.
+    for probe in (r.get('streamProbes') or []):
+        u = probe.get('url') or ''
+        if '?' in u:
+            problems.append('streamProbes url has a query string: %s' % u[:60])
+    blob = json.dumps(r)
+    for pattern, label in (('otn_', 'API key'), ('eyJ', 'JWT'), ('"kids"', 'key ids')):
+        if pattern in blob:
+            problems.append('contains %s' % label)
+
+    if problems:
+        bad += 1
+        print('  \033[0;31mFAIL\033[0m %s' % name)
+        for p in problems: print('         %s' % p)
+    else:
+        print('  \033[0;32mOK  \033[0m %s  (%s/%s)' % (name, dev.get('platform'), dev.get('stack')))
+
+print()
+if bad:
+    print('\033[0;31m%d report(s) failed.\033[0m' % bad); sys.exit(1)
+print('\033[0;32mAll %d report(s) valid.\033[0m' % len(reports))
+PYV
+}
+
 build_browser_target() {
     local label="$1" hint="$2"
     local out="$BUILD/web"
@@ -465,8 +606,35 @@ blobs = {}   # id -> {total, parts{index: text}}
 C = {'g': '\033[0;32m', 'y': '\033[1;33m', 'r': '\033[0;31m', 'd': '\033[2m', 'n': '\033[0m'}
 
 
-def save(data, how):
+def identify(data):
+    """Pull platform/stack out of either report shape.
+
+    kiss-probe/2 puts them in `device`; the original web reports put a
+    platform object inside `capabilities`. The collector takes both because
+    it is the one component every probe on every stack has to talk to, and a
+    naming convention is not worth a migration.
+    """
+    dev = data.get('device') or {}
+    if dev.get('platform'):
+        return {
+            'name': dev.get('platform'),
+            'version': dev.get('osVersion') or '',
+            'model': dev.get('model') or '',
+            'engine': dev.get('engine') or '',
+            'stack': dev.get('stack') or '',
+        }
     plat = (data.get('capabilities') or {}).get('platform') or {}
+    return {
+        'name': plat.get('name') or 'device',
+        'version': plat.get('version') or '',
+        'model': plat.get('model') or '',
+        'engine': plat.get('engine') or '',
+        'stack': 'mse',
+    }
+
+
+def save(data, how):
+    plat = identify(data)
     name = '-'.join(str(x) for x in [
         plat.get('name', 'device'), plat.get('version', ''), plat.get('model', '')
     ] if x).replace(' ', '_').replace('/', '_').replace(':', '_')
@@ -480,20 +648,39 @@ def save(data, how):
     t3 = caps.get('tier3Behaviour') or {}
     conf = data.get('conformance') or []
     print(f'\n{C["g"]}REPORT SAVED{C["n"]} {os.path.basename(path)}  ({how})')
-    print(f'  platform        {plat.get("name")} {plat.get("version") or ""} {plat.get("model") or ""}')
+    print(f'  platform        {plat.get("name")} {plat.get("version") or ""} {plat.get("model") or ""}'
+          + (f'  [{plat["stack"]}]' if plat.get('stack') else ''))
     if plat.get('engine'):
         print(f'  engine          {plat["engine"]}')
-    print(f'  MSE             {t1.get("mse")}   streaming body {t1.get("streamingResponses")}')
-    print(f'  changeType      present={t3.get("changeTypePresent")} callable={t3.get("changeTypeCallable")}'
-          + (f'  {t3.get("changeTypeError")}' if t3.get('changeTypeError') else ''))
+    # MSE lines only where there is an MSE. An avplayer or exoplayer report
+    # has nothing to say here, and printing "None" would read as a failure.
+    if t1 or t3:
+        print(f'  MSE             {t1.get("mse")}   streaming body {t1.get("streamingResponses")}')
+        print(f'  changeType      present={t3.get("changeTypePresent")} callable={t3.get("changeTypeCallable")}'
+              + (f'  {t3.get("changeTypeError")}' if t3.get('changeTypeError') else ''))
+    codecs = caps.get('codecs') or []
+    if codecs:
+        yes = sum(1 for c in codecs if c.get('supported') is True)
+        print(f'  codecs          {yes}/{len(codecs)} playable')
     for t in conf:
         mark = C['g'] + 'pass' + C['n'] if t.get('pass') else C['r'] + 'FAIL' + C['n']
         print(f'  {mark} {t.get("name")}')
         if t.get('detail'):
             print(f'       {C["d"]}{t["detail"]}{C["n"]}')
     for s in (data.get('streamProbes') or []):
-        print(f'  stream {s.get("url")}: periods={s.get("periods")} segs={s.get("segments")} '
-              f'emsg={len(s.get("emsg") or [])} errors={s.get("errors")}')
+        bits = []
+        for key, label in (('periods', 'periods'), ('discontinuities', 'disc'),
+                           ('segments', 'segs'), ('firstFrameMs', 'firstFrame'),
+                           ('playedSeconds', 'played'), ('stalls', 'stalls'),
+                           ('droppedFrames', 'dropped')):
+            v = s.get(key)
+            if v is not None:
+                bits.append(f'{label}={v}')
+        errs = s.get('errors') or []
+        mark = C['r'] + ' ERR' + C['n'] if errs else ''
+        print(f'  stream {s.get("id") or s.get("url")}: ' + ' '.join(bits) + mark)
+        for e in errs:
+            print(f'       {C["d"]}{e}{C["n"]}')
     print()
     sys.stdout.flush()
 
@@ -650,6 +837,8 @@ case "$TARGET" in
     web)        build_browser_target "Desktop / mobile browser" \
                   "Open it on this machine, or on a phone on the same network." ;;
     androidtv|android|firetv|fire) build_androidtv ;;
+    appletv|tvos)   build_appletv ;;
+    validate-reports) validate_reports ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

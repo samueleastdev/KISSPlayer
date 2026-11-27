@@ -1,0 +1,300 @@
+{
+  "capabilities": {
+    "codecs": [
+      {
+        "codec": "video/mp4; codecs=\"avc1.42E01E\"",
+        "label": "H.264 baseline",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"avc1.4D401F\"",
+        "label": "H.264 main",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"avc1.640028\"",
+        "label": "H.264 high 1080p",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"avc1.640033\"",
+        "label": "H.264 high 4K",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"hvc1.1.6.L93.B0\"",
+        "label": "HEVC main",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"hev1.1.6.L93.B0\"",
+        "label": "HEVC main (hev1)",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": false
+      },
+      {
+        "codec": "video/mp4; codecs=\"hvc1.2.4.L153.B0\"",
+        "label": "HEVC main10 4K",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"dvh1.05.06\"",
+        "label": "Dolby Vision profile 5",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "video/mp4; codecs=\"dvhe.08.07\"",
+        "label": "Dolby Vision profile 8",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": false
+      },
+      {
+        "codec": "video/mp4; codecs=\"av01.0.08M.08\"",
+        "label": "AV1 main",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": false
+      },
+      {
+        "codec": "video/mp4; codecs=\"vp09.00.10.08\"",
+        "label": "VP9 profile 0",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": false
+      },
+      {
+        "codec": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "label": "AAC-LC",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "audio/mp4; codecs=\"mp4a.40.5\"",
+        "label": "HE-AAC",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "audio/mp4; codecs=\"mp4a.40.29\"",
+        "label": "HE-AACv2",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "audio/mp4; codecs=\"ac-3\"",
+        "label": "AC-3",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "audio/mp4; codecs=\"ec-3\"",
+        "label": "E-AC-3 / Atmos carriage",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      },
+      {
+        "codec": "audio/mp4; codecs=\"opus\"",
+        "label": "Opus",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": false
+      },
+      {
+        "codec": "audio/mp4; codecs=\"fLaC\"",
+        "label": "FLAC",
+        "method": "AVURLAsset.isPlayableExtendedMIMEType",
+        "supported": true
+      }
+    ],
+    "hdr": {
+      "dolbyVision": false,
+      "hdr10": true
+    },
+    "keySystems": [
+      {
+        "note": "AVContentKeySession(keySystem: .fairPlayStreaming) constructs. Licence acquisition not attempted: that needs a certificate and a protected asset, so this is availability of the mechanism, not proof of playback.",
+        "schemes": {
+          "cbcs": true,
+          "cenc": false
+        },
+        "supported": true,
+        "system": "com.apple.fps",
+        "trustworthy": true
+      },
+      {
+        "note": "No EME on this platform; no third-party CDM. Not askable.",
+        "system": "com.widevine.alpha"
+      },
+      {
+        "note": "No EME on this platform; no third-party CDM. Not askable.",
+        "system": "com.microsoft.playready"
+      }
+    ],
+    "platformSpecific": {
+      "avContentKeySessionConstructs": true,
+      "availableHDRModes": 2,
+      "hasWebKit": false,
+      "mediaSource": false
+    },
+    "protocols": {
+      "dash": false,
+      "hls": true
+    }
+  },
+  "device": {
+    "model": "AppleTV14,1",
+    "osVersion": "Version 27.2.1 (Build 24K157)",
+    "platform": "tvos",
+    "screen": {
+      "h": 2160,
+      "w": 3840
+    },
+    "stack": "avplayer"
+  },
+  "generatedAt": "2026-11-27T17:05:16Z",
+  "note": "KissPlayer device probe. Contains no credentials, licence payloads or URL query strings. Safe to attach to a public issue.",
+  "schema": "kiss-probe/2",
+  "streamProbes": [
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-vod-clear",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-vod-multiperiod-ads",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://dash.akamaized.net/dash264/TestCases/5c/nomor/5_1c.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-vod-multiperiod-ads-alt",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://dash.akamaized.net/dash264/TestCases/5b/nomor/6.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-live-multiperiod-scte35",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://livesim2.dashif.org/livesim2/periods_60/scte35_1/testpic_2s/Manifest.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-live-scte35",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://livesim2.dashif.org/livesim2/scte35_1/testpic_2s/Manifest.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-live-segtimeline",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://livesim2.dashif.org/livesim2/segtimeline_1/testpic_2s/Manifest.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-live-lowlatency",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://livesim2.dashif.org/livesim2/chunkdur_1/ato_1/testpic_2s/Manifest.mpd"
+    },
+    {
+      "errors": [
+        "unsupported here: AVFoundation has no DASH parser"
+      ],
+      "id": "dash-drm-multidrm",
+      "notes": [
+        "Apple needs HLS; that is the native fallback path the proposal describes"
+      ],
+      "protocol": "dash",
+      "stack": "avplayer",
+      "url": "https://media.axprod.net/TestVectors/v7-MultiDRM-SingleKey/Manifest_1080p.mpd"
+    },
+    {
+      "discontinuities": 0,
+      "droppedFrames": 0,
+      "errors": [],
+      "firstFrameMs": 2029.147982597351,
+      "id": "hls-vod-fmp4",
+      "observedBitrate": 150321364,
+      "playedSeconds": 10.100164918,
+      "protocol": "hls",
+      "stack": "avplayer",
+      "stalls": 0,
+      "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+    },
+    {
+      "discontinuities": 0,
+      "droppedFrames": 0,
+      "errors": [],
+      "firstFrameMs": 763.8770341873169,
+      "id": "hls-vod-ts",
+      "observedBitrate": 94341250,
+      "playedSeconds": 11.400136463,
+      "protocol": "hls",
+      "stack": "avplayer",
+      "stalls": 0,
+      "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+    },
+    {
+      "discontinuities": 0,
+      "errors": [
+        "item failed: The requested URL was not found on this server.",
+        "errorLog -12938: The operation couldn\u2019t be completed. (CoreMediaErrorDomain error -12938 - HTTP 404: File Not Found)"
+      ],
+      "id": "hls-live",
+      "notes": [
+        "no access log events; stall and dropped-frame counts unavailable"
+      ],
+      "playedSeconds": 0,
+      "protocol": "hls",
+      "stack": "avplayer",
+      "url": "https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8"
+    }
+  ]
+}

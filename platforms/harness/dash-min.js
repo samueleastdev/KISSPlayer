@@ -420,6 +420,13 @@
    * detection and jumping a BufferController responsibility rather than an
    * optional extra.
    *
+   * SINCE SEQUENCE MODE this is a fallback, not the main path. Appending with
+   * SourceBuffer.mode = 'sequence' means a period boundary has no hole in the
+   * first place, and on both televisions here the jump count is now zero.
+   * This still earns its place: an engine that refuses `mode` falls back to
+   * segments mode, a seek can land in a hole, and the start-up alignment
+   * below is a genuinely different problem.
+   *
    * Only forward, only over holes small enough to be a packaging artefact,
    * and every jump is logged and counted. A big hole is a real failure and
    * must stay visible rather than being papered over. */
@@ -829,6 +836,57 @@
         } else {
           log('no audio AdaptationSet in this stream');
         }
+        /* SEQUENCE MODE, which is what makes a period boundary continuous.
+         *
+         * In the default 'segments' mode a SourceBuffer honours the
+         * timestamps inside each segment, so a period whose media is shorter
+         * than its declared duration leaves a real hole - 104ms at every ad
+         * boundary on the OTNet stitch - and the element stops dead in it.
+         * Gap jumping is then a workaround for a hole we created by asking
+         * for it.
+         *
+         * In 'sequence' mode the buffer lays each append immediately after
+         * the last, so consecutive periods become one continuous timeline
+         * and the hole never exists. OTNet's own TV app runs Shaka with
+         * `sequenceMode: true` and its comment is blunt about why:
+         * multi-period DASH "needs this or the boundary becomes a stall".
+         *
+         * The cost is honest and bounded: the presentation timeline is now
+         * the sum of the media rather than the sum of the declared
+         * durations, so it runs ~104ms short per ad break against the
+         * manifest. Subtitle cues are absolute (see contracts/subtitles) and
+         * therefore drift by that much - about 0.4s by the end of a
+         * four-break programme. A visible 15s freeze is worse than 0.4s of
+         * subtitle skew, and the real fix is on the server: see
+         * ~/Desktop/otnet-ad-period-104ms.md.
+         *
+         * All buffers or none: video in sequence mode and audio in segments
+         * mode would drift the two apart deliberately. */
+        var seqMode = false;
+        if (opts.sequenceMode !== false) {
+          var sbOk = true, si0;
+          for (si0 = 0; si0 < tracks.length; si0++) {
+            try { tracks[si0].sb.mode = 'sequence'; }
+            catch (e) { sbOk = false; log('WARN ' + tracks[si0].kind +
+              " SourceBuffer.mode='sequence' threw: " + (e.name || e)); }
+          }
+          for (si0 = 0; si0 < tracks.length; si0++) {
+            if (tracks[si0].sb.mode !== 'sequence') sbOk = false;
+          }
+          if (!sbOk) {
+            for (si0 = 0; si0 < tracks.length; si0++) {
+              try { tracks[si0].sb.mode = 'segments'; } catch (e) {}
+            }
+            log('sequence mode unavailable; falling back to segments mode and ' +
+                'gap jumping across period boundaries');
+          } else {
+            seqMode = true;
+            stat.sequenceMode = true;
+            log('sequence mode: periods are laid end to end, so a boundary ' +
+                'has no hole to jump');
+          }
+        }
+
         /* Measurements and eviction are driven off the video buffer: it is
            the larger of the two and the one that runs out first. */
         var vsb = tracks[0].sb;
@@ -1193,6 +1251,40 @@
                 var baseTime = tfdtBaseTime(sd);
                 var scale = c.track.timescale || c.tmpl.timescale || 1;
                 var offset;
+
+                /* In sequence mode the buffer decides where an append lands,
+                   and setting timestampOffset per period fights it: it moves
+                   the group start and puts the hole back. Set it once, for
+                   the first period, so the stream begins where the manifest
+                   says, and then leave it alone. */
+                if (seqMode) {
+                  if (pi === 0) {
+                    /* Never negative. trueOffset here is period.start minus
+                       the presentationTimeOffset, which on this stitch is
+                       -0.066 for the first period - a presentation-time
+                       artefact that sequence mode makes irrelevant, because
+                       the buffer is laying appends end to end rather than
+                       honouring their timestamps.
+                       Setting a negative group start put the first frames
+                       before zero, the element never reached canplay, and
+                       since the ahead-throttle only arms once playback has
+                       started the loader then buffered the whole programme
+                       until the audio buffer threw QuotaExceededError. */
+                    offset = Math.max(0, period.start || 0);
+                    try { c.track.sb.timestampOffset = offset; }
+                    catch (ex) { log('WARN ' + c.track.kind + ' timestampOffset=' +
+                      offset + ' threw: ' + ex.name); }
+                  }
+                  if (c.track.kind === 'video') {
+                    log('period appended in sequence mode' +
+                        (pi === 0 ? ' from ' + Math.max(0, period.start || 0).toFixed(3)
+                                  : ', continuing the last one') +
+                        ' (the manifest puts it at ' + c.trueOffset.toFixed(3) + ')');
+                  }
+                  appendSeg(c, s0, sd, nextFirst);
+                  return;
+                }
+
                 if (mode === 'real') {
                   offset = c.trueOffset;
                 } else if (baseTime === null) {

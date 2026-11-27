@@ -364,19 +364,49 @@ is not available here. FairPlay is correctly refused, which is worth noting
 next to the LG in this office, where asking with `cenc` init data wrongly
 resolves it.
 
-**One open report.** A viewer counts roughly fifteen seconds of still picture
-between the end of the preroll and the start of the content, reproducibly.
-Everything measurable says the transition is fine: the content period and its
-licence are in place well before the boundary (sequence 31–36 against a
-boundary at 41), 60s is buffered past it, the 104ms hole is jumped in ~750ms,
-and the preroll's tracks end at video 79.000 / audio 79.059 against a declared
-79.104 — so neither track is short and the stitch is not the suspect. The
-missing instrument is the picture itself: `requestVideoFrameCallback` is
-Chrome 83 and later, so on Chromium 47 a frozen picture cannot be observed
-from JavaScript at all. The remaining hypothesis is the set's decoder
-reconfiguring across a new init segment and a new key, which would be a
-platform cost rather than a bug here, but it is a hypothesis and is recorded
-as one.
+**The fifteen-second freeze, and what fixed it.** A viewer counted roughly
+fifteen seconds of still picture between the end of the preroll and the start
+of the content, reproducibly, while every number said the transition was fine:
+the content period and its licence in place well before the boundary (sequence
+31–36 against a boundary at 41), 60s buffered past it, the 104ms hole jumped
+in ~750ms. The picture itself was not measurable —
+`requestVideoFrameCallback` is Chrome 83 and later, and this is Chromium 47.
+
+The answer was the SourceBuffer mode. In the default `'segments'` mode the
+buffer honours the timestamps inside each segment, so an ad period whose media
+is 104ms shorter than its declared duration leaves a **real hole**, and the
+element stops dead in it. Gap jumping is then a workaround for a hole the
+client asked for.
+
+In `'sequence'` mode the buffer lays each append immediately after the last,
+so consecutive periods are one continuous timeline and the hole never exists.
+OTNet's own TV app runs Shaka with `sequenceMode: true`, and its comment says
+why without hedging: multi-period DASH "needs this or the boundary becomes a
+stall". Measured here after the change, on both televisions: **no gap jumps at
+all**, no stalls, and the boundary crossed with nothing to recover from.
+
+Two things it costs, both bounded and both recorded rather than hidden:
+
+- **The presentation timeline runs short of the manifest** by the media that
+  is missing — 104ms per ad break. Subtitle cues are absolute (see
+  [subtitles](../contracts/subtitles/SKILL.md)) so they drift by the same
+  amount, about 0.4s by the end of a four-break programme.
+- **Audio and video diverge slowly**, because their durations differ per
+  period: 147ms apart after the preroll, 179ms after the next. Roughly 30ms
+  per period on this stitch.
+
+Both follow from the server declaring ad periods 104ms longer than their
+media. Sequence mode is the client-side mitigation; the fix is on the server,
+and the measurement is written up for OTNet.
+
+One caveat worth the reader's time: the first period's group start must not be
+negative. `trueOffset` is `period.start` minus `presentationTimeOffset`, which
+is `-0.066` on this stitch, and setting that as the group start put the first
+frames before zero. The element never reached `canplay`; and because the
+ahead-throttle only arms once playback has started, the loader then buffered
+the entire programme until the audio SourceBuffer threw `QuotaExceededError`.
+It is clamped to zero, and sequence mode is skipped entirely on any engine
+that will not take `SourceBuffer.mode`.
 
 ## What to do next, in order of what it teaches
 

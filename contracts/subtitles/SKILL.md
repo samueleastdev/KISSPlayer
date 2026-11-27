@@ -82,6 +82,30 @@ Both modes exist because Safari's native HLS could not be made to behave with
 per-period subtitle segments. The HLS path therefore serves **one** VTT for
 the entire stitched timeline rather than assembling per-period pieces.
 
+## Sequence mode shifts the playhead, not the cues
+
+The `mse` client now appends with `SourceBuffer.mode = 'sequence'`, because in
+the default `'segments'` mode an ad period whose media is shorter than its
+declared duration leaves a hole the element stops dead in — 104ms per break on
+the OTNet stitch, and a measured fifteen-second freeze on a 2017 Samsung.
+
+That changes which of the two numbers is authoritative. **Cues are still
+absolute and still must not be shifted** — the rule above is unchanged — but
+the playhead now counts the media rather than the manifest, so it runs short
+by whatever the ad periods over-declare. On this stitch that is ~104ms per
+break: about 0.4s of lateness by the end of a four-break programme.
+
+So a cue that was exactly right in segments mode is now slightly early
+relative to the picture, and the error grows at each break. It is the same
+arithmetic as the period-offset mistake this contract exists to prevent, at a
+hundredth of the size and in the opposite direction, and the fix is not in the
+client: the server should declare the duration its media actually has. See
+`~/Desktop/otnet-ad-period-104ms.md` for the measurement that was sent on.
+
+**Do not "correct" for it by shifting cues.** The drift is a property of the
+stream, it is not constant across titles, and a client that guesses at it will
+be wrong on every stream that is packaged correctly.
+
 ## Why the naive version fails
 
 The obvious implementation treats text like a third media stream: give it a

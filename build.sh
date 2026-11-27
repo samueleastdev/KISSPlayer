@@ -208,7 +208,12 @@ banner() {
 serve_bg() {
     local dir="$1" ip; ip=$(lan_ip)
     if lsof -ti "tcp:$PORT" >/dev/null 2>&1; then
-        echo -e "${YELLOW}Port $PORT already in use — reusing whatever is there.${NC}"
+        # stderr, not stdout. Callers capture this function's stdout AS THE
+        # URL, so a chatty line here ends up concatenated into it -- which
+        # produced a two-line $url, an `am start` that could not parse it,
+        # and an error that read as a dead television. Only on the second
+        # run, because the first run has the port free.
+        echo -e "${YELLOW}Port $PORT already in use — reusing whatever is there.${NC}" >&2
     else
         ( cd "$dir" && exec python3 -m http.server "$PORT" --bind 0.0.0.0 ) \
             >"$BUILD/serve.log" 2>&1 &
@@ -640,10 +645,33 @@ build_androidtv() {
         return 1
     }
     echo -e "${YELLOW}Device: $dev${NC}"
-    adb -s "$dev" shell am start -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1 \
-        && echo -e "${GREEN}Pushed. If nothing opened, the TV has no default browser —${NC}" \
-        && echo "  install one (Silk on Fire TV, Chrome on Google TV) and retry."
-    echo -e "${DIM}Logs: adb -s $dev logcat | grep -i chromium${NC}"
+    adb -s "$dev" shell am start -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1 || {
+        echo -e "${RED}adb could not start an activity for that URL.${NC}"
+        return 1
+    }
+
+    # Verify rather than announce. `am start` succeeds whenever something
+    # claims the intent, which tells you nothing about whether a page was
+    # ever fetched -- a Fire TV with its display off focuses the browser and
+    # requests nothing. Watch the access log for the device's own address.
+    local ip="${dev%%:*}"
+    local i=0
+    echo -e "${DIM}Waiting for the device to request the page...${NC}"
+    while [ $i -lt 15 ]; do
+        if grep -q "^$ip " "$BUILD/serve.log" 2>/dev/null; then
+            echo -e "${GREEN}The device fetched the harness. Watch the collector.${NC}"
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+
+    echo -e "${YELLOW}Nothing was requested from $ip in 15s.${NC}"
+    echo "  The intent started, so a browser is installed and took it. The"
+    echo "  usual cause is the television being off: the activity focuses but"
+    echo "  never loads. Check the set is awake, then:"
+    echo "    adb -s $dev shell am start -a android.intent.action.VIEW -d '$url'"
+    echo -e "${DIM}  Logs: adb -s $dev logcat | grep -i chromium${NC}"
 }
 
 build_serve() {

@@ -111,7 +111,20 @@
     return {
       mse: typeof w.MediaSource === 'function',
       managedMediaSource: typeof w.ManagedMediaSource === 'function',
-      eme: !!(navigator.requestMediaKeySystemAccess),
+      /* null, not false, in an insecure context.
+       *
+       * EME is gated on a secure context in every modern browser, so over
+       * the LAN http server `requestMediaKeySystemAccess` is simply absent.
+       * Reporting that as `false` would record "this device has no EME",
+       * which is a measurement nobody took -- the question could not be
+       * asked. Measured on a Fire TV (Silk 156): isSecureContext false,
+       * requestMediaKeySystemAccess undefined, crypto.subtle undefined,
+       * while MediaSource is present because MSE is not gated the same way.
+       *
+       * The probe contract calls this exact distinction out. See
+       * contracts/probe-contract. */
+      eme: w.isSecureContext === false ? null : !!(navigator.requestMediaKeySystemAccess),
+      secureContext: typeof w.isSecureContext === 'boolean' ? w.isSecureContext : null,
       emeLegacyWebkit: typeof HTMLMediaElement !== 'undefined' &&
                        !!(HTMLMediaElement.prototype && HTMLMediaElement.prototype.webkitGenerateKeyRequest),
       mediaCapabilities: !!(navigator.mediaCapabilities && navigator.mediaCapabilities.decodingInfo),
@@ -362,6 +375,9 @@
   /* ---- EME (async) ---- */
   function keySystems(cb) {
     var out = {};
+    /* Same rule as tier 1: in an insecure context the API is absent and the
+       question is unanswerable, so report nothing rather than a list of
+       systems the device appears not to have. */
     if (!navigator.requestMediaKeySystemAccess) { cb(out); return; }
 
     var i = 0;

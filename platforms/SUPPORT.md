@@ -53,7 +53,7 @@ harness is for, not in needing new code.
 [ ] Xumo TV
 [ ] Roku OS                   BrightScript, so a port not a build
 [ ] Android TV and Google TV
-[ ] Amazon Fire TV            Fire OS
+[x] Amazon Fire TV            Fire OS, Silk 156 - no DRM over http
 [ ] Amazon Fire TV Vega       the new one, not the old one
 [x] Apple tvOS                no WebView, so AVPlayer or nothing
 ```
@@ -76,7 +76,7 @@ harness is for, not in needing new code.
 
 ```
 [ ] Roku Express, Streaming Stick, Ultra
-[ ] Fire TV Stick, Fire TV Cube
+[x] Fire TV Stick, Fire TV Cube   AFTT measured
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
 [x] Apple TV HD and 4K        AppleTV14,1 measured
@@ -138,6 +138,44 @@ HLS/`cbcs`/FairPlay — which the LG provably cannot decrypt. One mint, one
 That contrast is the argument for the contract. Two completely different
 stacks, one table.
 
+## A browser target cannot test DRM, and that is structural
+
+Found on the Fire TV, and it applies to **every** browser target — VIDAA,
+JVC, Android TV, iPhone, Android, desktop:
+
+```
+origin:                       http://192.168.8.126:8080
+isSecureContext:              false
+requestMediaKeySystemAccess:  undefined
+crypto.subtle:                undefined
+MediaSource:                  function      <- not gated the same way
+```
+
+EME requires a secure context in every modern browser. The harness is served
+over **plain http on purpose**: the DASH xlink ad period resolves over
+`http://`, and under https the browser blocks it as mixed content and the ad
+period silently resolves empty — a test that looks like it passed while
+testing nothing.
+
+So the two cannot both be had from one browser target:
+
+| Served over | The xlink ad test | DRM |
+|---|---|---|
+| `http` | works | **impossible** — no EME |
+| `https` | **silently empty** | works |
+| packaged app | works | works |
+
+That is why LG and Tizen are packaged apps rather than URLs, and it is the
+strongest argument for packaging the long tail too rather than pushing a URL
+at them. A browser target measures codecs, MSE conformance and clear
+playback honestly. It cannot measure DRM at all, and a probe that says
+otherwise is reporting the harness's own deployment choice as a property of
+the television.
+
+The probe now reports `eme: null` rather than `false` in an insecure
+context, per [probe-contract](../contracts/probe-contract/SKILL.md) — "cannot
+be asked" is not "asked, and no".
+
 ## The hardware in this office
 
 What is actually to hand, and what each one needs. Ordered by return, not by
@@ -152,7 +190,7 @@ how interesting it is.
 | JVC (Vestel) | `mse` | same browser target | an hour |
 | iPhone | `mse` | same, over the LAN. Tests Managed Media Source on iOS 17+ | an hour |
 | Android phone | `mse` | same, Chrome over the LAN | an hour |
-| Fire TV | `mse` today | browser target via adb. `exoplayer` later | an hour now, more later |
+| Fire TV | `mse` today | **done** for codecs/MSE/clear playback. DRM needs a packaged app or `exoplayer` | measured 2026-11-27 |
 | Android TV | `mse` today | same | an hour now, more later |
 | Fire TV Vega | — | unknown. Amazon's new stack is not Fire OS and not a browser | **investigate first** |
 | Roku | — | BrightScript port. No MSE, no JavaScript, its own player | **a project** |

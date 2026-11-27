@@ -1,135 +1,142 @@
 # KissPlayer
 
-## Simple Media Source Extension player
+**An adaptive streaming player built on the premise that most of the complexity in existing players is accidental, not inherent.**
 
-A minimal Media Source Extensions video player ideal for learning MSE, experimenting with low level playback, and testing custom workflows.
-
-KissPlayer focuses on clarity, readability, and simplicity so you can understand exactly how a DASH player works under the hood. It handles:
-
-- Static VOD DASH manifests
-- SegmentTimeline based MPDs
-- Init segment loading
-- Sequential segment fetching
-- Basic ABR fallback
-- Audio and video SourceBuffers
-- Very small and easy to modify codebase
-
-This is meant as an educational and prototyping tool, not a production player. Contributions are welcome, but the goal is to keep the architecture as simple as possible.
+DASH and HLS. Zero runtime dependencies. Designed to run on a 2016 television.
 
 ---
 
-## Current state
+![The device harness on an LG webOS TV, playing a server-stitched SSAI stream with Widevine DRM. The timeline is split into one block per period — amber for the four ad breaks, grey for the content between them — and a badge over the picture reads "Ad · before 1 of 4 · 70s left · skippable".](platforms/docs/images/lg-otnet-ssai-demo.png)
 
-**The player described below is an earlier prototype in `src/`, and it is being replaced.** What exists today is an [architecture proposal](docs/architecture/README.md) and a [device harness](platforms/README.md) that runs on real televisions. The harness exists to settle the questions the player will be built on, before it is written.
+That is server-side ad insertion, Widevine-protected, seven periods, playing on an **LG webOS set running Chrome 53** — through roughly 1,500 lines of dependency-free ES5. Widevine licence acquired on the device, ad breaks in their real positions, **0 dropped frames**.
 
-![The device harness on an LG webOS TV, playing a server-stitched stream with DRM and ad breaks. The timeline is split into one block per period — amber for the four ad breaks, grey for the content between them.](platforms/docs/images/lg-otnet-ssai-demo.png)
-
-LG webOS (Chrome 53), 2026-11-27: a server-stitched SSAI stream with four ad breaks, Widevine licence acquired on the device, seven periods placed on the real timeline, 0 dropped frames. Measured, with a [committed report](platforms/reports/).
-
-To be clear about what that picture is: it is the **harness**, not KissPlayer. The thing playing is a deliberately dumb sequential loader with just enough EME to fetch one licence. It is worth showing because it is the first evidence that the hard parts of this target — multi-period ad insertion, DRM, a 2016-era TV browser — are reachable at all.
+It is also **not the player**. Read on, because what that photograph actually proves is more interesting than a demo.
 
 ---
 
-## Installation
+## What this repository is today
+
+| | |
+|---|---|
+| **An architecture proposal** | [`docs/architecture/`](docs/architecture/README.md) — the design, in detail, with its own critical self-review and a list of what could sink it |
+| **A device harness** | [`platforms/`](platforms/README.md) — a probe that runs on real TVs and turns design assumptions into measurements |
+| **Committed evidence** | [`platforms/reports/`](platforms/reports/) — dated JSON from real hardware, sanitised and safe to attach to a public issue |
+| **The player** | **Not written yet.** `src/` is an earlier prototype that the proposal replaces |
+
+The sequencing is deliberate, and it is the lesson from the previous attempt: **the hard questions get answered on real hardware before the player is written, not after.** A design built on an unverified hypothesis is how the last attempt ended up rewriting itself.
+
+---
+
+## The thesis
+
+Shaka Player, dash.js and hls.js are reliable, well-engineered software. They are also hard to understand, and not because they are badly written. Each accumulated three structural properties that multiply complexity:
+
+1. **Protocol knowledge leaks past the parser.** DASH or HLS concepts reach the buffering layer.
+2. **Cancellation is a discipline, not a structure.** Every player has had the bug where a response from a previous source lands after a new one loaded. The fix is always "check a flag" — which works only while every author remembers to.
+3. **Per-stream concurrent loops.** Audio, video and text each run their own fetch/append loop, and the interesting bugs live in the interactions.
+
+Three decisions follow, and almost everything else follows from them:
+
+### 1. Protocol knowledge stops at the parser
+
+A parser's only job is `(bytes, url) → Timeline`. Downstream, **no component can tell DASH from HLS.**
+
+The unification that makes it work: **a DASH Period and an HLS discontinuity sequence are the same concept** — a span of the presentation with its own initialisation, codec, timestamp base and encryption. Most players model them separately. Model them once as `Period`, and SSAI ad breaks, multi-period DASH and HLS discontinuities all collapse into "a timeline with more than one period".
+
+The test is mechanical, and becomes a CI lint rule as soon as there is code to lint: `grep -ri "dash\|hls" src/core src/stream src/media src/abr` must return nothing.
+
+### 2. Cancellation is structural
+
+Not a flag you remember to check. A load generation that makes stale work impossible to apply.
+
+### 3. One scheduler loop
+
+Not one per stream. The interesting bugs live between the loops, so there is only one.
+
+**14 components.** Shaka has roughly 80 classes in its core.
+
+---
+
+## What has already been measured on real hardware
+
+Not predictions — findings, with [committed reports](platforms/reports/) behind them. From an LG webOS set reporting `Chrome/53.0.2785.34`:
+
+**A documented hypothesis was wrong.** [`compatibility.md`](docs/architecture/compatibility.md) §5 predicted that webOS ≤ 5 resolves `remove()` before memory is released, which would force buffer eviction to verify rather than trust the event. It does not reproduce: `8s → 0s in 2ms`, visible at `updateend`. That assumption is deleted rather than designed around.
+
+**`SourceBuffer.changeType` is absent entirely** — not present-and-broken. Seamless codec switching is impossible on this set, so recovery must default to reloading the buffer wherever `changeType` is false.
+
+**A key-system probe has to ask in the key system's own init data type.** This LG answers *yes* to `com.apple.fps` — but only for `cenc` init data; ask it with `skd` or `sinf` and it correctly refuses. It is an alias onto a cenc CDM, not FairPlay.
+
+**`persistentState: 'not-allowed'` is refused by this set's Widevine.** A capability prober that asks that way concludes the device supports **no key systems at all** — on a device that plays Widevine content perfectly.
+
+**Server-stitched streams are not contiguous.** Measured a **104ms hole** at every ad boundary, where the ad creative's video track runs shorter than its audio. The element freezes in it at `readyState 4` — reporting it has enough data while the playhead never moves. Mainstream players jump holes under 500ms silently, which is exactly why nobody notices they exist. For this design it settles an open question: **gap detection and jumping are not optional polish. SSAI does not work without them.**
+
+**Buffer capacity is still unmeasured.** The test held 600s across 150 appends and stopped at its own ceiling, not the device's. Recorded as inconclusive rather than quietly rounded into a number — `buffer.targetSeconds` stays a guess until it is measured at a realistic bitrate.
+
+---
+
+## Run it on your own television
+
+```bash
+./build.sh                 # targets and options
+./build.sh streams         # re-verify the test stream catalogue
+./build.sh lg run          # LG webOS
+./build.sh tizen run       # Samsung Tizen
+./build.sh serve           # harness on the LAN, plain http
+```
+
+Samsung, LG, Hisense VIDAA, Android TV, Fire TV, HbbTV and desktop are all targets. One page per device in [`platforms/docs/`](platforms/docs/README.md).
+
+The harness has two faces: a **probe** (capabilities, MSE conformance, stream catalogue, sanitised report) and a **demo page** with real controls — segmented timeline, play/pause, seek, D-pad operable — for when the question is "does this look right to a person" rather than "did the bytes append".
+
+Plain http is deliberate. The DASH ad-period test stream resolves its middle period over `http://`; served over https the browser blocks it as mixed content and **the ad period silently resolves empty** — the test looks like it passed while testing nothing.
+
+---
+
+## Repository
 
 ```
-npm i
+docs/architecture/     the proposal: design, API, config, errors, compatibility, roadmap
+platforms/             the device harness, test stream catalogue, per-device docs, reports
+src/                   earlier prototype — being replaced, not the reference
+```
+
+Planned shape of the player, optional modules on their own entry points so the core bundle stays small:
+
+```
+core/ model/ net/ media/ stream/ abr/ platform/ parse/{dash,hls}
+drm/   text/   ts/   diag/   ads/
 ```
 
 ---
 
-## Development
+## Non-negotiables
 
-Open two terminals.
+These are enforced, not aspirational:
 
-### Terminal 1
+- **Zero runtime dependencies.** Optional modules are separate entry points.
+- **No protocol knowledge** in `core/`, `stream/`, `media/` or `abr/`. To be CI-enforced as an import-boundary rule.
+- **Dead code fails the build.** No abandoned scaffolding, no commented-out implementations.
+- **No placeholder claimed as working.** Out of scope returns a clear unsupported error.
+- **No performance claim without a committed benchmark report.**
+- **No device marked Verified** without a dated report in `platforms/reports/`.
+- **No secrets, ever** — not even "public" vendor test tokens.
+- **Never log** licence payloads, keys, key ids, auth headers or URL query strings.
 
-Runs Rollup in watch mode.
-
-```
-npm run watch
-```
-
-### Terminal 2
-
-Runs the local dev server.
-
-```
-npm run serve
-```
-
-Then load the test HTML page in your browser.
+That list is why this README says "the player is not written yet" instead of something more flattering.
 
 ---
 
-## Contributing
+## Keep it stupidly simple
 
-Please feel free to contribute, but remember the philosophy of this project.
+The point of KissPlayer is a clear view of what an adaptive streaming player actually does, without large abstractions or accidental architecture. Avoid features that add complexity without earning it.
 
-### Keep it stupidly simple
+If a pull request can be understood in under ten seconds, it is probably perfect.
 
-The purpose of KissPlayer is to provide a clear view of what an MSE player actually does, without large abstractions or complicated architecture. Avoid adding features that create unnecessary complexity.
-
-If a pull request can be understood in under 10 seconds, it is probably perfect.
-
----
-
-## Goals
-
-- Help developers understand Media Source Extensions
-- Serve as a lightweight sandbox for segment fetching ideas
-- Allow experimentation with custom MPD parsing
-- Provide a testing ground for your own encodes, packager outputs, or workflows
-- Make debugging Smart TV playback easier
-
-## Algorithm Flow
-
----
-
-        [  BUFFER MONITOR ]
-                |
-        +-------+--------+
-              |                 |
-     Buffer High           Buffer Low
-      Stop Loading         Start Loading
-              |                 |
-              +--------+--------+
-                       |
-                 [ SEGMENT LOADER ]
-                       |
-       fetch → measure throughput → send to ABR
-                       |
-                 select representation
-                       |
-                 [ BUFFER MANAGER ]
-                       |
-                   append segments
-                       |
-                   [ PLAYBACK ]
-
-## Not a Production Player
-
-KissPlayer is not Shaka Player, Dash.js, Bitmovin, or PrestoPlay.
-
-**This list describes the `src/` prototype.** Three of these — DRM, multi-period manifests and Smart TV quirks — have since been demonstrated on a real device by the harness, which is what the photograph above shows. They are unhandled by the prototype, not out of scope for the project.
-
-It does not handle:
-
-- DRM systems
-- Trickplay
-- Multi-period manifests
-- Adaptive bitrate switching beyond a simple fallback
-- Advanced buffering logic
-- Failover or error recovery
-- Smart TV quirks
-
-This is intentional.
+Contributions welcome — read [`docs/architecture/README.md`](docs/architecture/README.md) first. The three decisions above are load-bearing: changing them means updating the proposal, with a reason.
 
 ---
 
 ## License
 
-MIT.  
-Use it, break it, modify it, improve it.
-
-Enjoy.
+MIT. Use it, break it, modify it, improve it.

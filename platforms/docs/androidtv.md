@@ -17,7 +17,7 @@ do".
 ```bash
 # On the device: Settings → Device Preferences → About → tap Build 7×
 # then Developer options → ADB debugging / Apps from Unknown Sources
-adb connect 192.168.8.191:5555
+adb connect 192.0.2.30:5555
 adb devices
 ```
 
@@ -27,7 +27,7 @@ Fire TV: Settings → My Fire TV → Developer Options → ADB Debugging.
 
 ```bash
 ./build.sh androidtv run
-./build.sh firetv run --device=192.168.8.191:5555
+./build.sh firetv run --device=192.0.2.30:5555
 ./build.sh androidtv              # just print the URL
 ```
 

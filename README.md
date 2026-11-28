@@ -93,7 +93,31 @@ Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with 
 
 Every probe, on every stack, emits [one report shape](contracts/probe-contract/SKILL.md), so a webOS report and an Apple TV report read as one table. `./build.sh validate-reports` enforces it.
 
-**Measured so far: LG webOS and Apple tvOS.** Two completely different stacks, same contract:
+### Five platforms play the same server-stitched, DRM-protected stream
+
+A tick means **that** stream — seven periods, four ad breaks, encrypted,
+subtitles — actually plays. Not a codec table.
+
+| | Stack | Key system | Measured |
+|---|---|---|---|
+| **LG webOS** (Chrome 53) | `mse` | Widevine | 2026-11-27 |
+| **Samsung Tizen** (2017, Chromium 47) | `mse` | Widevine | 2026-11-28 |
+| **Apple TV 4K** (tvOS 27) | `avplayer` | **FairPlay** | 2026-11-28 |
+| **Chrome 158** (macOS) | `mse` | Widevine | 2026-11-28 |
+| **Firefox 160** (macOS) | `mse` | Widevine | 2026-11-28 |
+
+One stitched title, one mint, three key systems, two completely different
+stacks — and on the Apple side not a line of shared code, because tvOS has no
+WebKit to port onto. What they share is [`contracts/`](contracts/).
+
+The honest column is the one that is *not* ticked.
+[`platforms/SUPPORT.md`](platforms/SUPPORT.md) marks a device `[~]` when it
+was measured and cannot play that stream — an Amazon Vega WebView that
+advertises EME and creates no CDM, a Fire TV with no EME at all over http, an
+iPhone with no `MediaSource` — with the reason on the line. Three of those
+were ticked on the strength of codec tables until somebody checked.
+
+Two stacks, same report shape:
 
 | | LG webOS (Chrome 53) | Apple TV 4K (tvOS 27.2) |
 |---|---|---|

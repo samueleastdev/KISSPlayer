@@ -705,7 +705,12 @@
           tier3Behaviour: c.tier3Behaviour,
           codecElementAsserted: t2.video.concat(t2.audio),
           mp2tInMse: t2.mp2t,
-          pageUrl: w.location.protocol + '//' + w.location.host + w.location.pathname
+          /* Scheme and path, never the host. A report is meant to be safe
+             to attach to a public issue, and CLAUDE.md puts LAN addresses
+             and collector endpoints in the same bracket as credentials:
+             not documentation. The scheme is the part that carries meaning
+             anyway - http vs https decides whether there is EME at all. */
+          pageUrl: w.location.protocol + '//' + w.location.pathname.replace(/^\/*/, '')
         }
       },
 

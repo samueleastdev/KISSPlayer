@@ -64,9 +64,9 @@ page says how to reconnect.
 
 | Device | Target | Address / id | Probe report |
 |---|---|---|---|
-| Samsung `UE43TU7020KXXU` | `tizen` | `192.168.8.170:26101` | not yet run |
+| Samsung `UE43TU7020KXXU` | `tizen` | `192.0.2.20:26101` | not yet run |
 | LG | `lg` | registered as `blah` | not yet run |
-| Fire TV `AFTMA08C15` | `firetv` | `192.168.8.191:5555` | not yet run |
+| Fire TV `AFTMA08C15` | `firetv` | `192.0.2.30:5555` | not yet run |
 | Hisense VIDAA | `vidaa` | browser | not yet run |
 
 Those first three are carried over from the OTNetAI device table, so verify

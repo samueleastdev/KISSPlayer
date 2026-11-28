@@ -84,7 +84,7 @@ Environment (none committed — all of these are machine- or house-specific):
   KISS_COLLECT_PORT   Collector port. Default $COLLECT_PORT. Change it if
                       something else already holds that port; KISS_BEACON
                       must then use the same number.
-  KISS_TIZEN_HOST     TV address, e.g. 192.168.8.207. Reconnects sdb, which
+  KISS_TIZEN_HOST     TV address, e.g. 192.0.2.20. Reconnects sdb, which
                       forgets the set every time it sleeps.
   KISS_TIZEN_AUTHOR_PW  Signing password. Unset, the CLI prompts.
   KISS_WEBOS_DEVICE   Registered webOS device name.
@@ -376,7 +376,7 @@ expect {
     fi
     if [ -z "$target" ]; then
         echo -e "${RED}No Tizen device connected.${NC}"
-        echo "  KISS_TIZEN_HOST=192.168.8.207 ./build.sh tizen run"
+        echo "  KISS_TIZEN_HOST=192.0.2.20 ./build.sh tizen run"
         echo "  or: $sdb_bin connect <tv-ip>:26101"
         echo ""
         echo "  The TV also needs this machine's IP in its Developer Mode dialog"

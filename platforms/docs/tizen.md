@@ -62,7 +62,7 @@ by reading someone else's scar tissue rather than by shipping.
 
 ```bash
 export KISS_TIZEN_AUTHOR_PW='…'     # unset, the CLI prompts
-export KISS_TIZEN_HOST=192.168.8.207
+export KISS_TIZEN_HOST=192.0.2.20
 ```
 
 Neither is committed. The address is a house address and the password is a
@@ -76,7 +76,7 @@ password.
    reason pairing appears not to have worked.
 
 ```bash
-sdb connect 192.168.8.207:26101
+sdb connect 192.0.2.20:26101
 sdb devices        # expect the model, e.g. UE40MU6100
 ```
 
@@ -90,7 +90,7 @@ sdb devices        # expect the model, e.g. UE40MU6100
 ./build.sh collect
 
 # Second terminal.
-KISS_BEACON=http://192.168.8.126:8099/ ./build.sh tizen run
+KISS_BEACON=http://192.0.2.10:8099/ ./build.sh tizen run
 ```
 
 Build only, or pick a set when more than one is connected:

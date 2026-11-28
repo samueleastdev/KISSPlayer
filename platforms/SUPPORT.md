@@ -68,22 +68,21 @@ this player works somewhere it does not.
 [ ] TiVo OS
 [ ] Xumo TV
 [ ] Roku OS                   BrightScript, so a port not a build
-[ ] Android TV and Google TV
+[~] Android TV and Google TV  Nokia Streaming Box 8000, Android 14. NO BROWSER
+                              on the device, so the MSE harness cannot run at
+                              all - this row needs the exoplayer client
 [~] Amazon Fire TV            Fire OS, Silk 156. Codecs and clear playback only:
                               no EME at all over http, so the demo cannot run
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
-[~] Apple tvOS                AVPlayer. Clear HLS plays (first frame 2029ms).
-                              OTNet FairPlay is written and wired but has never
-                              been driven: the set sleeps and tvOS forbids a
-                              foreground launch while it does
+[x] Apple tvOS                OTNet SSAI + FairPlay plays. Apple TV 4K, 2026-11-28
 ```
 
 `*` PlayReady stops at the 2027 Samsung sets.
 
 ### Serve a browser target on localhost, not the LAN address
 
-A browser gets no EME over `http://192.168.8.126:8080` — an insecure context,
+A browser gets no EME over `http://192.0.2.10:8080` — an insecure context,
 which is the structural limit above. **`http://localhost:8080` is a secure
 context**, so the same server, the same files and the same stream give Chrome
 a working Widevine CDM. That single change is the difference between "this
@@ -102,6 +101,37 @@ click: `t=60.83 → 71.08 → 81.08 → 91.08 → 101.08`, exactly 10.00s per 10
 
 So the autostart hook is for televisions. On a browser it is a loader, and
 somebody has to press Play.
+
+### FairPlay on the Apple TV, measured
+
+2026-11-28, Apple TV 4K (AppleTV14,1), tvOS 27, driven through the demo tab
+which autostarts the first item:
+
+```
+demo: minting OTNet session…
+demo: DRM certificate 1253 bytes
+demo: ad break started: preroll 1/4 at 0s for 79s (skippable)
+demo: DRM key requested
+demo: DRM challenge 6240 bytes -> licence server
+demo: DRM licence 796 bytes (raw), key set
+demo: 6 subtitle track(s): it,pt,de,fr,es,en
+demo: at 10.0s / 978s playing   ... 70.8s ... 
+demo: ad break ended (preroll)
+demo: at 80.8s / 978s playing   ... 141.8s playing
+```
+
+The full FairPlay exchange — certificate, SPC, CKC — on real hardware, the
+same stitched title the web clients play, the same 978s timeline, the same
+four breaks, and the preroll boundary crossed without a stall. The mint
+serves HLS here and DASH to the MSE clients; the client sends a hint and
+reads back what it was given, which is
+[playback-negotiation](../contracts/playback-negotiation/SKILL.md) working as
+designed.
+
+It needed the television awake. tvOS refuses a foreground launch while the
+set sleeps — `System is asleep - foreground app launch forbidden` — and there
+is no `devicectl` verb to wake one. That is the only thing that blocked it
+for a day; the code had been right the whole time and never been run.
 
 ## Operator platforms
 
@@ -122,9 +152,47 @@ somebody has to press Play.
 [~] Fire TV Stick, Fire TV Cube   AFTT measured; see Amazon Fire TV above
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
-[~] Apple TV HD and 4K        AppleTV14,1 measured; clear HLS only so far
-[ ] Onn, Xiaomi, Nokia Android boxes
+[x] Apple TV HD and 4K        AppleTV14,1. OTNet SSAI + FairPlay plays
+[~] Onn, Xiaomi, Nokia boxes  Nokia Streaming Box 8000 measured; see Android TV
 ```
+
+### Android TV has no browser, which decides the client question
+
+Nokia Streaming Box 8000 (SEI Robotics), Android 14, SDK 34, over ADB,
+2026-11-28. Every installed package that could render a page:
+
+```
+com.google.android.webview
+com.google.android.overlay.googlewebview
+```
+
+A WebView, and no browser wrapping it. Asking the system who would open a
+URL confirms it:
+
+```
+cmd package resolve-activity -a android.intent.action.VIEW -d http://example.com
+  name=com.android.tv.frameworkpackagestubs.Stubs$BrowserStub
+```
+
+`FrameworkPackageStubs` is Android TV's polite "nothing here can do that".
+
+So the "it is all just MSE browsers" shortcut, which holds for the long tail
+of television OSes, **stops at Android TV**. There is an engine but nothing to
+point at a URL, and unlike Vega there is not even a packaged-WebView
+convention to lean on. This row cannot be ticked by serving a page at it, in
+the way LG, Tizen, Chrome and Firefox all were.
+
+It therefore belongs to the `exoplayer` client rather than the harness, and
+the hardware for that work is now on the bench. ExoPlayer is a third stack
+like `avplayer`: it will not use the MSE loader, it parses DASH itself, and
+it unlocks Android TV, Google TV, Fire TV, Chromecast and Shield together —
+which is why it is the biggest single item left on this list.
+
+**A note for whoever writes it.** Prefer the real hardware over an emulator
+for any DRM claim: a Google Play system image gives Widevine **L3**, while
+the Fire TV and this Nokia box give **L1**, and an L3 pass says nothing about
+whether a device plays a studio title. An emulator is fine for the report
+plumbing.
 
 ## Consoles
 
@@ -242,7 +310,7 @@ Found on the Fire TV, and it applies to **every** browser target — VIDAA,
 JVC, Android TV, iPhone, Android, desktop:
 
 ```
-origin:                       http://192.168.8.126:8080
+origin:                       http://192.0.2.10:8080
 isSecureContext:              false
 requestMediaKeySystemAccess:  undefined
 crypto.subtle:                undefined
@@ -427,7 +495,7 @@ Report: [`reports/20261127-230134-tizen.json`](reports/20261127-230134-tizen.jso
 It was not off and the certificate was not wrong. Two things cost the time,
 both worth knowing before anyone repeats them.
 
-**The set had moved.** `sdb connect 192.168.8.170` failed because the lease had
+**The set had moved.** `sdb connect 192.0.2.20` failed because the lease had
 changed; a scan of the subnet for port 26101 found it on `.209` in a few
 seconds. Scan for the port rather than trusting a remembered address.
 

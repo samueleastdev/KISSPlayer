@@ -12,7 +12,7 @@ window.KISS_LOCAL = {
   /* Where "POST to collector" sends the probe report.
      `./build.sh collect` runs a throwaway one on this machine and prints the
      LAN URL to paste here. */
-  reportEndpoint: null,          // e.g. 'http://192.168.8.50:8099/report'
+  reportEndpoint: null,          // e.g. 'http://192.0.2.10:8099/report'
 
   /* OTNet source. The harness mints a playback session, which gives it the
      stitched manifest URL, the DRM block and the ad-break list.

@@ -19,7 +19,7 @@ short — you are typing it with a remote.
 
 ## Getting the URL in without typing it
 
-Typing `http://192.168.8.126:8080/` on a TV remote is miserable. Two
+Typing `http://192.0.2.10:8080/` on a TV remote is miserable. Two
 alternatives:
 
 - Put it behind a short hostname on your LAN DNS, so it is `http://kiss:8080/`.

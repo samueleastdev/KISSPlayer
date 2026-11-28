@@ -27,6 +27,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -74,6 +75,12 @@ public class MainActivity extends Activity {
                 .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
+        // Remote debugging. A television has no console, and this is the
+        // Android equivalent of ares-inspect on webOS: chrome://inspect over
+        // `adb forward`, with the real DevTools protocol behind it. Left on
+        // because this whole target is a probe - it ships nothing to anyone.
+        WebView.setWebContentsDebuggingEnabled(true);
+
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -116,7 +123,17 @@ public class MainActivity extends Activity {
             }
         });
 
-        setContentView(web);
+        // MATCH_PARENT explicitly. Good practice rather than a fix: the
+        // zero-width window that sent me looking here turned out to be the
+        // television being ASLEEP, not wrap-content. With the display off,
+        // dumpsys reports the window isVisible=false and
+        // mBounds=Rect(0,0-0,0) even though the activity is resumed, the
+        // page lays out 0 wide, and Chromium suspends a video with no area.
+        // It looks exactly like a decoder fault. `adb shell input keyevent
+        // KEYCODE_WAKEUP` first, always.
+        setContentView(web, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
         String start = getString(R.string.start_page);
         Log.i(TAG, "loading " + ORIGIN + start);

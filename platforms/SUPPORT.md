@@ -71,9 +71,9 @@ this player works somewhere it does not.
 [x] Android TV and Google TV  OTNet SSAI + Widevine plays. Nokia Streaming
                               Box 8000, Android 14, via the WebView wrapper
                               in platforms/androidtv. 2026-11-28
-[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. The wrapper gets it a
-                              real CDM and a Widevine licence, but the clock
-                              never leaves 0.00 with 390s buffered
+[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. Real CDM and licence
+                              through the wrapper, then 4 frames and the clock
+                              freezes. Amazon's WebView fork, not the device
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
 [x] Apple tvOS                OTNet SSAI + FairPlay plays. Apple TV 4K, 2026-11-28
@@ -248,11 +248,13 @@ any DRM claim. A Google Play system image gives Widevine **L3**, and an L3
 pass says nothing about whether a device plays a studio title. An emulator is
 fine for the report plumbing and not for the verdict.
 
-### The same APK on a Fire TV: keys yes, playback no
+### The same APK on a Fire TV: everything works except the clock
 
-Fire OS 11, `AFTMA08C15`, the identical wrapper, 2026-11-28. This is a real
-improvement on the old finding — the previous row said "no EME at all over
-http", which was true of a browser target and not of the device:
+Fire OS 11, `AFTMA08C15`, the identical APK the Nokia plays perfectly,
+2026-11-28. This replaces the old row, which said "no EME at all over http" —
+true of a browser target, and not true of the device.
+
+With the wrapper it gets a real CDM and a real licence:
 
 ```
 DRM access granted for com.widevine.alpha
@@ -260,21 +262,46 @@ DRM createMediaKeys ok for com.widevine.alpha
 DRM licence 702 bytes, updating session
 DRM session updated, keys usable
 first frame ready at 4289ms, readyState=4
-beat t=0.00 moved=0.00s rs=4 paused=false buffered=0.0-390.0
 ```
 
-A real CDM, a real licence, keys usable, a first frame — and **the clock
-never leaves zero** while the buffer fills to 390 seconds. Not paused, no
-error, `readyState` 4. The only thing the system log offers is a single
-`VPUD [ERROR] VCODEC_FREE_NON_CACHE_BUFFER fail`, which is suggestive and not
-a diagnosis.
+And then the playhead never leaves zero. Inspected over the DevTools
+protocol with the display awake and the layout correct:
 
-The Nokia box runs the same APK, the same harness and the same stream
-perfectly, so this is specific to Fire OS rather than to the wrapper. The
-hypothesis worth testing first is the one the log hints at: Widevine L1 hands
-decode to a protected surface, and a plain `WebView` may not give it one. A
-`SurfaceView`-backed player, or ExoPlayer, would sidestep that entirely.
-Untested, and recorded as a hypothesis.
+```
+t=0.000  paused=false  readyState=4  networkState=2  seeking=false
+rect=960x335  videoWidth=320x180  buffered=0.0-634.6  error=null
+totalVideoFrames=4
+```
+
+Four frames decoded, 634 seconds buffered, no error, nothing paused. **It
+does the same on a CLEAR stream**, so it is not DRM, not the licence and not
+a protected surface — the hypothesis recorded here earlier, now tested and
+wrong.
+
+The A/B is as clean as it gets. Identical APK, identical harness, identical
+stream; the only difference is the engine:
+
+| | WebView | Result |
+|---|---|---|
+| Nokia Streaming Box 8000 | `com.google.android.webview` **157.0.8103.50** | plays |
+| Fire TV `AFTMA08C15` | `com.amazon.webview.chromium` **152.amazon-webview-v152-7977-r33-tv** | 4 frames, clock frozen |
+
+Amazon ships its own Chromium fork rather than Google's, and the same 152
+build is what Vega reports in its user-agent — `Chrome/152.0.7977.158` — the
+other Amazon device that cannot play this stream. One engine, two devices,
+two different failures. That is the thread to pull, and it points at
+`exoplayer` for both: a native stack decodes to its own surface and never
+touches a WebView CDM.
+
+**A trap worth more than the finding.** The investigation started at
+`window.innerWidth === 0`, a zero-width page and a zero-area `<video>`, which
+Chromium legitimately suspends. That was not a layout bug — the television
+was **asleep**. With the display off `dumpsys window` reports
+`isVisible=false` and `mBounds=Rect(0,0-0,0)` while the activity is still the
+resumed one, so everything measures as though the app were broken.
+`adb shell input keyevent KEYCODE_WAKEUP` first, every time. The same
+mistake in a different costume as the Apple TV refusing a launch while
+asleep.
 
 ## Consoles
 

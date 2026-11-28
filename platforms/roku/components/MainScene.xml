@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+  <children>
+    <!-- A background and a status line, so the channel is never an
+         unexplained black screen. A bare Video node shows nothing until the
+         first frame arrives, and on a television that is indistinguishable
+         from a crash - which is exactly how it looked. -->
+    <Rectangle id="bg" width="1920" height="1080" color="0x101418FF" />
+    <Label id="status" translation="[80,80]" width="1760" height="200"
+           wrap="true" text="starting…">
+      <Font role="font" uri="font:MediumSystemFont" size="36" />
+    </Label>
+    <Video id="video" width="1920" height="1080" translation="[0,0]" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+</component>

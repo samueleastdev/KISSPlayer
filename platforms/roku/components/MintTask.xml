@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Network work has to happen off the render thread on Roku; a Task node is
+     the only way. It returns the mint's answer and nothing else. -->
+<component name="MintTask" extends="Task">
+  <interface>
+    <field id="result" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/MintTask.brs" />
+</component>

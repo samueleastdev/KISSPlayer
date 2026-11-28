@@ -1139,6 +1139,107 @@ PYEOF
     echo "  Logs:  adb -s $dev logcat -s KissExo"
 }
 
+# ---------------------------------------------------------------------------
+build_roku() {
+    # Roku. The fourth stack and the second genuine PORT: BrightScript and
+    # SceneGraph, no JavaScript, no MSE, no WebView. Its Video node parses
+    # DASH and does Widevine itself, so there is no loader here at all.
+    #
+    # Sideloading is an HTTP POST of a zip to the device's dev web server,
+    # with digest auth. Developer Mode has to be on: Home x3, Up x2, Right,
+    # Left, Right, Left, Right on the remote, then set a password.
+    local out="$PLAT/roku"
+    local build="$BUILD/roku"
+    rm -rf "$build"; mkdir -p "$build"
+
+    cp -R "$out/source" "$out/components" "$out/images" "$out/manifest" "$build/" || return 1
+
+    # The OTNet key, from the one source every target reads. Staged, never
+    # committed - platforms/build is gitignored.
+    if [ -f "$PLAT/harness/local-config.js" ]; then
+        python3 - "$PLAT/harness/local-config.js" "$build/local-config.json" <<'PYEOF'
+import io, re, sys, json
+src = io.open(sys.argv[1], encoding='utf-8').read()
+def pick(name):
+    m = re.search(name + r"\s*:\s*'([^']*)'", src)
+    return m.group(1) if m else None
+json.dump({'apiKey': pick('apiKey'), 'baseUrl': pick('baseUrl') or 'https://otnet.io',
+           'contentId': pick('contentId')},
+          io.open(sys.argv[2], 'w', encoding='utf-8'), indent=2)
+PYEOF
+        echo -e "${DIM}  carried the OTNet key across from local-config.js${NC}"
+    else
+        echo '{ "apiKey": null }' > "$build/local-config.json"
+        echo -e "${YELLOW}  no local-config.js, so there is no OTNet key to use.${NC}"
+    fi
+
+    [ -n "${KISS_CONTENT_ID:-}" ] && python3 - "$build/local-config.json" "$KISS_CONTENT_ID" <<'PYEOF'
+import io, json, sys
+p = sys.argv[1]
+d = json.load(io.open(p, encoding='utf-8'))
+d['contentId'] = sys.argv[2]
+json.dump(d, io.open(p, 'w', encoding='utf-8'), indent=2)
+PYEOF
+
+    local zip="$BUILD/kissplayer-roku.zip"
+    rm -f "$zip"
+    ( cd "$build" && zip -qr "$zip" . ) || {
+        echo -e "${RED}zip failed.${NC}"; return 1; }
+    banner "Roku channel" "$zip"
+
+    $RUN || return 0
+
+    local host="${KISS_ROKU_HOST:-}"
+    if [ -z "$host" ]; then
+        echo -e "${YELLOW}Looking for a Roku on the LAN (port 8060)...${NC}"
+        mkdir -p "$BUILD"; rm -f "$BUILD/.roku-scan"
+        local baseip i
+        baseip=$(lan_ip | cut -d. -f1-3)
+        for i in $(seq 1 254); do
+            ( timeout 1 bash -c "echo >/dev/tcp/$baseip.$i/8060" 2>/dev/null \
+              && echo "$baseip.$i" >> "$BUILD/.roku-scan" ) &
+        done
+        wait
+        host=$(head -1 "$BUILD/.roku-scan" 2>/dev/null)
+        rm -f "$BUILD/.roku-scan"
+    fi
+    [ -n "$host" ] || {
+        echo -e "${RED}No Roku answering on 8060.${NC}"
+        echo "  Set KISS_ROKU_HOST, or check the box is on this network."
+        return 1
+    }
+    echo -e "${DIM}  found a Roku at ${host}${NC}"
+
+    # The dev web server password. A device credential, so it comes from the
+    # environment and is never written to a file here, never echoed, and
+    # never committed - the same rule as every other passphrase in this repo.
+    local pw="${KISS_ROKU_PASSWORD:-}"
+    [ -n "$pw" ] || {
+        echo -e "${RED}KISS_ROKU_PASSWORD is not set.${NC}"
+        echo "  It is the password you chose when enabling Developer Mode."
+        echo "  Pass it for one command rather than exporting it:"
+        echo "    KISS_ROKU_PASSWORD=... ./build.sh roku run"
+        return 1
+    }
+
+    echo -e "${YELLOW}Sideloading to ${host}...${NC}"
+    local reply
+    reply=$(curl -s --max-time 90 --digest -u "rokudev:$pw" \
+        -F "mysubmit=Install" -F "archive=@$zip" -F "passwd=" \
+        "http://$host/plugin_install" 2>&1)
+
+    if echo "$reply" | grep -qi "Identical to previous version\|Install Success\|Application Received"; then
+        echo -e "${GREEN}Installed.${NC}"
+        echo "  Logs:  telnet $host 8085"
+    else
+        echo -e "${RED}Sideload failed.${NC}"
+        # Roku answers in HTML; the useful line is the error field.
+        echo "$reply" | sed -n 's/.*<font color="red">\([^<]*\).*/  \1/p' | head -3
+        echo "$reply" | grep -oiE "Failed[^<]{0,80}" | head -2
+        return 1
+    fi
+}
+
 build_serve() {
     local out="$BUILD/web"
     stage "$out" || return 1
@@ -1431,6 +1532,7 @@ case "$TARGET" in
     conformance)    run_conformance ;;
     androidtv)  build_androidtv ;;
     exoplayer)  build_exoplayer ;;
+    roku)       build_roku ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

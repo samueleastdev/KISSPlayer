@@ -77,3 +77,7 @@ platforms/exoplayer/app/src/main/assets/
 platforms/exoplayer/build/
 platforms/exoplayer/app/build/
 platforms/exoplayer/.gradle/
+
+# Roku channel staging. The staged copy carries local-config.json with a real
+# OTNet key, same as every other packaged target.
+platforms/build/roku/

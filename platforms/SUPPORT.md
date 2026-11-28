@@ -418,62 +418,60 @@ Both follow from the server declaring ad periods 104ms longer than their
 media. Sequence mode is the client-side mitigation; the fix is on the server,
 and the measurement is written up for OTNet.
 
-### Measured on the screen: the freeze is real, and sequence mode did not fix it
+### The thirty-second freeze: found and fixed
 
-A camera on the television, 2026-11-28, with `ffmpeg freezedetect` on a crop of
-the screen — calibrated first against a static menu, which it flags, at a noise
-threshold a browser's own noise does not trip.
+**Cause: the client asked the CDM to key up twice for the same key.**
 
-| | |
-|---|---|
-| Playhead, every 10s | `t=68.96 → 78.90 → 88.95 → 98.92 → 108.88`, `readyState 4`, not paused, no error, buffer sliding |
-| Screen | **frozen 30.95s**, from camera 81.65 to 112.60 |
-| Player log | `ad break ended (preroll)` at 13:29:09.9, camera freeze began 13:29:08.6 |
+All seven periods of the OTNet stitch declare the **same** `default_KID` —
+checked against the manifest, one distinct key id for the whole programme,
+audio and video. But their `pssh` blobs are not byte-identical: 632 bytes in
+the preroll against 649 in the content. `drm-min` identified init data by a
+digest of its bytes, so it saw two different keys, opened a second
+`MediaKeySession` and fetched a second licence for a key it already held.
 
-So the picture dies within about a second of the preroll→content boundary and
-stays dead for half a minute **while the clock advances perfectly**. Nothing
-in the loader is stalling: that is why fourteen hours of instrumentation built
-on `currentTime` found nothing, and why a camera was the only instrument that
-could settle it.
+On the LG that was merely wasteful. On the 2017 Samsung the decoder took
+about half a minute to come back, and it came back without ever telling
+JavaScript anything was wrong.
 
-**Sequence mode removed the hole, not the freeze.** The 104ms gap is gone and
-the jump count is zero, and this still happens. That correction matters more
-than the fix did.
+The fix is to identify init data by **the key ids it asks for**, parsed out of
+the `pssh` (v1's explicit list, or Widevine v0's protobuf field 2), falling
+back to the byte digest when no key id can be read so a stream that genuinely
+rotates keys still gets a session per key.
 
-**It is specific to the encrypted boundary.** The clear multi-period stream was
-measured the same way across its 250s period boundary and showed 3.1s there,
-against a background of 1–6s events throughout that look like the detector's
-threshold on low-motion animation rather than real stalls. Nothing resembling
-thirty seconds. The difference between the two is that every OTNet ad period
-carries its own key, so the boundary is a new init segment *and* a new
-Widevine licence, and the set appears to re-key rather than re-buffer.
+**Measured, same television, same stream:**
 
-**Tried and rejected: nudging the playhead at the boundary.** A seek is the
-usual way to flush a stuck decoder, so the player was made to move the
-playhead by one frame on leaving an ad break. It made things worse, and the
-heartbeat says exactly how: the clock stopped too.
+| | before | after |
+|---|---|---|
+| Licence exchanges | 2 | **1** |
+| Screen at the boundary | **frozen 30.95s** | nothing — no freeze event at all |
+| Playhead | perfect throughout | perfect throughout |
 
-```
-beat t=79.25 moved=9.69s rs=4 paused=false buffered=48.0-141.0
-beat t=82.20 moved=2.95s rs=4 paused=false buffered=48.0-143.0
-beat t=82.20 moved=0.00s rs=4 paused=false buffered=48.0-143.0   <- and stayed
-```
+The camera ran 150s and its only events are at 0.2s, 2.8s and 6.9s, all app
+startup. `ad break ended (preroll)` lands at camera t≈84s with nothing near
+it. The LG drops from two licence exchanges to one as well.
 
-Stuck at 82.20 for the rest of the run, inside a buffered range, readyState 4,
-not paused, no error. The gap jumper cannot help because there is no hole —
-the data is right there and the decoder will not touch it. So **seeking after
-the key change is itself hazardous on this set**, which is worth knowing
-before anyone reaches for the same trick, and the code came out rather than
-staying in as a hopeful no-op. The LG played the same stream through the same
-boundary at the same moment without a blink.
+### How it was found, because the method was the hard part
 
-Next thing to try, and it is OTNet's own prescription: Shaka's
-`codecSwitchingStrategy: 'reload'`, which tears the MediaSource down at the
-boundary and seeks back, with their note that the smooth path "has known
-glitches on Tizen and LG webOS". A fresh MediaSource means a fresh decoder,
-which is the one thing neither sequence mode nor a seek provides, and it is
-now testable rather than hypothetical because the camera can see whether it
-worked.
+Every instrument built on `currentTime` said the stream was perfect, and it
+was: the clock, `readyState`, the buffer and the error state were all healthy
+through a boundary where the picture was dead. Three wrong diagnoses came out
+of trusting them —
+
+- **a gap jump taking 750ms**, measured off `currentTime`, which is not what
+  a viewer is watching;
+- **decoded frames "not rising"**, which is what a decoder legitimately does
+  when it has run ahead of the clock — 2370 frames is 79.0s at 30fps, the
+  whole preroll, reached while the clock read 74.2;
+- **"the content period loads late"**, read off a beacon log that is ordered
+  by arrival, not by event. Beacons are image GETs. Sort by the sequence
+  number they already carry.
+
+What settled it was a camera pointed at the television and `ffmpeg
+freezedetect` on a crop of the screen, calibrated first against a static menu
+so the threshold was known to flag a freeze and known not to trip on sensor
+noise. On an engine older than Chrome 83 there is no
+`requestVideoFrameCallback`, so the picture is not observable from JavaScript
+at all, and a camera is not a gimmick — it is the only instrument there is.
 
 One caveat worth the reader's time: the first period's group start must not be
 negative. `trueOffset` is `period.start` minus `presentationTimeOffset`, which

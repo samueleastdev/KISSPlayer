@@ -156,6 +156,24 @@ A third, for whoever writes the ExoPlayer probe: this LG's Widevine **refuses
 any configuration with `persistentState: 'not-allowed'`**. A prober that asks
 that way concludes the device supports nothing at all.
 
+#### Identify init data by its key ids, not by its bytes
+
+A fourth, and the most expensive one here. A stitched stream can carry the
+**same** `default_KID` in every period and still ship `pssh` blobs that are
+not byte-identical — measured on the OTNet stitch, 632 bytes in the preroll
+against 649 in the content, one key id across all seven periods.
+
+A client that identifies init data by hashing its bytes therefore opens a
+second `MediaKeySession` and fetches a second licence for a key it already
+holds. On an LG that is waste. On a 2017 Samsung the picture froze for 31
+seconds at every ad boundary while the clock, `readyState`, buffer and error
+state all stayed perfectly healthy, so nothing in the report showed it.
+
+Parse the key ids out of the `pssh` — v1 lists them explicitly, Widevine v0
+keeps them in protobuf field 2 — and dedupe on those, falling back to a byte
+digest only when none can be read, so genuine key rotation still gets a
+session per key.
+
 #### `supported` means a CDM was created, not that access resolved
 
 **Two calls, not one.** `requestMediaKeySystemAccess` resolving is not support;

@@ -82,7 +82,73 @@
        session each time is both wasteful and, on some devices, fatal. */
     var seen = {};
 
+    /* Identity for init data: the KEY IDS it asks for, not its bytes.
+     *
+     * This is the difference between one licence per programme and one per
+     * period. Measured on the OTNet stitch, 2026-11-28: all seven periods
+     * declare the SAME default_KID, and yet their pssh blobs differ - 632
+     * bytes in the preroll against 649 in the content - so a byte identity
+     * sees two different keys, opens a second MediaKeySession and asks the
+     * CDM to key up again for a key it already holds.
+     *
+     * On an LG that is merely wasteful. On the 2017 Samsung the picture
+     * stops dead for about thirty seconds at the boundary while the clock
+     * runs on, which is the bug this is trying to kill.
+     *
+     * Falls back to the byte identity when no key id can be parsed, so a
+     * stream that really does rotate keys still gets a session per key.
+     * Returns a string that is compared and never logged: a key id must not
+     * end up anywhere it could be printed. */
+    function keyIds(buf) {
+      var u8 = new Uint8Array(buf), out = [], i = 0;
+      function u32(o) {
+        return ((u8[o] << 24) | (u8[o + 1] << 16) | (u8[o + 2] << 8) | u8[o + 3]) >>> 0;
+      }
+      function hex16(o) {
+        var h = '', j;
+        for (j = o; j < o + 16 && j < u8.length; j++) {
+          h += (u8[j] < 16 ? '0' : '') + u8[j].toString(16);
+        }
+        return h;
+      }
+      /* cenc init data is a concatenation of pssh boxes. */
+      while (i + 8 <= u8.length) {
+        var size = u32(i);
+        if (size < 8 || i + size > u8.length) break;
+        var isPssh = u8[i + 4] === 0x70 && u8[i + 5] === 0x73 &&
+                     u8[i + 6] === 0x73 && u8[i + 7] === 0x68;
+        if (isPssh) {
+          var version = u8[i + 8];
+          if (version >= 1) {
+            /* v1 lists its key ids: count at +28, then 16 bytes each. */
+            var n = u32(i + 28), k;
+            for (k = 0; k < n && i + 32 + 16 * k + 16 <= i + size; k++) {
+              out.push(hex16(i + 32 + 16 * k));
+            }
+          } else {
+            /* v0 Widevine keeps them in a protobuf. Field 2, wire type 2
+               (0x12), length 16, is a key id; that is the only field of
+               that exact shape, so scanning for it is reliable enough and
+               far smaller than a protobuf reader. */
+            var end = i + size, q;
+            for (q = i + 32; q + 18 <= end; q++) {
+              if (u8[q] === 0x12 && u8[q + 1] === 0x10) {
+                out.push(hex16(q + 2));
+                q += 17;
+              }
+            }
+          }
+        }
+        i += size;
+      }
+      if (!out.length) return null;
+      out.sort();
+      return 'kid:' + out.join('|');
+    }
+
     function fingerprint(buf) {
+      var byKey = keyIds(buf);
+      if (byKey) return byKey;
       /* Cheap identity for an ArrayBuffer: length plus a few sampled bytes.
          Deliberately not the bytes themselves -- this value is only ever
          compared, never logged, and a key id must not end up in a string

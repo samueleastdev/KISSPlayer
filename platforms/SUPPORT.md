@@ -68,9 +68,10 @@ this player works somewhere it does not.
 [ ] TiVo OS
 [ ] Xumo TV
 [ ] Roku OS                   BrightScript, so a port not a build
-[~] Android TV and Google TV  Nokia Streaming Box 8000, Android 14. NO BROWSER
-                              on the device, so the MSE harness cannot run at
-                              all - this row needs the exoplayer client
+[~] Android TV and Google TV  Nokia Streaming Box 8000, Android 14. Nothing
+                              wrong with the box - it has no BROWSER, so the
+                              harness has nothing to run in. Needs a client:
+                              a WebView wrapper or exoplayer
 [~] Amazon Fire TV            Fire OS, Silk 156. Codecs and clear playback only:
                               no EME at all over http, so the demo cannot run
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
@@ -182,17 +183,45 @@ point at a URL, and unlike Vega there is not even a packaged-WebView
 convention to lean on. This row cannot be ticked by serving a page at it, in
 the way LG, Tizen, Chrome and Firefox all were.
 
-It therefore belongs to the `exoplayer` client rather than the harness, and
-the hardware for that work is now on the bench. ExoPlayer is a third stack
-like `avplayer`: it will not use the MSE loader, it parses DASH itself, and
-it unlocks Android TV, Google TV, Fire TV, Chromecast and Shield together —
-which is why it is the biggest single item left on this list.
+**Nothing is wrong with the box.** OTNet's own Android TV app is installed on
+it and runs — three packages, `io.otnet.tvwrapper`, `.native` and
+`.embedded` — so the hardware plays this content perfectly well. What is
+missing is a KissPlayer *client*, and that is a gap in this repo, not a
+limitation of the device. Worth stating plainly, because "cannot run the
+harness" reads like a verdict on the television and is not one.
 
-**A note for whoever writes it.** Prefer the real hardware over an emulator
-for any DRM claim: a Google Play system image gives Widevine **L3**, while
-the Fire TV and this Nokia box give **L1**, and an L3 pass says nothing about
-whether a device plays a studio title. An emulator is fine for the report
-plumbing.
+There are **two** routes, and the cheap one was missed first time:
+
+1. **A packaged WebView wrapper**, exactly the shape of
+   [`platforms/vega`](vega/). Android TV has a WebView; what it lacks is
+   something to point at a URL. A wrapper supplies that and reuses the whole
+   MSE harness unchanged. The naming of OTNet's own `.embedded` package
+   suggests this is the route they took, though that is an inference from a
+   package name and not something measured here.
+
+   The detail that decides it is the origin. A wrapper must **not** load the
+   harness over `http://` on the LAN — that is an insecure context and there
+   is no EME, the same wall the Fire TV hit. Android's `WebViewAssetLoader`
+   serves bundled files from `https://appassets.androidplatform.net/`, which
+   **is** a secure context, so a wrapper can have both the harness and a CDM.
+   That is the thing to try, and it is untested here.
+
+2. **An `exoplayer` client**, a third native stack like `avplayer`: it will
+   not use the MSE loader, it parses DASH itself, and it unlocks Android TV,
+   Google TV, Fire TV, Chromecast and Shield together.
+
+Route 1 is days; route 2 is the bigger prize. Neither is blocked on hardware
+any more.
+
+The Widevine security level could not be read from here — `dumpsys media.drm`
+returns nothing without elevated permissions — so **no L1 claim is made for
+this box**. Establish it before quoting it: an L3 pass says nothing about
+whether a device plays a studio title.
+
+**A note for whoever writes it.** Prefer real hardware over an emulator for
+any DRM claim. A Google Play system image gives Widevine **L3**, and an L3
+pass says nothing about whether a device plays a studio title. An emulator is
+fine for the report plumbing and not for the verdict.
 
 ## Consoles
 

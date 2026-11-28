@@ -965,6 +965,95 @@ build_androidtv() {
     echo -e "${DIM}  Logs: adb -s $dev logcat | grep -i chromium${NC}"
 }
 
+# ---------------------------------------------------------------------------
+build_androidtv() {
+    # Android TV. A WebView wrapper, not a browser target, because Android TV
+    # ships no browser at all: resolve-activity for a http URL returns
+    # FrameworkPackageStubs$BrowserStub. Same arrangement as vega, and the
+    # same one OTNet's own Android TV app uses.
+    #
+    # The harness is served from https://appassets.androidplatform.net/ inside
+    # the APK, which is a secure context, so unlike the Fire TV and Vega rows
+    # this target can have a CDM. The cost is that media must be https too.
+    local out="$PLAT/androidtv"
+    local jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    [ -d "$jdk" ] || jdk="${JAVA_HOME:-}"
+    [ -n "$jdk" ] && [ -d "$jdk" ] || {
+        echo -e "${RED}No JDK found.${NC}"
+        echo "  Expected Android Studio's bundled one, or JAVA_HOME set."
+        return 1
+    }
+    command -v gradle >/dev/null 2>&1 || {
+        echo -e "${RED}gradle is not on PATH.${NC} brew install gradle"
+        return 1
+    }
+
+    # The harness goes in the APK, key and all, which is why these assets are
+    # gitignored exactly like the Vega ones.
+    local assets="$out/app/src/main/assets"
+    stage "$assets" || return 1
+
+    # The bridge. There is no console on a television and the beacon cannot be
+    # used from here - the page is https and the collector is http, so a
+    # beacon is blocked as mixed content, which is the price of the secure
+    # origin that buys the CDM. local-config.js is the first script both pages
+    # load, and index.html/player.html CHAIN to an existing __kissReport
+    # rather than replacing it, so installing it here reaches everything.
+    cat >> "$assets/local-config.js" <<'BRIDGE'
+
+/* Added by ./build.sh androidtv. Routes the harness's reporting to logcat,
+   read with: adb logcat -s KissPlayer */
+if (typeof KissHost !== 'undefined') {
+  window.__kissReport = function (m) {
+    try { KissHost.report(String(m)); } catch (e) {}
+  };
+  window.__kissReportBlob = function (id, text) {
+    var size = 700, total = Math.ceil(text.length / size), i;
+    for (i = 0; i < total; i++) {
+      try { KissHost.report('blob ' + id + ' ' + i + ' ' + total + ' ' +
+            text.substr(i * size, size)); } catch (e) {}
+    }
+    return total;
+  };
+}
+BRIDGE
+
+    # KISS_START, as on tizen, lg and vega. Only the page: the directive after
+    # it rides in the kiss-autostart meta stage() writes.
+    local page="index.html"
+    [ -n "${KISS_START:-}" ] && page="${KISS_START%%[#?]*}"
+    sed -i '' "s|<string name=\"start_page\">[^<]*</string>|<string name=\"start_page\">$page</string>|" \
+        "$out/app/src/main/res/values/strings.xml" || return 1
+    echo -e "${DIM}  opening on ${page}${NC}"
+
+    echo -e "${YELLOW}Building the APK...${NC}"
+    ( cd "$out" && JAVA_HOME="$jdk" gradle --quiet assembleDebug ) || {
+        echo -e "${RED}Gradle build failed.${NC}"; return 1; }
+
+    local apk="$out/app/build/outputs/apk/debug/app-debug.apk"
+    [ -f "$apk" ] || { echo -e "${RED}No APK produced.${NC}"; return 1; }
+    banner "Android TV APK" "$apk"
+
+    $RUN || return 0
+
+    local dev="${KISS_ANDROID_DEVICE:-}"
+    if [ -z "$dev" ]; then
+        dev=$(adb devices | awk '/\tdevice$/ {print $1; exit}')
+    fi
+    [ -n "$dev" ] || {
+        echo -e "${RED}No Android device attached.${NC}"
+        echo "  adb connect <address>:5555, or set KISS_ANDROID_DEVICE."
+        return 1
+    }
+    echo -e "${YELLOW}Installing on ${dev}...${NC}"
+    adb -s "$dev" install -r "$apk" >/dev/null 2>&1 || {
+        echo -e "${RED}Install failed.${NC}"; return 1; }
+    adb -s "$dev" shell am start -n com.kissplayer.probe/.MainActivity >/dev/null 2>&1 \
+        && echo -e "${GREEN}Launched on ${dev}.${NC}" \
+        || { echo -e "${RED}Launch failed.${NC}"; return 1; }
+    echo "  Logs:  adb -s $dev logcat -s KissPlayer"
+}
+
 build_serve() {
     local out="$BUILD/web"
     stage "$out" || return 1
@@ -1255,6 +1344,7 @@ case "$TARGET" in
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
     conformance)    run_conformance ;;
+    androidtv)  build_androidtv ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

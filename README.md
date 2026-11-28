@@ -107,9 +107,10 @@ subtitles — actually plays. Not a codec table.
 | **Apple TV 4K** (tvOS 27) | `avplayer` | **FairPlay** | 2026-11-28 |
 | **Chrome 158** (macOS) | `mse` | Widevine | 2026-11-28 |
 | **Firefox 160** (macOS) | `mse` | Widevine | 2026-11-28 |
+| **Android TV** (Nokia Streaming Box 8000) | `mse` in a WebView wrapper | Widevine | 2026-11-28 |
 
-One stitched title, one mint, three key systems, two completely different
-stacks — and on the Apple side not a line of shared code, because tvOS has no
+Six platforms, one stitched title, one mint, three key systems, two
+completely different stacks — and on the Apple side not a line of shared code, because tvOS has no
 WebKit to port onto. What they share is [`contracts/`](contracts/).
 
 The honest column is the one that is *not* ticked.

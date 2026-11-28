@@ -61,3 +61,12 @@ platforms/vega/assets/
 platforms/vega/src/config.ts
 platforms/vega/buildinfo.json
 platforms/vega/build/
+
+# Android TV wrapper build artefacts.
+#
+# The staged assets include local-config.js with a real OTNet key, exactly as
+# on Vega, so they are never committed.
+platforms/androidtv/app/src/main/assets/
+platforms/androidtv/build/
+platforms/androidtv/app/build/
+platforms/androidtv/.gradle/

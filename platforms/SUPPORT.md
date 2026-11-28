@@ -68,12 +68,12 @@ this player works somewhere it does not.
 [ ] TiVo OS
 [ ] Xumo TV
 [ ] Roku OS                   BrightScript, so a port not a build
-[~] Android TV and Google TV  Nokia Streaming Box 8000, Android 14. Nothing
-                              wrong with the box - it has no BROWSER, so the
-                              harness has nothing to run in. Needs a client:
-                              a WebView wrapper or exoplayer
-[~] Amazon Fire TV            Fire OS, Silk 156. Codecs and clear playback only:
-                              no EME at all over http, so the demo cannot run
+[x] Android TV and Google TV  OTNet SSAI + Widevine plays. Nokia Streaming
+                              Box 8000, Android 14, via the WebView wrapper
+                              in platforms/androidtv. 2026-11-28
+[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. The wrapper gets it a
+                              real CDM and a Widevine licence, but the clock
+                              never leaves 0.00 with 390s buffered
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
 [x] Apple tvOS                OTNet SSAI + FairPlay plays. Apple TV 4K, 2026-11-28
@@ -150,11 +150,11 @@ for a day; the code had been right the whole time and never been run.
 
 ```
 [ ] Roku Express, Streaming Stick, Ultra
-[~] Fire TV Stick, Fire TV Cube   AFTT measured; see Amazon Fire TV above
+[~] Fire TV Stick, Fire TV Cube   AFTMA08C15: keys yes, playback no
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
 [x] Apple TV HD and 4K        AppleTV14,1. OTNet SSAI + FairPlay plays
-[~] Onn, Xiaomi, Nokia boxes  Nokia Streaming Box 8000 measured; see Android TV
+[x] Onn, Xiaomi, Nokia boxes  Nokia Streaming Box 8000: OTNet SSAI + Widevine
 ```
 
 ### Android TV has no browser, which decides the client question
@@ -210,8 +210,33 @@ There are **two** routes, and the cheap one was missed first time:
    not use the MSE loader, it parses DASH itself, and it unlocks Android TV,
    Google TV, Fire TV, Chromecast and Shield together.
 
-Route 1 is days; route 2 is the bigger prize. Neither is blocked on hardware
-any more.
+**Route 1 is built and it works.** [`platforms/androidtv`](androidtv/) is a
+single Activity hosting a WebView, ~120 lines of Java, and the Nokia box
+plays the OTNet SSAI stream through it: Widevine licence, `first frame ready
+at 3326ms`, `readyState` 4, beats from 8.11 to 129.36 at 10s per 10s, and
+`ad break ended (preroll)` crossing cleanly. The MSE harness is unchanged —
+it did not need a line of Android-specific code, only a window to run in.
+
+Three details make it work, and all three are the difference between this row
+and the two Amazon rows:
+
+- **The origin.** `WebViewAssetLoader` serves the bundled harness from
+  `https://appassets.androidplatform.net/`, a secure context, so EME exists.
+  `file://` would be secure but opaque, and modern Chromium blocks the
+  harness's own fetches from it as cross-origin.
+- **`onPermissionRequest`.** Widevine asks for
+  `RESOURCE_PROTECTED_MEDIA_ID`, and the default is to deny. A denied
+  permission here is a silent DRM failure, which is the failure mode this
+  repo keeps being caught by.
+- **No beacon.** The page is https and the collector is plain http, so a
+  beacon is mixed content and blocked — the price of the secure origin. The
+  harness's `__kissReport` is routed to logcat instead, installed through
+  `local-config.js`, which both pages load first and chain to rather than
+  replace. `adb logcat -s KissPlayer`.
+
+Route 2, `exoplayer`, is still the bigger prize: a native stack parses DASH
+itself and would not depend on a WebView's CDM at all. It is no longer the
+only way in.
 
 The Widevine security level could not be read from here — `dumpsys media.drm`
 returns nothing without elevated permissions — so **no L1 claim is made for
@@ -222,6 +247,34 @@ whether a device plays a studio title.
 any DRM claim. A Google Play system image gives Widevine **L3**, and an L3
 pass says nothing about whether a device plays a studio title. An emulator is
 fine for the report plumbing and not for the verdict.
+
+### The same APK on a Fire TV: keys yes, playback no
+
+Fire OS 11, `AFTMA08C15`, the identical wrapper, 2026-11-28. This is a real
+improvement on the old finding — the previous row said "no EME at all over
+http", which was true of a browser target and not of the device:
+
+```
+DRM access granted for com.widevine.alpha
+DRM createMediaKeys ok for com.widevine.alpha
+DRM licence 702 bytes, updating session
+DRM session updated, keys usable
+first frame ready at 4289ms, readyState=4
+beat t=0.00 moved=0.00s rs=4 paused=false buffered=0.0-390.0
+```
+
+A real CDM, a real licence, keys usable, a first frame — and **the clock
+never leaves zero** while the buffer fills to 390 seconds. Not paused, no
+error, `readyState` 4. The only thing the system log offers is a single
+`VPUD [ERROR] VCODEC_FREE_NON_CACHE_BUFFER fail`, which is suggestive and not
+a diagnosis.
+
+The Nokia box runs the same APK, the same harness and the same stream
+perfectly, so this is specific to Fire OS rather than to the wrapper. The
+hypothesis worth testing first is the one the log hints at: Widevine L1 hands
+decode to a protected surface, and a plain `WebView` may not give it one. A
+`SurfaceView`-backed player, or ExoPlayer, would sidestep that entirely.
+Untested, and recorded as a hypothesis.
 
 ## Consoles
 

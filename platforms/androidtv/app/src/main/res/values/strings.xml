@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KissPlayer</string>
+    <!-- Overwritten by ./build.sh androidtv when KISS_START is set, the same
+         knob as the tizen, lg and vega targets. -->
+    <string name="start_page">index.html</string>
+</resources>

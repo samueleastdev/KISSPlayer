@@ -193,6 +193,40 @@
     drawBar(t);
     drawAdBadge(t);
     renderRendition();
+    heartbeat(t);
+  }
+
+  /* A line every 10s saying where playback actually is.
+   *
+   * On a television there is no console and no devtools, so between two
+   * loader messages the harness is silent and a stall is indistinguishable
+   * from a quiet patch. That silence cost real time: a run that stopped
+   * logging after "first frame ready" looked like a crash, and there was no
+   * way to tell whether the playhead was moving, stuck, paused or starved.
+   *
+   * Cheap on purpose - one beacon every ten seconds, and only while a stream
+   * is loaded. */
+  var lastBeat = 0, lastBeatT = -1;
+  function heartbeat(t) {
+    var now = new Date().getTime();
+    if (!dispose) { lastBeat = 0; return; }       /* nothing playing */
+    if (now - lastBeat < 10000) return;
+    lastBeat = now;
+
+    var b = '', i;
+    try {
+      for (i = 0; i < video.buffered.length; i++) {
+        b += (i ? ' ' : '') + video.buffered.start(i).toFixed(1) + '-' +
+             video.buffered.end(i).toFixed(1);
+      }
+    } catch (e) { b = '?'; }
+
+    var moved = lastBeatT < 0 ? 'first' : (t - lastBeatT).toFixed(2) + 's';
+    lastBeatT = t;
+    report('beat t=' + t.toFixed(2) + ' moved=' + moved +
+           ' rs=' + video.readyState + ' paused=' + video.paused +
+           ' err=' + (video.error ? video.error.code : '-') +
+           ' buffered=' + b);
   }
 
   /* ---- subtitles ----

@@ -418,6 +418,42 @@ Both follow from the server declaring ad periods 104ms longer than their
 media. Sequence mode is the client-side mitigation; the fix is on the server,
 and the measurement is written up for OTNet.
 
+### Measured on the screen: the freeze is real, and sequence mode did not fix it
+
+A camera on the television, 2026-11-28, with `ffmpeg freezedetect` on a crop of
+the screen — calibrated first against a static menu, which it flags, at a noise
+threshold a browser's own noise does not trip.
+
+| | |
+|---|---|
+| Playhead, every 10s | `t=68.96 → 78.90 → 88.95 → 98.92 → 108.88`, `readyState 4`, not paused, no error, buffer sliding |
+| Screen | **frozen 30.95s**, from camera 81.65 to 112.60 |
+| Player log | `ad break ended (preroll)` at 13:29:09.9, camera freeze began 13:29:08.6 |
+
+So the picture dies within about a second of the preroll→content boundary and
+stays dead for half a minute **while the clock advances perfectly**. Nothing
+in the loader is stalling: that is why fourteen hours of instrumentation built
+on `currentTime` found nothing, and why a camera was the only instrument that
+could settle it.
+
+**Sequence mode removed the hole, not the freeze.** The 104ms gap is gone and
+the jump count is zero, and this still happens. That correction matters more
+than the fix did.
+
+**It is specific to the encrypted boundary.** The clear multi-period stream was
+measured the same way across its 250s period boundary and showed 3.1s there,
+against a background of 1–6s events throughout that look like the detector's
+threshold on low-motion animation rather than real stalls. Nothing resembling
+thirty seconds. The difference between the two is that every OTNet ad period
+carries its own key, so the boundary is a new init segment *and* a new
+Widevine licence, and the set appears to re-key rather than re-buffer.
+
+Next thing to try, and it is OTNet's own prescription: Shaka's
+`codecSwitchingStrategy: 'reload'`, which tears the MediaSource down at the
+boundary and seeks back, with their note that the smooth path "has known
+glitches on Tizen and LG webOS". That is now testable rather than
+hypothetical, because the camera can see whether it worked.
+
 One caveat worth the reader's time: the first period's group start must not be
 negative. `trueOffset` is `period.start` minus `presentationTimeOffset`, which
 is `-0.066` on this stitch, and setting that as the group start put the first

@@ -67,7 +67,6 @@ Utilities:
   validate-reports  Check committed reports against the probe contract.
   parity        Check every client against contracts/client-parity.
   conformance   Run the contract conformance cases.
-  icons         Regenerate the app icons.
 
 Options:
   run                 Install and launch (packaged targets), or push the URL
@@ -1159,6 +1158,5 @@ case "$TARGET" in
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;
-    icons)      ( cd "$PLAT" && python3 tools-make-icons.py ) ;;
     *)          echo -e "${RED}Unknown target: $TARGET${NC}"; usage ;;
 esac

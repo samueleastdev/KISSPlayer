@@ -242,6 +242,59 @@ serve_bg() {
 }
 
 # ---------------------------------------------------------------------------
+# Find the Samsung and connect to it.
+#
+# The set does not keep its address: .170, then .209, then .210 inside a day.
+# A remembered IP is the least reliable way to reach it, and "failed to
+# connect to remote target" reads as a television that is switched off.
+# Developer Mode also lapses after about 50 hours, which is the other reason
+# this fails.
+#
+# Scanning the subnet for 26101 takes about a second and is unambiguous:
+# nothing else answers on it. KISS_TIZEN_HOST skips the scan.
+tizen_connect() {
+    local sdb; sdb=$(command -v sdb || echo "$HOME/tizen-studio/tools/sdb")
+    [ -x "$sdb" ] || { echo -e "${RED}sdb not found.${NC}"; return 1; }
+
+    if "$sdb" devices 2>/dev/null | grep -qE "device[[:space:]]+[A-Za-z0-9]"; then
+        return 0                      # already attached
+    fi
+
+    local host="${KISS_TIZEN_HOST:-}"
+    if [ -z "$host" ]; then
+        echo -e "${YELLOW}No Tizen device attached. Scanning the LAN for port 26101...${NC}"
+        mkdir -p "$BUILD"
+        rm -f "$BUILD/.tizen-scan"
+        local base i
+        base=$(lan_ip | cut -d. -f1-3)
+        for i in $(seq 1 254); do
+            ( timeout 1 bash -c "echo >/dev/tcp/$base.$i/26101" 2>/dev/null \
+              && echo "$base.$i" >> "$BUILD/.tizen-scan" ) &
+        done
+        wait
+        host=$(head -1 "$BUILD/.tizen-scan" 2>/dev/null)
+        rm -f "$BUILD/.tizen-scan"
+    fi
+
+    [ -n "$host" ] || {
+        echo -e "${RED}No television answering on 26101.${NC}"
+        echo "  The set is off, on another network, or Developer Mode has lapsed."
+        echo "  On the TV: Apps, then 1 2 3 4 5, Developer mode On,"
+        echo "  Host PC IP $(lan_ip), then restart the set."
+        return 1
+    }
+
+    echo -e "${DIM}  found a television at ${host}${NC}"
+    "$sdb" connect "$host" >/dev/null 2>&1
+    "$sdb" devices 2>/dev/null | grep -qE "device[[:space:]]+[A-Za-z0-9]" || {
+        echo -e "${RED}Found $host but sdb would not attach to it.${NC}"
+        echo "  Usually Developer Mode needs re-enabling, or this machine's"
+        echo "  address is not the one in the TV's Host PC IP box ($(lan_ip))."
+        return 1
+    }
+    return 0
+}
+
 build_tizen() {
     command -v tizen >/dev/null 2>&1 || {
         echo -e "${RED}The 'tizen' CLI is not on PATH.${NC}"
@@ -249,6 +302,10 @@ build_tizen() {
         echo "  ~/tizen-studio/tools/ide/bin and ~/tizen-studio/tools to PATH."
         return 1
     }
+
+    # Before staging, so a television that is off says so in a second rather
+    # than after a package build.
+    $RUN && { tizen_connect || return 1; }
 
     local out="$BUILD/tizen"
     # 512x423 is the shape Samsung draws an app icon in; a square one gets

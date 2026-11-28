@@ -695,8 +695,16 @@
     function startMse(mpd, periods) {
       if (typeof w.MediaSource !== 'function') { fail('no MediaSource on this device'); return; }
 
+      /* One place that builds a SourceBuffer mime string. The buffers were
+         created from one expression and nothing compared later periods
+         against it; two expressions would have disagreed eventually. */
+      function mimeOf(rep, fallback) {
+        if (!rep) return null;
+        return (rep.mime || fallback) + '; codecs="' + rep.codecs + '"';
+      }
+
       var v0 = periods[0].video;
-      var vMime = (v0.mime || 'video/mp4') + '; codecs="' + v0.codecs + '"';
+      var vMime = mimeOf(v0, 'video/mp4');
       var supported = true;
       try { supported = MediaSource.isTypeSupported(vMime); } catch (e) {}
       if (!supported) { fail('device does not support ' + vMime); return; }
@@ -820,7 +828,7 @@
 
         var a0 = periods[0].audio;
         if (a0) {
-          var aMime = (a0.mime || 'audio/mp4') + '; codecs="' + a0.codecs + '"';
+          var aMime = mimeOf(a0, 'audio/mp4');
           var aOk = true;
           try { aOk = MediaSource.isTypeSupported(aMime); } catch (e) { aOk = false; }
           if (aOk) {
@@ -1076,7 +1084,56 @@
           log('--- period ' + pi + ' "' + period.id + '"' +
               (period.fromXlink ? ' (from xlink: an ad period)' : '') +
               ' start=' + period.start + ' rep=' + period.video.id +
-              ' ' + Math.round(period.video.bandwidth / 1000) + 'kbps');
+              ' ' + Math.round(period.video.bandwidth / 1000) + 'kbps' +
+              ' ' + mimeOf(period.video, 'video/mp4'));
+
+          /* A codec change between periods, which was silent and is not any
+           * more.
+           *
+           * Both SourceBuffers are created from period 0 and no later
+           * period's codec was ever compared against them, so a period that
+           * switched codec had its init segment appended into a buffer built
+           * for a different one. That is undefined behaviour, and on a
+           * television it surfaces as an unexplained freeze rather than an
+           * error - exactly the class of failure that cost a day here.
+           *
+           * `changeType` is the clean fix where it exists: Vega has it,
+           * measured changeTypePresent/Callable both true. Tizen 3.0 does
+           * not, and the honest answer there is to stop with a clear
+           * unsupported error rather than append rubbish and let the viewer
+           * work out what happened.
+           *
+           * Deliberately NOT implementing Shaka's 'reload' strategy, which
+           * tears the MediaSource down and seeks back. Nothing in the
+           * catalogue changes codec across a period - checked, all eight
+           * DASH streams - so it would be an untestable path, and this repo
+           * does not keep those. When a stream that needs it turns up, this
+           * is where it goes. */
+          var mismatch = null, mi;
+          for (mi = 0; mi < tracks.length; mi++) {
+            var tr0 = tracks[mi];
+            var want = mimeOf(tr0.kind === 'video' ? period.video : period.audio,
+                              tr0.kind === 'video' ? 'video/mp4' : 'audio/mp4');
+            if (!want || want === tr0.mime) continue;
+            if (tr0.sb.changeType) {
+              try {
+                tr0.sb.changeType(want);
+                log(tr0.kind + ' codec changed: ' + tr0.mime + ' -> ' + want +
+                    ' (changeType)');
+                tr0.mime = want;
+                stat.codecChanges = (stat.codecChanges || 0) + 1;
+                continue;
+              } catch (ce) {
+                log('WARN ' + tr0.kind + ' changeType(' + want + ') threw: ' +
+                    (ce.name || ce));
+              }
+            }
+            mismatch = tr0.kind + ' codec changes at period "' + period.id +
+                       '" (' + tr0.mime + ' -> ' + want + ') and this engine has no' +
+                       ' usable changeType, so the stream cannot be played past here';
+            break;
+          }
+          if (mismatch) { fail(mismatch); return; }
 
           /* Tracks are loaded INTERLEAVED, not one after the other.
            *

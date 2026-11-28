@@ -20,8 +20,8 @@ URL to it (`androidtv`). Without it you get a build only.
 | Samsung TV | [tizen.md](tizen.md) | `tizen` | signed `.wgt`, installed |
 | LG TV | [lg.md](lg.md) | `lg` | `.ipk`, installed |
 | Hisense VIDAA | [vidaa.md](vidaa.md) | `vidaa` | TV browser → LAN URL |
-| Android TV / Google TV | [androidtv.md](androidtv.md) | `androidtv` | browser, URL pushed by adb |
-| Fire TV | [androidtv.md](androidtv.md) | `firetv` | same |
+| Android TV / Google TV | [androidtv.md](androidtv.md) | `androidtv` | APK, installed over adb |
+| Fire TV | [androidtv.md](androidtv.md) | `androidtv` | same APK. `firetv` is the old browser target |
 | HbbTV device | [hbbtv.md](hbbtv.md) | `hbbtv` | app URL → LAN URL |
 | Desktop / mobile browser | [web.md](web.md) | `web` | LAN URL |
 

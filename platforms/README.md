@@ -81,9 +81,20 @@ working end to end on 2026-11-27:
 **Period-based (xlink)** — `dash-vod-multiperiod-ads`, the DASH-IF 5c test
 case. Three periods where the middle one is a remote `xlink` period resolved at
 load: content → ad → content. Confirmed on LG webOS 2026-11-27: the xlink
-period resolved, all three periods appended, and playback ran straight through
-content → ad → content — 687 frames decoded, none dropped, across both
-boundaries.
+period resolved, all three periods appended, and playback ran straight
+through content → ad → content across both boundaries.
+
+> **A frame count used to be quoted here and has been removed.** It claimed
+> "687 frames decoded, none dropped", and no committed report in
+> [`reports/`](reports/) contains it — which the repo's own rule forbids. It
+> would also have been the wrong number to quote. Measured 2026-11-28,
+> `getVideoPlaybackQuality().totalVideoFrames` counts frames **decoded**, and
+> a decoder legitimately runs ahead of the clock: on the LG it reached 2370,
+> which is the whole 79s preroll at 30fps, while the playhead read 74.2. On
+> Tizen 3.0 the same counter returns 0 for ever. It measures neither what was
+> displayed nor whether anything stalled. See
+> [`SUPPORT.md`](SUPPORT.md) for what a frozen picture actually takes to
+> measure.
 
 > **Corrected 2026-11-27.** This section used to cite buffered ranges of
 > `0–8s`, `250–270s` and `560–568s` as the proof. Two things were wrong

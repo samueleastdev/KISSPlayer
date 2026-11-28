@@ -623,6 +623,88 @@ if (failed) {
 console.log(`${G}All ${ran} probe(s) pass.${N}`);
 console.log(`${D}A port in another language must reproduce these case for case.${N}`);
 NODE
+
+    echo
+    echo -e "${DIM}contracts/playback-negotiation: DRM init-data identity.${NC}"
+    echo -e "${DIM}Two blobs asking for the same key are one licence session.${NC}"
+    echo
+    CASES="$BASE_DIR/contracts/playback-negotiation/key-identity-cases.json" \
+    IMPL="$BASE_DIR/platforms/harness/drm-min.js" node - <<'NODE'
+const fs = require('fs');
+const cases = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0, ran = 0;
+
+/* Synthetic key ids. Labels in the case file expand to these, so no real key
+   id is ever written down - and nothing below prints one either: a failure
+   reports only "same"/"different", never an identity. See the case file. */
+function kidBytes(label) {
+  const seed = label.charCodeAt(0);
+  return Array.from({ length: 16 }, (_, i) => (seed * 7 + i * 31) & 0xff);
+}
+
+const WIDEVINE = 'edef8ba979d64acea3c827dcd51d21ed'
+  .match(/../g).map(h => parseInt(h, 16));
+
+function psshBox(spec) {
+  const version = spec.version | 0;
+  const kids = (spec.kids || []).map(kidBytes);
+  const pad = spec.pad | 0;
+  let payload = [];
+  if (version >= 1) {
+    payload = payload.concat([0, 0, 0, kids.length]);
+    for (const k of kids) payload = payload.concat(k);
+    payload = payload.concat(new Array(pad).fill(7));
+  } else {
+    /* Widevine v0 keeps key ids in protobuf field 2, wire type 2, len 16. */
+    let data = [];
+    for (const k of kids) data = data.concat([0x12, 0x10], k);
+    data = data.concat(new Array(pad).fill(7));
+    payload = [0, 0, 0, data.length].concat(data);
+  }
+  const size = 12 + 16 + payload.length;
+  const head = [(size >>> 24) & 0xff, (size >>> 16) & 0xff, (size >>> 8) & 0xff, size & 0xff,
+                0x70, 0x73, 0x73, 0x68, version, 0, 0, 0];
+  return head.concat(WIDEVINE, payload);
+}
+
+/* A box that is not a pssh, to exercise the byte fallback. */
+function rawBox(spec) {
+  const tag = (spec.raw || 'moov').split('').map(c => c.charCodeAt(0));
+  const body = new Array(spec.pad | 0).fill(3);
+  const size = 8 + body.length;
+  return [(size >>> 24) & 0xff, (size >>> 16) & 0xff, (size >>> 8) & 0xff, size & 0xff]
+    .concat(tag, body);
+}
+
+function build(list) {
+  let bytes = [];
+  for (const spec of list) bytes = bytes.concat(spec.raw ? rawBox(spec) : psshBox(spec));
+  return new Uint8Array(bytes).buffer;
+}
+
+for (const c of cases.cases) {
+  ran++;
+  const same = impl.fingerprint(build(c.a)) === impl.fingerprint(build(c.b));
+  const want = c.expect === 'same';
+  if (same === want) {
+    console.log(`  ${G}ok  ${N} ${c.name}`);
+  } else {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       got ${same ? 'same' : 'different'}, want ${c.expect}` +
+                (c.why ? `  ${D}(${c.why})${N}` : ''));
+  }
+}
+
+console.log();
+if (failed) {
+  console.log(`${R}${failed} of ${ran} case(s) failed.${N}`);
+  process.exit(1);
+}
+console.log(`${G}All ${ran} identity case(s) pass.${N}`);
+NODE
 }
 
 check_parity() {

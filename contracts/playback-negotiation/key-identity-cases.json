@@ -1,0 +1,71 @@
+{
+  "note": "Conformance cases for how a client identifies DRM init data. Every client must reproduce these: two blobs that ask for the same key are the SAME request and must share one licence session, and two blobs that ask for different keys are DIFFERENT. Run with ./build.sh conformance.",
+
+  "schema": "kiss-conformance/1",
+  "subject": "drmKeyIdentity",
+
+  "describe": {
+    "a, b": "Two synthetic cenc init datas, each a list of pssh boxes built by the runner from this recipe. `version` 1 puts the key ids in the box header; version 0 is Widevine, which keeps them in protobuf field 2. `kids` are labels, not key ids - the runner expands each label to a fixed synthetic 16-byte pattern. `pad` adds filler bytes so two blobs asking for the same key can differ in length, which is the case that matters.",
+    "expect": "\"same\" when the two must resolve to one identity and therefore one licence session, \"different\" when they must not.",
+    "why no expected values": "A case file of expected identities would be a file of key-id-shaped strings, and a failing runner prints what it got. Key ids are on the never-log list in CLAUDE.md. So these cases assert the RELATION between two blobs and the runner never prints either side. It also tests the property worth having rather than the format of the string."
+  },
+
+  "cases": [
+    {
+      "name": "the OTNet stitch: one key id, pssh blobs of different lengths",
+      "why": "Measured 2026-11-28. All seven periods declare the same default_KID and ship 632- and 649-byte blobs. Identity by bytes saw two keys, opened a second session, re-keyed the CDM mid-stream, and froze a 2017 Samsung for 31 seconds.",
+      "a": [ { "version": 0, "kids": ["A"], "pad": 0 } ],
+      "b": [ { "version": 0, "kids": ["A"], "pad": 17 } ],
+      "expect": "same"
+    },
+    {
+      "name": "same key id, v1 boxes of different lengths",
+      "why": "The v1 path reads the header list instead of the protobuf, and must reach the same answer.",
+      "a": [ { "version": 1, "kids": ["A"], "pad": 0 } ],
+      "b": [ { "version": 1, "kids": ["A"], "pad": 24 } ],
+      "expect": "same"
+    },
+    {
+      "name": "genuine key rotation is not collapsed",
+      "why": "The reason this is identity by key id and not just one session for the whole stream. A stream that really does rotate keys still needs a session per key.",
+      "a": [ { "version": 1, "kids": ["A"] } ],
+      "b": [ { "version": 1, "kids": ["B"] } ],
+      "expect": "different"
+    },
+    {
+      "name": "v0 and v1 carrying the same key id agree",
+      "why": "A stitch can mix box versions across periods. The two parsers must not disagree about one key.",
+      "a": [ { "version": 0, "kids": ["A"] } ],
+      "b": [ { "version": 1, "kids": ["A"] } ],
+      "expect": "same"
+    },
+    {
+      "name": "key id order does not matter",
+      "why": "Two boxes listing the same keys in a different order are the same request.",
+      "a": [ { "version": 1, "kids": ["A", "B"] } ],
+      "b": [ { "version": 1, "kids": ["B", "A"] } ],
+      "expect": "same"
+    },
+    {
+      "name": "a superset of keys is a different request",
+      "why": "Asking for two keys is not the same as asking for one of them, even though one overlaps.",
+      "a": [ { "version": 1, "kids": ["A"] } ],
+      "b": [ { "version": 1, "kids": ["A", "B"] } ],
+      "expect": "different"
+    },
+    {
+      "name": "no pssh at all falls back to byte identity",
+      "why": "When no key id can be read the client must still tell two different blobs apart, or an unparseable stream would collapse every key request into one.",
+      "a": [ { "raw": "moov", "pad": 8 } ],
+      "b": [ { "raw": "moov", "pad": 40 } ],
+      "expect": "different"
+    },
+    {
+      "name": "no pssh, identical bytes, is still one request",
+      "why": "The byte fallback must be stable: the same blob twice is the same request.",
+      "a": [ { "raw": "moov", "pad": 16 } ],
+      "b": [ { "raw": "moov", "pad": 16 } ],
+      "expect": "same"
+    }
+  ]
+}

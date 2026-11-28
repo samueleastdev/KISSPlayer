@@ -130,10 +130,23 @@ an identifier, not a blob, so there was never a blob to hash. The web client
 had to be taught. A port that reaches for "have I seen these bytes before?"
 is reintroducing the bug.
 
-Gated by `drm.keyIdentity` in
-[client-parity](../client-parity/parity.json), so a client that drops it
-fails `./build.sh parity`. What that cannot check is *how* a client decides —
-only that it claims to.
+**Gated, and not merely claimed.**
+[`key-identity-cases.json`](key-identity-cases.json) runs under
+`./build.sh conformance`: eight cases, each a pair of synthetic init datas
+with an expected relation. Reverting the reference implementation to byte
+identity fails four of them and exits 1.
+
+The cases assert the **relation** between two blobs — "same" or "different" —
+never an identity value. That is deliberate. `fingerprint` returns the key
+ids, so a file of expected values would be a file of key-id-shaped strings
+that a build target prints on failure, which is the never-log rule in
+`CLAUDE.md` broken by a fixture. Asserting the relation also tests the
+property worth having rather than the format of a string.
+
+`drm.keyIdentity` in [client-parity](../client-parity/parity.json) covers the
+other half: the conformance suite checks the `mse` implementation, parity
+checks that no client silently drops the capability. A port in another
+language must reproduce the eight cases.
 
 ## Where this is decided today
 

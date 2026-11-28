@@ -274,15 +274,25 @@ Route 2, `exoplayer`, is still the bigger prize: a native stack parses DASH
 itself and would not depend on a WebView's CDM at all. It is no longer the
 only way in.
 
-The Widevine security level could not be read from here — `dumpsys media.drm`
-returns nothing without elevated permissions — so **no L1 claim is made for
-this box**. Establish it before quoting it: an L3 pass says nothing about
-whether a device plays a studio title.
+**The Widevine level is now measured, and it is L1.** It could not be read
+through `dumpsys media.drm` without elevated permissions, which is why this
+paragraph used to refuse to claim one. The `exoplayer` probe asks `MediaDrm`
+directly — `getPropertyString("securityLevel")` — which no browser API
+exposes at all:
 
-**A note for whoever writes it.** Prefer real hardware over an emulator for
-any DRM claim. A Google Play system image gives Widevine **L3**, and an L3
-pass says nothing about whether a device plays a studio title. An emulator is
-fine for the report plumbing and not for the verdict.
+| | Widevine | PlayReady |
+|---|---|---|
+| Nokia Streaming Box 8000 | **L1** | SL3000 |
+| Fire TV `AFTMA08C15` | **L1** | L1 |
+
+L1 means decode happens inside the trusted execution environment, which is
+what a studio asks for first.
+
+**A note on emulators.** Prefer real hardware for any DRM claim. A Google
+Play system image gives Widevine **L3**, and an L3 pass says nothing about
+whether a device plays a studio title. An emulator is fine for the report
+plumbing and not for the verdict — the same rule that keeps the iOS row at
+`[~]` behind a simulator.
 
 ### The Fire TV plays nothing, on either stack — and I blamed the wrong thing twice
 
@@ -325,6 +335,18 @@ general — a second Fire TV (`AFTT`) measured clean as a browser target on
 
 The Nokia box runs the identical APKs, the identical streams and the
 identical client, and plays all of them.
+
+**And the two boxes declare identical capabilities**, which is the strongest
+argument yet that this is a state rather than a limitation. From the
+`exoplayer` probe, same report shape, same day:
+
+```
+Nokia Streaming Box 8000   Widevine L1   H.264, HEVC main+main10, VP9, AV1,
+AFTMA08C15                 Widevine L1   AAC, AC-3, E-AC-3, Opus, FLAC
+```
+
+Codec for codec and level for level, the Fire TV says it can do everything
+the Nokia can. It simply does not.
 
 ## Consoles
 

@@ -15,6 +15,15 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        // Generated, not edited into strings.xml. See the note in
+        // platforms/exoplayer: a build artefact becoming the committed
+        // default is a mistake this repo has now made three times.
+        // KISS_START may carry a query or fragment; only the page belongs
+        // here, because Tizen strips both and the rest rides in a meta tag.
+        resValue("string", "start_page",
+                 (System.getenv("KISS_START") ?: "index.html")
+                     .substringBefore('#').substringBefore('?'))
     }
 
     buildTypes {

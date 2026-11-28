@@ -15,6 +15,18 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        // Build-time values, GENERATED rather than edited into strings.xml.
+        //
+        // ./build.sh used to sed these into the committed resource file,
+        // which meant whatever was last run became the default in git - a
+        // LAN address got committed that way once, and a test stream url
+        // twice. resValue puts them in the generated resources instead, so
+        // there is nothing in the tree to leak.
+        resValue("string", "beacon_url", System.getenv("KISS_BEACON") ?: "")
+        resValue("string", "stream_url", System.getenv("KISS_STREAM_URL") ?: "")
+        resValue("string", "content_id",
+                 System.getenv("KISS_CONTENT_ID") ?: "6b09bd23fdada30afaa83121")
     }
 
     buildTypes {

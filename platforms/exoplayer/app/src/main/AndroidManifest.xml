@@ -16,7 +16,25 @@
         android:icon="@drawable/banner"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
         android:hardwareAccelerated="true"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
+
+        <!-- Cleartext is allowed here and deliberately NOT in
+             platforms/androidtv. The difference is that this client has no
+             WebView, so there is no secure-context rule to undermine: it
+             gets its CDM from MediaDrm regardless of how anything was
+             fetched. Two things need it.
+
+             The collector is plain http on the LAN, and Android has blocked
+             cleartext by default since targetSdk 28, so the probe report had
+             nowhere to go.
+
+             And it makes the one stream no secure-context target can reach
+             testable at last: the DASH xlink ad case resolves its middle
+             period over http:// and is therefore invisible to the browser
+             targets and to the WebView wrapper. Point KISS_STREAM_URL at it.
+
+             This client ships to nobody; it is a probe. -->
 
         <activity
             android:name=".MainActivity"

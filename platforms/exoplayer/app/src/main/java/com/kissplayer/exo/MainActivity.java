@@ -77,6 +77,21 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // The capability report, every run. Cheap, and it is the half of
+        // this client that makes it a citizen of probe-contract rather than
+        // a playback demo.
+        final String beacon = getString(R.string.beacon_url);
+        new Thread(() -> {
+            try {
+                org.json.JSONObject rep = Probe.build();
+                log("probe: " + rep.getJSONObject("device").optString("model")
+                        + ", " + rep.getJSONObject("device").optString("osVersion"));
+                Probe.send(beacon, rep);
+            } catch (Exception e) {
+                log("probe: failed: " + e.getMessage());
+            }
+        }).start();
+
         OTNet.Config cfg = OTNet.Config.load(this);
         if (cfg == null) {
             log("status: no OTNet key. Put one in platforms/harness/local-config.js "

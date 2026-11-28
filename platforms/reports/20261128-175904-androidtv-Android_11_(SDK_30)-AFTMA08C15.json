@@ -1,0 +1,130 @@
+{
+  "schema": "kiss-probe/2",
+  "generatedAt": "2026-11-28T17:59:03.431Z",
+  "note": "KissPlayer device probe, exoplayer stack. Contains no credentials, licence payloads, key ids or URL query strings. Safe to attach to a public issue.",
+  "device": {
+    "platform": "androidtv",
+    "stack": "exoplayer",
+    "model": "AFTMA08C15",
+    "osVersion": "Android 11 (SDK 30)",
+    "engine": "ExoPlayer/Media3",
+    "userAgent": "Amazon AFTMA08C15; Android 11"
+  },
+  "capabilities": {
+    "codecs": [
+      {
+        "codec": "avc1.42E01E",
+        "label": "H.264 baseline",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "avc1.4D401F",
+        "label": "H.264 main",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "avc1.640028",
+        "label": "H.264 high 1080p",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "hvc1.1.6.L93.B0",
+        "label": "HEVC main",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "hvc1.2.4.L153.B0",
+        "label": "HEVC main10",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "vp09.00.10.08",
+        "label": "VP9",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "av01.0.08M.08",
+        "label": "AV1",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "mp4a.40.2",
+        "label": "AAC-LC",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "ac-3",
+        "label": "Dolby Digital",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "ec-3",
+        "label": "Dolby Digital Plus",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "opus",
+        "label": "Opus",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      },
+      {
+        "codec": "flac",
+        "label": "FLAC",
+        "supported": true,
+        "method": "MediaCodecList.findDecoderForFormat"
+      }
+    ],
+    "keySystems": [
+      {
+        "system": "com.widevine.alpha",
+        "supported": true,
+        "cdmCreated": true,
+        "schemes": null,
+        "trustworthy": null,
+        "robustness": "L1",
+        "note": null
+      },
+      {
+        "system": "com.microsoft.playready",
+        "supported": true,
+        "cdmCreated": true,
+        "schemes": null,
+        "trustworthy": null,
+        "robustness": "L1",
+        "note": null
+      },
+      {
+        "system": "org.w3.clearkey",
+        "supported": true,
+        "cdmCreated": true,
+        "schemes": null,
+        "trustworthy": null,
+        "robustness": null,
+        "note": "securityLevel unavailable: IllegalArgumentException"
+      }
+    ],
+    "protocols": {
+      "dash": true,
+      "hls": false
+    },
+    "hdr": {
+      "hdr10": true,
+      "dolbyVision": true,
+      "p3": null,
+      "rec2020": null
+    }
+  },
+  "conformance": null,
+  "streamProbes": []
+}

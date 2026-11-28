@@ -1,3 +1,5 @@
+<img src="brand/icons/repo/readme-header-1200x300.png" alt="KissPlayer" width="100%">
+
 # KissPlayer
 
 ### One player to rule them all

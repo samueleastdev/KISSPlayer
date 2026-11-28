@@ -35,11 +35,27 @@ harness is for, not in needing new code.
 
 ---
 
+## What a tick means
+
+**`[x]` means the OTNet DRM + SSAI demo stream plays.** That is the target —
+server-stitched ads, multi-period DASH, Widevine or FairPlay, subtitles — and
+it is the only mark that counts as support.
+
+| | |
+|---|---|
+| `[x]` | the OTNet DRM + SSAI stream **plays** |
+| `[~]` | measured, but not that stream — clear playback only, or blocked. The reason is on the line |
+| `[ ]` | not attempted |
+
+`[~]` exists because the alternative is worse. Three devices here play clear
+DASH perfectly and cannot play the demo at all, and ticking them would say
+this player works somewhere it does not.
+
 ## Television operating systems
 
 ```
-[x] LG webOS                  2016 onward   Widevine, PlayReady
-[x] Samsung Tizen             2017 set measured; Widevine and PlayReady both real *
+[x] LG webOS                  OTNet SSAI + Widevine plays. 2026-11-27
+[x] Samsung Tizen             OTNet SSAI + Widevine plays. 2017 set, 2026-11-28
 [ ] Hisense VIDAA             VIDAA U2 onward
 [ ] Panasonic My Home Screen  and the newer Fire TV sets
 [ ] Philips Saphi
@@ -53,9 +69,12 @@ harness is for, not in needing new code.
 [ ] Xumo TV
 [ ] Roku OS                   BrightScript, so a port not a build
 [ ] Android TV and Google TV
-[x] Amazon Fire TV            Fire OS, Silk 156 - no DRM over http
-[x] Amazon Fire TV Vega       Kepler WebView - clear playback yes, no CDM at all
-[x] Apple tvOS                no WebView, so AVPlayer or nothing
+[~] Amazon Fire TV            Fire OS, Silk 156. Codecs and clear playback only:
+                              no EME at all over http, so the demo cannot run
+[~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
+                              refuses every key system, so no DRM at all
+[~] Apple tvOS                AVPlayer. Clear HLS plays (first frame 2029ms).
+                              OTNet FairPlay not yet driven - the next target
 ```
 
 `*` PlayReady stops at the 2027 Samsung sets.
@@ -76,10 +95,10 @@ harness is for, not in needing new code.
 
 ```
 [ ] Roku Express, Streaming Stick, Ultra
-[x] Fire TV Stick, Fire TV Cube   AFTT measured
+[~] Fire TV Stick, Fire TV Cube   AFTT measured; see Amazon Fire TV above
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
-[x] Apple TV HD and 4K        AppleTV14,1 measured
+[~] Apple TV HD and 4K        AppleTV14,1 measured; clear HLS only so far
 [ ] Onn, Xiaomi, Nokia Android boxes
 ```
 

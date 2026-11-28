@@ -137,17 +137,71 @@ somebody has to press Play.
 
 ```
 [x] Chrome on macOS           OTNet SSAI + Widevine plays. Chrome 158, 2026-11-28
-[ ] Edge, Firefox             same engine family for Edge; Firefox untested
-[ ] Safari on macOS           HLS and FairPlay
+[x] Firefox on macOS          OTNet SSAI + Widevine plays. Firefox 160, 2026-11-28
+[ ] Edge                      Chromium, so Chrome's result should carry. Not installed here
+[~] Safari on macOS           Real FairPlay CDM, no Widevine, so the DASH demo
+                              cannot run. The HLS + FairPlay path is the route
 ```
 
 ## Pockets
 
 ```
-[ ] iOS and iPadOS Safari
+[~] iOS Safari                ManagedMediaSource works: SourceBuffers, first
+                              frame at 91ms, readyState 4. SIMULATOR, not a
+                              device, and no Widevine so not the demo stream
+[ ] iPadOS Safari
 [ ] Android Chrome and Android WebView
 [ ] Capacitor and React Native shells
 ```
+
+### An iPhone has no MediaSource, and the player now knows it
+
+Measured in the iOS 27 simulator, 2026-11-28:
+
+```
+mse                 false
+managedMediaSource  true
+```
+
+Apple never shipped `MediaSource` to iPhone Safari. What it has is
+`ManagedMediaSource`, added in iOS 17, and it is the only MSE there. Two
+things in this repo named `MediaSource` directly and so could not work on a
+phone at all:
+
+- **The loader** failed on its first guard with "no MediaSource on this
+  device" before it looked at anything.
+- **The probe** asked `MediaSource.isTypeSupported` for every codec, got
+  `null` each time, and produced a report with an **empty codec list** for a
+  device that decodes H.264, HEVC, AV1 and Dolby Vision. A report that says
+  nothing, in the shape of a report that says something.
+
+Both now take whichever constructor exists, and the report's `method` field
+names the one that answered — `ManagedMediaSource.isTypeSupported` — because
+the contract says `method` records how it was asked and naming the wrong
+object is a lie about the device.
+
+After the change, same simulator, clear DASH: both SourceBuffers created,
+sequence mode, first frame at 91ms, `readyState` 4, buffer filling past 160s,
+and the first frame painted on screen.
+
+**Two honest limits.** This is a simulator, which runs the Mac's frameworks —
+it is evidence the code path works, not a device measurement, which is why
+the row above is `[~]` and not a tick. And the loader does not yet honour
+`startstreaming` / `endstreaming`, the events by which a
+`ManagedMediaSource` tells a page when to fetch; on a phone it therefore
+fetches more eagerly than Apple intends. That is a real gap and it is written
+here rather than left to be discovered on a metered connection.
+
+### A browser refusing autoplay is not a failure
+
+`play()` is rejected with `NotAllowedError` without a user gesture — Chrome
+158 and iOS Safari both — and a scripted `click()` does not count. The stream
+is loaded, decoded and sitting on its first frame.
+
+The demo now says so: *"loaded and ready — this browser will not autoplay,
+press Play"*. Before that it looked identical to a stall, which is the whole
+problem with silence. Televisions never do this, so the `?play=` autostart
+behaves as intended there and is a loader everywhere else.
 
 ## Everywhere else
 

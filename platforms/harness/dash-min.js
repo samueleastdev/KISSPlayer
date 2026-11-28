@@ -693,7 +693,13 @@
     });
 
     function startMse(mpd, periods) {
-      if (typeof w.MediaSource !== 'function') { fail('no MediaSource on this device'); return; }
+      /* Either constructor will do; the accessor below picks one. An
+         iPhone has only ManagedMediaSource, and this guard used to turn
+         that into "no MediaSource on this device" before anything looked. */
+      if (typeof w.MediaSource !== 'function' &&
+          typeof w.ManagedMediaSource !== 'function') {
+        fail('no MediaSource and no ManagedMediaSource on this device'); return;
+      }
 
       /* One place that builds a SourceBuffer mime string. The buffers were
          created from one expression and nothing compared later periods
@@ -703,10 +709,29 @@
         return (rep.mime || fallback) + '; codecs="' + rep.codecs + '"';
       }
 
+      /* MediaSource, or ManagedMediaSource where that is the only one.
+       *
+       * An iPhone has no `MediaSource` at all. Apple added
+       * `ManagedMediaSource` in iOS 17 and it is the only MSE there, so a
+       * loader that names `MediaSource` directly does not run on a phone -
+       * it throws on the first line that touches it. Measured in the iOS 27
+       * simulator, 2026-11-28: mse false, managedMediaSource true.
+       *
+       * The interface is the same for everything this loader does. What
+       * differs is that a ManagedMediaSource wants the element opted out of
+       * remote playback, and it tells the page when to fetch through
+       * startstreaming/endstreaming - which this loader does not yet honour,
+       * so on a phone it fetches more eagerly than Apple would like. That is
+       * a real limitation and it is written down rather than hidden. */
+      var MSC = (typeof w.MediaSource === 'function') ? w.MediaSource
+              : ((typeof w.ManagedMediaSource === 'function') ? w.ManagedMediaSource : null);
+      if (!MSC) { fail('no MediaSource and no ManagedMediaSource on this engine'); return; }
+      var managed = (MSC === w.ManagedMediaSource);
+
       var v0 = periods[0].video;
       var vMime = mimeOf(v0, 'video/mp4');
       var supported = true;
-      try { supported = MediaSource.isTypeSupported(vMime); } catch (e) {}
+      try { supported = MSC.isTypeSupported(vMime); } catch (e) {}
       if (!supported) { fail('device does not support ' + vMime); return; }
 
       /* DRM, when the caller supplied a licence url.
@@ -762,7 +787,15 @@
       if (!timelineEnd && mpd.duration) timelineEnd = mpd.duration;
       stat.timelineDuration = timelineEnd || null;
 
-      var ms = new MediaSource();
+      var ms = new MSC();
+      if (managed) {
+        /* ManagedMediaSource refuses to open on an element that can hand
+           playback to an AirPlay target, so this is required and not a
+           preference. */
+        try { video.disableRemotePlayback = true; } catch (e) {}
+        log('ManagedMediaSource: this engine has no plain MediaSource');
+        stat.managedMediaSource = true;
+      }
       var objUrl = URL.createObjectURL(ms);
       video.src = objUrl;
 
@@ -787,7 +820,18 @@
           // only chain when there is something to chain.
           if (p && p['catch']) {
             p['catch'](function (err) {
-              log('play() rejected: ' + (err && err.name ? err.name : err));
+              var name = (err && err.name) ? err.name : String(err);
+              log('play() rejected: ' + name);
+              /* A browser refusing autoplay is not a failure, and the
+                 difference matters to whoever is looking at the screen: the
+                 stream is loaded, decoded and sitting on its first frame,
+                 waiting for a gesture. Said out loud, because otherwise a
+                 demo that is working perfectly looks like a demo that is
+                 stuck. Measured on Chrome 158 and in the iOS 27 simulator,
+                 where NotAllowedError is exactly what a correct browser
+                 does and a television never does. */
+              stat.autoplayBlocked = (name === 'NotAllowedError');
+              onStat(stat);
             });
           }
         } catch (e) {
@@ -830,7 +874,7 @@
         if (a0) {
           var aMime = mimeOf(a0, 'audio/mp4');
           var aOk = true;
-          try { aOk = MediaSource.isTypeSupported(aMime); } catch (e) { aOk = false; }
+          try { aOk = MSC.isTypeSupported(aMime); } catch (e) { aOk = false; }
           if (aOk) {
             try {
               tracks.push({ kind: 'audio', sb: ms.addSourceBuffer(aMime), mime: aMime, timescale: null });

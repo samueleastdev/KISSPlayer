@@ -585,7 +585,10 @@
              element's canPlayType answer is kept in platformSpecific,
              because the disagreement between them is itself a finding. */
           supported: c.mseAsserted === true ? true : (c.mseAsserted === false ? false : null),
-          method: 'MediaSource.isTypeSupported'
+          /* Which object actually answered. An iPhone has only
+             ManagedMediaSource, and naming the wrong one makes a report
+             claim it asked something that is not on the device. */
+          method: t2.codecSource || 'not asked: no MediaSource on this engine'
         });
       }
     }

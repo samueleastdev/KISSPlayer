@@ -25,3 +25,14 @@ device got wrong into a quirk entry with device, firmware and date.
 Sanitised by construction — no tokens, no licence payloads, no URL query
 strings, no request headers. Safe in a public repo and safe to attach to a
 public issue.
+
+## A simulator is not a device
+
+One report here is from a simulator and says so in its filename:
+`20261128-150812-ios-SIMULATOR.json`. The iOS simulator sends a user-agent
+string identical to a real iPhone's, so **nothing inside the file
+distinguishes it** — the filename is the only marker, and it is deliberate.
+
+A simulator runs the Mac's frameworks. Its codec list, its CDM answers and
+its timings are evidence that a code path works, not a measurement of
+hardware. Nothing is promoted to Verified on the strength of one.

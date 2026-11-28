@@ -19,6 +19,7 @@
 
   var video, dispose = null, adBreaks = [], duration = 0;
   var textTracks = null, subLangs = [], subIndex = -1, rendition = null;
+  var autoplayNoted = false;
   var chunks = [], chunkEls = [];
   var currentAd = null;
 
@@ -328,6 +329,7 @@
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
     adBreaks = []; duration = 0; currentAd = null;
     textTracks = null; subLangs = []; subIndex = -1; rendition = null;
+    autoplayNoted = false;
     renderSubButton();
     renderChunks();
     $('ad-badge').hidden = true;
@@ -350,6 +352,13 @@
            the readout kept whatever it had at startup - which on a stream
            that switches period reads as the wrong rendition for the rest of
            the programme. */
+        /* The browser refused autoplay. Not an error - the stream is
+           loaded and on its first frame - but a viewer needs telling, or a
+           working demo reads as a broken one. */
+        if (st.autoplayBlocked && !autoplayNoted) {
+          autoplayNoted = true;
+          status('loaded and ready — this browser will not autoplay, press Play');
+        }
         if (st.rendition && renditionLabel(st.rendition) !== renditionLabel(rendition)) {
           rendition = st.rendition;
           renderRendition();

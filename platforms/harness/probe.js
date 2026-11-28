@@ -163,9 +163,30 @@
     function canPlay(type) {
       try { return vid.canPlayType(type) || ''; } catch (e) { return ''; }
     }
+    /* Whichever MediaSource this engine has.
+     *
+     * An iPhone has no `MediaSource` at all - only `ManagedMediaSource`,
+     * which Apple added in iOS 17 and which is the only way to do MSE there.
+     * Asking the missing one returned null for every codec, so a report from
+     * an iPhone carried an EMPTY codec list and said nothing about a device
+     * that decodes H.264 and HEVC perfectly well. Measured in the iOS 27
+     * simulator, 2026-11-28: mse false, managedMediaSource true, codecs [].
+     *
+     * `codecSource` goes into the report so a reader knows which object
+     * answered, per this contract's rule that `method` names how it was
+     * asked. */
+    var MS = (typeof w.MediaSource === 'function' && w.MediaSource.isTypeSupported)
+             ? w.MediaSource
+             : ((typeof w.ManagedMediaSource === 'function' && w.ManagedMediaSource.isTypeSupported)
+                ? w.ManagedMediaSource : null);
+    out.codecSource = MS
+      ? (MS === w.MediaSource ? 'MediaSource.isTypeSupported'
+                              : 'ManagedMediaSource.isTypeSupported')
+      : null;
+
     function isTypeSupported(type) {
-      if (typeof w.MediaSource !== 'function' || !MediaSource.isTypeSupported) return null;
-      try { return !!MediaSource.isTypeSupported(type); } catch (e) { return null; }
+      if (!MS) return null;
+      try { return !!MS.isTypeSupported(type); } catch (e) { return null; }
     }
 
     for (i = 0; i < VIDEO_CODECS.length; i++) {

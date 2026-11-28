@@ -71,9 +71,9 @@ this player works somewhere it does not.
 [x] Android TV and Google TV  OTNet SSAI + Widevine plays. Nokia Streaming
                               Box 8000, Android 14, via the WebView wrapper
                               in platforms/androidtv. 2026-11-28
-[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. Real CDM and licence
-                              through the wrapper, then 4 frames and the clock
-                              freezes. Amazon's WebView fork, not the device
+[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. Fails on BOTH stacks,
+                              clear and encrypted alike. Not the WebView and
+                              not DRM - this one box plays nothing
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
 [x] Apple tvOS                OTNet SSAI + FairPlay plays. Apple TV 4K, 2026-11-28
@@ -134,6 +134,42 @@ set sleeps — `System is asleep - foreground app launch forbidden` — and ther
 is no `devicectl` verb to wake one. That is the only thing that blocked it
 for a day; the code had been right the whole time and never been run.
 
+### The third stack exists: `exoplayer`
+
+[`platforms/exoplayer`](exoplayer/) is a Media3 client, Java, no WebView
+anywhere. It mints an OTNet session, builds a `DashMediaSource` with a
+Widevine `DefaultDrmSessionManager`, and plays. Measured on the Nokia
+Streaming Box 8000, 2026-11-28:
+
+```
+status: KISSPlayer Demo Video — 4 ad break(s), encrypted
+play: state READY   ready, duration 978s   isPlaying true
+beat t=0.90 → 10.86 → 20.86 → 30.87 → 40.86 → 50.87   (10.00s per 10s)
+```
+
+It shares no code with the MSE harness, the same way `avplayer` shares none —
+ExoPlayer parses DASH itself and owns its own buffering. What the three
+clients share is [`contracts/`](../contracts/), and the log lines are
+deliberately the same words in the same order so a Fire TV line and an LG
+line can be read in one column.
+
+It is honest about what it is not: `./build.sh parity` now covers three
+clients, and this one declares **fourteen** capabilities it does not
+implement, each with a reason. Most say "not written yet" rather than
+"impossible", which is the distinction that contract exists to keep.
+
+One of those is worth repeating here, because claiming it would have been
+easy and wrong. `drm.keyIdentity` is **not** implemented: ExoPlayer owns
+session management and never hands the client init data to identify. The
+client sets `multiSession=false`, one session for the whole playback, which
+is correct for this stitch's single key id and would be **wrong** for a
+stream that genuinely rotates keys. The capability is delegated to the
+framework, not satisfied by this code.
+
+`KISS_STREAM_URL` points it at any DASH url and skips the mint entirely,
+which is what separated "this device cannot play anything" from "this device
+cannot play encrypted anything" on the Fire TV.
+
 ## Operator platforms
 
 ```
@@ -150,7 +186,7 @@ for a day; the code had been right the whole time and never been run.
 
 ```
 [ ] Roku Express, Streaming Stick, Ultra
-[~] Fire TV Stick, Fire TV Cube   AFTMA08C15: keys yes, playback no
+[~] Fire TV Stick, Fire TV Cube   AFTMA08C15: nothing plays, either stack
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
 [x] Apple TV HD and 4K        AppleTV14,1. OTNet SSAI + FairPlay plays
@@ -248,60 +284,47 @@ any DRM claim. A Google Play system image gives Widevine **L3**, and an L3
 pass says nothing about whether a device plays a studio title. An emulator is
 fine for the report plumbing and not for the verdict.
 
-### The same APK on a Fire TV: everything works except the clock
+### The Fire TV plays nothing, on either stack — and I blamed the wrong thing twice
 
-Fire OS 11, `AFTMA08C15`, the identical APK the Nokia plays perfectly,
-2026-11-28. This replaces the old row, which said "no EME at all over http" —
-true of a browser target, and not true of the device.
+Fire OS 11, `AFTMA08C15`. Four runs, two completely independent stacks:
 
-With the wrapper it gets a real CDM and a real licence:
-
-```
-DRM access granted for com.widevine.alpha
-DRM createMediaKeys ok for com.widevine.alpha
-DRM licence 702 bytes, updating session
-DRM session updated, keys usable
-first frame ready at 4289ms, readyState=4
-```
-
-And then the playhead never leaves zero. Inspected over the DevTools
-protocol with the display awake and the layout correct:
-
-```
-t=0.000  paused=false  readyState=4  networkState=2  seeking=false
-rect=960x335  videoWidth=320x180  buffered=0.0-634.6  error=null
-totalVideoFrames=4
-```
-
-Four frames decoded, 634 seconds buffered, no error, nothing paused. **It
-does the same on a CLEAR stream**, so it is not DRM, not the licence and not
-a protected surface — the hypothesis recorded here earlier, now tested and
-wrong.
-
-The A/B is as clean as it gets. Identical APK, identical harness, identical
-stream; the only difference is the engine:
-
-| | WebView | Result |
+| Stack | Stream | Result |
 |---|---|---|
-| Nokia Streaming Box 8000 | `com.google.android.webview` **157.0.8103.50** | plays |
-| Fire TV `AFTMA08C15` | `com.amazon.webview.chromium` **152.amazon-webview-v152-7977-r33-tv** | 4 frames, clock frozen |
+| WebView wrapper | OTNet, encrypted | real CDM, real licence, 4 frames, clock frozen at 0 |
+| WebView wrapper | clear DASH | clock frozen at 0, 634s buffered |
+| ExoPlayer | OTNet, encrypted | `READY`, `isPlaying true`, then `ERROR_CODE_TIMEOUT` |
+| ExoPlayer | clear DASH | `READY`, `isPlaying true`, then `ERROR_CODE_TIMEOUT` |
 
-Amazon ships its own Chromium fork rather than Google's, and the same 152
-build is what Vega reports in its user-agent — `Chrome/152.0.7977.158` — the
-other Amazon device that cannot play this stream. One engine, two devices,
-two different failures. That is the thread to pull, and it points at
-`exoplayer` for both: a native stack decodes to its own surface and never
-touches a WebView CDM.
+ExoPlayer never touches a WebView: it parses DASH itself, manages its own
+DRM sessions and decodes to its own surface. It fails anyway, on clear media,
+with no CDM anywhere in the picture.
 
-**A trap worth more than the finding.** The investigation started at
-`window.innerWidth === 0`, a zero-width page and a zero-area `<video>`, which
-Chromium legitimately suspends. That was not a layout bug — the television
-was **asleep**. With the display off `dumpsys window` reports
-`isVisible=false` and `mBounds=Rect(0,0-0,0)` while the activity is still the
-resumed one, so everything measures as though the app were broken.
-`adb shell input keyevent KEYCODE_WAKEUP` first, every time. The same
-mistake in a different costume as the Apple TV refusing a launch while
-asleep.
+**So both earlier diagnoses were wrong.** First I recorded Widevine L1 and a
+protected surface; the clear stream killed that. Then I recorded Amazon's
+WebView fork, on the strength of a genuinely clean A/B against the Nokia —
+and ExoPlayer killed that too. What is actually true is narrower and duller:
+*this one box does not play video through anything we can build.*
+
+The system log shows it getting closer than the symptoms suggest. It
+instantiates a secure hardware decoder and reports a first frame:
+
+```
+11849.secure.HW.omx.video.avc.FirstFrameReadyMs = 40
+```
+
+and then the renderer stops responding, which is what `ERROR_CODE_TIMEOUT`
+means in Media3 — an operation on the playback thread that never returned.
+
+**The obvious next step has not been taken: reboot the stick.** A wedged
+codec service survives app reinstalls and would produce exactly this, on
+every stack, for clear and encrypted alike. It is somebody's living-room
+hardware rather than a lab device, so it is flagged here rather than done.
+Until then this row says what was measured and nothing about Fire OS in
+general — a second Fire TV (`AFTT`) measured clean as a browser target on
+2026-11-27.
+
+The Nokia box runs the identical APKs, the identical streams and the
+identical client, and plays all of them.
 
 ## Consoles
 

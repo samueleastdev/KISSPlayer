@@ -70,3 +70,10 @@ platforms/androidtv/app/src/main/assets/
 platforms/androidtv/build/
 platforms/androidtv/app/build/
 platforms/androidtv/.gradle/
+
+# ExoPlayer client build artefacts. The staged local-config.json carries a
+# real OTNet key.
+platforms/exoplayer/app/src/main/assets/
+platforms/exoplayer/build/
+platforms/exoplayer/app/build/
+platforms/exoplayer/.gradle/

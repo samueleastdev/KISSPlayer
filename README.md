@@ -89,7 +89,7 @@ The [support list](platforms/SUPPORT.md) is long — every TV OS, operator box, 
 |---|---|---|
 | `mse` | nearly every smart TV, operator box, console and browser | [`harness/`](platforms/harness/) — ES5, runs on Chrome 38 |
 | `avplayer` | Apple TV, iPhone, iPad, Safari on macOS | [`appletv/`](platforms/appletv/) — Swift |
-| `exoplayer` | Android TV, Google TV, Fire TV, Android | planned |
+| `exoplayer` | Android TV, Google TV, Fire TV, Android | [`exoplayer/`](platforms/exoplayer/) — Java, Media3 |
 
 Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with MSE. They differ in *which* MSE bugs they have — which is what the harness is for — not in needing new code. Only two are genuine ports: **Roku** (BrightScript) and **Apple tvOS** (no WebKit at all).
 

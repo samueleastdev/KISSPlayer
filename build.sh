@@ -1054,6 +1054,95 @@ BRIDGE
     echo "  Logs:  adb -s $dev logcat -s KissPlayer"
 }
 
+# ---------------------------------------------------------------------------
+build_exoplayer() {
+    # The third stack. ExoPlayer parses DASH itself and decodes to its own
+    # surface, so nothing here touches the MSE loader, a WebView, or a CDM
+    # inside one - which is the point, because both Amazon devices fail
+    # inside Amazon's Chromium fork rather than in their hardware.
+    local out="$PLAT/exoplayer"
+    local jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    [ -d "$jdk" ] || jdk="${JAVA_HOME:-}"
+    [ -n "$jdk" ] && [ -d "$jdk" ] || {
+        echo -e "${RED}No JDK found.${NC}"
+        echo "  Expected Android Studio's bundled one, or JAVA_HOME set."
+        return 1
+    }
+    command -v gradle >/dev/null 2>&1 || {
+        echo -e "${RED}gradle is not on PATH.${NC} brew install gradle"
+        return 1
+    }
+
+    # This client needs only the OTNet key, not the whole harness. It is read
+    # from the same single source every other target uses, and the staged
+    # copy is gitignored because it carries a real one.
+    local assets="$out/app/src/main/assets"
+    mkdir -p "$assets"
+    if [ -f "$PLAT/harness/local-config.js" ]; then
+        python3 - "$PLAT/harness/local-config.js" "$assets/local-config.json" <<'PYEOF'
+import io, re, sys, json
+src = io.open(sys.argv[1], encoding='utf-8').read()
+def pick(name):
+    m = re.search(name + r"\s*:\s*'([^']*)'", src)
+    return m.group(1) if m else None
+json.dump({'apiKey': pick('apiKey'), 'baseUrl': pick('baseUrl') or 'https://otnet.io',
+           'contentId': pick('contentId')},
+          io.open(sys.argv[2], 'w', encoding='utf-8'), indent=2)
+PYEOF
+        echo -e "${DIM}  carried the OTNet key across from local-config.js (gitignored)${NC}"
+    else
+        echo '{ "apiKey": null }' > "$assets/local-config.json"
+        echo -e "${YELLOW}  no local-config.js, so there is no OTNet key to use.${NC}"
+    fi
+
+    # KISS_STREAM_URL bypasses the mint: point this client at any DASH url,
+    # which is how a device that freezes on both stacks gets told apart from
+    # one that only freezes on encrypted media.
+    python3 - "$out/app/src/main/res/values/strings.xml" "${KISS_STREAM_URL:-}" <<'PYEOF'
+import io, re, sys
+p, url = sys.argv[1], sys.argv[2]
+s = io.open(p, encoding='utf-8').read()
+s = re.sub(r'<string name="stream_url">[^<]*</string>',
+           '<string name="stream_url">%s</string>' % url, s)
+io.open(p, 'w', encoding='utf-8').write(s)
+PYEOF
+    [ -n "${KISS_STREAM_URL:-}" ] && echo -e "${DIM}  direct stream, no mint${NC}"
+
+    [ -n "${KISS_CONTENT_ID:-}" ] && {
+        sed -i '' "s|<string name=\"content_id\">[^<]*</string>|<string name=\"content_id\">$KISS_CONTENT_ID</string>|" \
+            "$out/app/src/main/res/values/strings.xml"
+        echo -e "${DIM}  content id ${KISS_CONTENT_ID}${NC}"
+    }
+
+    echo -e "${YELLOW}Building the APK...${NC}"
+    ( cd "$out" && JAVA_HOME="$jdk" gradle --quiet assembleDebug ) || {
+        echo -e "${RED}Gradle build failed.${NC}"; return 1; }
+
+    local apk="$out/app/build/outputs/apk/debug/app-debug.apk"
+    [ -f "$apk" ] || { echo -e "${RED}No APK produced.${NC}"; return 1; }
+    banner "ExoPlayer APK" "$apk"
+
+    $RUN || return 0
+
+    local dev="${KISS_ANDROID_DEVICE:-}"
+    [ -n "$dev" ] || dev=$(adb devices | awk '/\tdevice$/ {print $1; exit}')
+    [ -n "$dev" ] || {
+        echo -e "${RED}No Android device attached.${NC}"
+        echo "  adb connect <address>:5555, or set KISS_ANDROID_DEVICE."
+        return 1
+    }
+    # A sleeping television reports a zero-size window while still being the
+    # resumed activity, which reads as a decoder fault. Wake it first.
+    adb -s "$dev" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+    echo -e "${YELLOW}Installing on ${dev}...${NC}"
+    adb -s "$dev" install -r "$apk" >/dev/null 2>&1 || {
+        echo -e "${RED}Install failed.${NC}"; return 1; }
+    adb -s "$dev" shell am start -n com.kissplayer.exo/.MainActivity >/dev/null 2>&1 \
+        && echo -e "${GREEN}Launched on ${dev}.${NC}" \
+        || { echo -e "${RED}Launch failed.${NC}"; return 1; }
+    echo "  Logs:  adb -s $dev logcat -s KissExo"
+}
+
 build_serve() {
     local out="$BUILD/web"
     stage "$out" || return 1
@@ -1345,6 +1434,7 @@ case "$TARGET" in
     parity)         check_parity ;;
     conformance)    run_conformance ;;
     androidtv)  build_androidtv ;;
+    exoplayer)  build_exoplayer ;;
     serve)      build_serve ;;
     collect)    build_collect ;;
     streams)    build_streams ;;

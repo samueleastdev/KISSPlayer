@@ -76,6 +76,33 @@
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
         "stream.dash": "AVFoundation has no MPD parser. Verified: no WebKit.framework in the tvOS SDK either, so there is no web fallback."
       }
+    },
+    "exoplayer": {
+      "path": "platforms/exoplayer",
+      "language": "Java",
+      "implements": [
+        "source.otnet",
+        "drm.playback",
+        "stream.dash",
+        "demo.adEvents"
+      ],
+      "cannot": {
+        "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
+        "probe.report": "Not written yet. This client was built to answer one question - whether a native stack plays where a WebView does not - and emitting the full kiss-probe/2 report is the next piece of work, not a thing this cannot do.",
+        "probe.codecs": "Same: not written yet, rather than impossible.",
+        "probe.keySystems": "Same: not written yet, rather than impossible.",
+        "probe.conformance": "The conformance suite tests MSE behaviour. ExoPlayer owns its own buffering and never exposes a SourceBuffer, so there is nothing of that shape to conform to - the same reason avplayer cannot.",
+        "probe.sanitise": "No report to sanitise yet. The logging already follows the rule: no key, no session token, no licence url.",
+        "demo.layout": "No demo UI. It renders video and logs; the layout contract applies to a client a person drives, and this one is driven by adb.",
+        "demo.segmentedTimeline": "No UI.",
+        "demo.adBadge": "No UI.",
+        "demo.controls": "No UI. Playback is started by the activity and not by a viewer.",
+        "demo.rendition": "No UI. ExoPlayer selects the track itself, and reporting it needs the report above.",
+        "stream.hls": "Only the DASH module is wired. HLS is a one-line dependency away and untested, so it is not claimed.",
+        "text.discover": "Not wired. ExoPlayer exposes text tracks through its own TrackSelector and this client does not read them yet.",
+        "text.select": "Not wired.",
+        "text.render": "Not wired."
+      }
     }
   }
 }

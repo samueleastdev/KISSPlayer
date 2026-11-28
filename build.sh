@@ -562,14 +562,32 @@ build_appletv() {
     app=$(find "$out/build/Build/Products" -name "KissProbeTV.app" -maxdepth 3 2>/dev/null | head -1)
     [ -n "$app" ] || { echo -e "${RED}No .app produced.${NC}"; return 1; }
 
-    xcrun devicectl device install app --device "$dest" "$app" >/dev/null 2>&1 \
-        && xcrun devicectl device process launch --device "$dest" com.kissplayer.probe.tv >/dev/null 2>&1 \
-        && echo -e "${GREEN}Launched on the Apple TV.${NC}" \
-        || {
-            echo -e "${RED}Install or launch failed.${NC}"
-            echo "  The set may be asleep, or on a different network. Wake it and retry."
-            return 1
-        }
+    # Keep devicectl's own words. The guess below ("may be asleep") happens
+    # to be right for the commonest failure, and being right by luck is not
+    # the same as reporting: an install that fails for any other reason was
+    # being shown the same sentence with the real cause thrown away.
+    local dcl="$BUILD/devicectl.log"
+    mkdir -p "$BUILD"
+    if ! xcrun devicectl device install app --device "$dest" "$app" >"$dcl" 2>&1; then
+        echo -e "${RED}Install failed.${NC}"
+        sed 's/^/  /' "$dcl" | tail -12
+        return 1
+    fi
+    if ! xcrun devicectl device process launch --device "$dest" com.kissplayer.probe.tv >"$dcl" 2>&1; then
+        echo -e "${RED}Launch failed.${NC}"
+        if grep -q "System is asleep" "$dcl"; then
+            # tvOS refuses a foreground launch while asleep, and there is no
+            # way to wake it from here: no devicectl verb, and Wake on LAN is
+            # not it. Somebody has to press the remote.
+            echo "  The Apple TV is asleep, and tvOS forbids a foreground launch"
+            echo "  while it is. Nothing here can wake it - press a key on the"
+            echo "  Siri remote, then run this again. The app is already installed."
+        else
+            sed 's/^/  /' "$dcl" | tail -12
+        fi
+        return 1
+    fi
+    echo -e "${GREEN}Launched on the Apple TV.${NC}"
 
     if [ -n "${KISS_BEACON:-}" ]; then
         echo "  Beacon:  ${KISS_BEACON}"

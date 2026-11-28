@@ -74,10 +74,34 @@ this player works somewhere it does not.
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
 [~] Apple tvOS                AVPlayer. Clear HLS plays (first frame 2029ms).
-                              OTNet FairPlay not yet driven - the next target
+                              OTNet FairPlay is written and wired but has never
+                              been driven: the set sleeps and tvOS forbids a
+                              foreground launch while it does
 ```
 
 `*` PlayReady stops at the 2027 Samsung sets.
+
+### Serve a browser target on localhost, not the LAN address
+
+A browser gets no EME over `http://192.168.8.126:8080` — an insecure context,
+which is the structural limit above. **`http://localhost:8080` is a secure
+context**, so the same server, the same files and the same stream give Chrome
+a working Widevine CDM. That single change is the difference between "this
+platform cannot test DRM" and a tick.
+
+It costs the xlink ad test, which needs plain `http` to a non-local host, so a
+browser still cannot do both at once — it just gets to choose, which a
+television does not.
+
+**Autoplay is the other difference, and it is not a bug.** Chrome refuses
+`video.play()` without a user gesture, so `?play=` autostart loads the stream,
+decodes and paints the first frame, and stops there with `paused=true`. A
+scripted `click()` does not count; it takes a real one. Measured after a real
+click: `t=60.83 → 71.08 → 81.08 → 91.08 → 101.08`, exactly 10.00s per 10s,
+`ad break ended (preroll)` crossing cleanly, playing on into the content.
+
+So the autostart hook is for televisions. On a browser it is a loader, and
+somebody has to press Play.
 
 ## Operator platforms
 
@@ -112,7 +136,8 @@ this player works somewhere it does not.
 ## Browsers
 
 ```
-[ ] Chrome, Edge, Firefox     Windows, macOS, Linux, ChromeOS
+[x] Chrome on macOS           OTNet SSAI + Widevine plays. Chrome 158, 2026-11-28
+[ ] Edge, Firefox             same engine family for Edge; Firefox untested
 [ ] Safari on macOS           HLS and FairPlay
 ```
 

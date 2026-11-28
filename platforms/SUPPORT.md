@@ -448,11 +448,32 @@ thirty seconds. The difference between the two is that every OTNet ad period
 carries its own key, so the boundary is a new init segment *and* a new
 Widevine licence, and the set appears to re-key rather than re-buffer.
 
+**Tried and rejected: nudging the playhead at the boundary.** A seek is the
+usual way to flush a stuck decoder, so the player was made to move the
+playhead by one frame on leaving an ad break. It made things worse, and the
+heartbeat says exactly how: the clock stopped too.
+
+```
+beat t=79.25 moved=9.69s rs=4 paused=false buffered=48.0-141.0
+beat t=82.20 moved=2.95s rs=4 paused=false buffered=48.0-143.0
+beat t=82.20 moved=0.00s rs=4 paused=false buffered=48.0-143.0   <- and stayed
+```
+
+Stuck at 82.20 for the rest of the run, inside a buffered range, readyState 4,
+not paused, no error. The gap jumper cannot help because there is no hole —
+the data is right there and the decoder will not touch it. So **seeking after
+the key change is itself hazardous on this set**, which is worth knowing
+before anyone reaches for the same trick, and the code came out rather than
+staying in as a hopeful no-op. The LG played the same stream through the same
+boundary at the same moment without a blink.
+
 Next thing to try, and it is OTNet's own prescription: Shaka's
 `codecSwitchingStrategy: 'reload'`, which tears the MediaSource down at the
 boundary and seeks back, with their note that the smooth path "has known
-glitches on Tizen and LG webOS". That is now testable rather than
-hypothetical, because the camera can see whether it worked.
+glitches on Tizen and LG webOS". A fresh MediaSource means a fresh decoder,
+which is the one thing neither sequence mode nor a seek provides, and it is
+now testable rather than hypothetical because the camera can see whether it
+worked.
 
 One caveat worth the reader's time: the first period's group start must not be
 negative. `trueOffset` is `period.start` minus `presentationTimeOffset`, which

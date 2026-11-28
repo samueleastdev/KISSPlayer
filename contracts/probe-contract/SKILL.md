@@ -156,23 +156,13 @@ A third, for whoever writes the ExoPlayer probe: this LG's Widevine **refuses
 any configuration with `persistentState: 'not-allowed'`**. A prober that asks
 that way concludes the device supports nothing at all.
 
-#### Identify init data by its key ids, not by its bytes
-
-A fourth, and the most expensive one here. A stitched stream can carry the
-**same** `default_KID` in every period and still ship `pssh` blobs that are
-not byte-identical — measured on the OTNet stitch, 632 bytes in the preroll
-against 649 in the content, one key id across all seven periods.
-
-A client that identifies init data by hashing its bytes therefore opens a
-second `MediaKeySession` and fetches a second licence for a key it already
-holds. On an LG that is waste. On a 2017 Samsung the picture froze for 31
-seconds at every ad boundary while the clock, `readyState`, buffer and error
-state all stayed perfectly healthy, so nothing in the report showed it.
-
-Parse the key ids out of the `pssh` — v1 lists them explicitly, Widevine v0
-keeps them in protobuf field 2 — and dedupe on those, falling back to a byte
-digest only when none can be read, so genuine key rotation still gets a
-session per key.
+A fourth is not a probing fact at all and lives where the files it governs
+are listed: a stitched stream can repeat one key id across every period while
+shipping `pssh` blobs that differ byte for byte, so a client that identifies
+init data by hashing it re-keys the CDM for a key it already holds. It froze a
+2017 Samsung for 31 seconds and **no field in the report showed it** — which
+is the part that belongs here. The rule itself is in
+[playback-negotiation](../playback-negotiation/SKILL.md).
 
 #### `supported` means a CDM was created, not that access resolved
 
@@ -208,6 +198,37 @@ report of a Fire TV Stick HD (2026) WebView answering
 resolution claims from `decodingInfo()`.** `capabilities` is a record of what
 the device said; `streamProbes` is the record of what it did, and only the
 second one settles an argument.
+
+### A clean report does not mean a watchable picture
+
+**On any engine older than Chrome 83 this harness cannot see a frozen
+picture, and nothing in the report says so.** Read every report from an old
+television with that in mind.
+
+`requestVideoFrameCallback` — the only API that counts frames actually
+*presented* — is Chrome 83 and later. A 2017 Samsung is Chromium 47 and a
+2016 LG is 53, so on both of them every instrument available to JavaScript
+measures the clock and the buffer instead:
+
+| What a probe can read | What it said during a measured 31-second freeze |
+|---|---|
+| `currentTime` | advancing at exactly 1.00x |
+| `readyState` | 4 |
+| `paused` / `error` | `false` / none |
+| `buffered` | 60s ahead, sliding normally |
+| `getVideoPlaybackQuality().totalVideoFrames` | **0 forever on Tizen 3.0**; on the LG it runs *ahead* of the clock, so it stops rising during healthy playback |
+
+Every one of those is a green light through half a minute of still picture.
+Three diagnoses were made and retracted on 2026-11-28 before a camera and
+`ffmpeg freezedetect` on a crop of the screen settled it, calibrated first
+against a static menu so the threshold was known to flag a freeze and known
+not to trip on sensor noise.
+
+So: `streamProbes[].played` means the clock moved, not that anybody saw
+anything. Do not promote a device on the strength of a clean report from an
+old engine without looking at the screen, and do not build a stall detector
+on decoded frames — that counter measures decoding, which legitimately runs
+ahead of playback.
 
 ### `streamProbes[]` — the genuinely comparable part
 

@@ -99,6 +99,42 @@ concludes the television supports **no key systems at all**.
 So the probe is for *recording what the device claims*, which is a finding.
 It is not for *deciding what to send*, which is what this contract governs.
 
+## Identify init data by its key ids, not by its bytes
+
+A stitched stream can carry the
+**same** `default_KID` in every period and still ship `pssh` blobs that are
+not byte-identical — measured on the OTNet stitch, 632 bytes in the preroll
+against 649 in the content, one key id across all seven periods.
+
+A client that identifies init data by hashing its bytes therefore opens a
+second `MediaKeySession` and fetches a second licence for a key it already
+holds. On an LG that is waste. On a 2017 Samsung the picture froze for 31
+seconds at every ad boundary while the clock, `readyState`, buffer and error
+state all stayed perfectly healthy, so nothing in the report showed it.
+
+Parse the key ids out of the `pssh` — v1 lists them explicitly, Widevine v0
+keeps them in protobuf field 2 — and dedupe on those, falling back to a byte
+digest only when none can be read, so genuine key rotation still gets a
+session per key.
+
+Both clients do this today, and until now by coincidence rather than by
+agreement — which is exactly the drift this folder exists to stop:
+
+| Client | Identifies a key request by |
+|---|---|
+| `mse` | the key ids parsed out of the `pssh`, in `drm-min.js` |
+| `avplayer` | the `skd://<content-id>` identifier on the `AVContentKeyRequest`, in `FairPlay.swift` |
+
+The Apple client got there first and for free: `AVContentKeySession` hands it
+an identifier, not a blob, so there was never a blob to hash. The web client
+had to be taught. A port that reaches for "have I seen these bytes before?"
+is reintroducing the bug.
+
+Gated by `drm.keyIdentity` in
+[client-parity](../client-parity/parity.json), so a client that drops it
+fails `./build.sh parity`. What that cannot check is *how* a client decides —
+only that it claims to.
+
 ## Where this is decided today
 
 | Client | Decides in | Status |

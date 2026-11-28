@@ -67,6 +67,21 @@ before writing any:
   natural logarithm — defining `sub log()` gives a runtime `Type Mismatch`
   pointing at the call site. Hence `playPos` and `say()`.
 
+## Declare `rsg_version`, or the scene is a 2014 scene
+
+```
+rsg_version=1.3
+```
+
+Leave it out and a Roku assumes **1.0** and holds the channel to behaviour
+from 2014. It is the first thing to suspect when a scene renders black on a
+device that is otherwise healthy, and it is invisible: nothing in the debug
+console mentions it. The manifest here was missing it on the first run, and
+Audibase's shipped Roku channel is where the fix came from.
+
+Worth pairing with `splash_min_time`, so a channel that is slow to draw its
+first frame still shows something rather than looking like it never started.
+
 ## Getting out of a channel, and getting it off the box
 
 A channel with no `onKeyEvent` lets the `Video` node swallow Back, and a

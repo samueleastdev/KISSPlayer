@@ -148,12 +148,40 @@ other half: the conformance suite checks the `mse` implementation, parity
 checks that no client silently drops the capability. A port in another
 language must reproduce the eight cases.
 
+## A framework's defaults are not a design
+
+Five playback decisions were wrong in the Apple client at once, and every one
+of them was wrong by *omission* — the code never said anything, so AVFoundation
+chose. Measured on an iPhone 15 Pro Max, 2026-11-29, against the OTNet stitch;
+OTNet's own iOS client had all five right already, which is how long they can
+sit undetected.
+
+| Decision | The default, and what it costs | What a client must do |
+|---|---|---|
+| **Seek tolerance** | `seek(to:)` alone is the *approximate* variant. While a server-stitched timeline was being rewritten at an ad splice, "convenient" resolved to `0.0s` and the seek returned `finished=true` having restarted the programme | Seek with `toleranceBefore: .zero, toleranceAfter: .zero` |
+| **Audio session** | Unset means `.soloAmbient` on iOS: obeys the Ring/Silent switch, surrenders audio to any other app and never takes it back. tvOS has neither, so this is invisible until a phone runs the same code | `.playback` / `.moviePlayback`, activated before playback |
+| **Media selection** | `appliesMediaSelectionCriteriaAutomatically` defaults true, so selection re-runs from system preferences whenever an item loads. This stitch changes init segment at every splice (7 `EXT-X-MAP`, 2 distinct), so it re-ran mid-programme: audio played through the preroll and was silent for the rest | Set it `false`; let the manifest's `DEFAULT` rendition stand |
+| **Subtitle track** | AVFoundation auto-picks a legible track from system language preferences, so a stream opens with subtitles nobody chose | Deselect the legible group on load; select only on request |
+| **Key request options** | Pinning `AVContentKeyRequestProtocolVersionsKey: [1]` is the legacy FairPlay handshake | Pass `nil` unless there is a measured reason not to |
+
+The generalisation, which is the part that ports: **a playback framework's
+defaults are tuned for a single-asset video file, and server-stitched
+multi-period content is not that.** Every default above is reasonable for a
+plain MP4 and wrong across a discontinuity. Before trusting a default on any
+stack, ask what it does when the timeline is rewritten underneath it.
+
+The corollary for where code lives: none of these are app decisions, so none
+of them belong in an app. They live in `src/<stack>/` — for Apple that is
+`src/apple/KissPlayerKit/KissPlayer.swift` — and an app embeds the player.
+Five clients each learning this separately is the drift this directory exists
+to stop.
+
 ## Where this is decided today
 
 | Client | Decides in | Status |
 |---|---|---|
 | `mse` | `platforms/harness/otnet.js` → `preferredProtocol()` | sends a platform hint, reads the answer back |
-| `avplayer` | `platforms/appletv/KissProbeTV/OTNet.swift` | sends a platform hint, reads the answer back |
+| `avplayer` | `platforms/apple/Shared/OTNet.swift` | sends a platform hint, reads the answer back |
 
 Both send a hint rather than a capability declaration, because neither can
 build a declaration it trusts: the MSE probe is the one that reports

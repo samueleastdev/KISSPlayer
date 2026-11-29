@@ -20,7 +20,10 @@
     "text.discover": "Discover text tracks and their languages",
     "text.select": "Let the viewer choose a language, or off",
     "text.render": "Render cues at the times given, unshifted",
-    "demo.rendition": "Show which rendition is playing"
+    "demo.rendition": "Show which rendition is playing",
+    "playback.exactSeek": "Seek with zero tolerance. The approximate variant lets the framework land where it likes, and across a timeline being rewritten at an ad splice that was measured resolving to 0.0s while reporting success",
+    "playback.audioSession": "Declare the platform's audio session for video before playing. iOS defaults to .soloAmbient, which the Ring/Silent switch mutes and other apps take away",
+    "playback.stableSelection": "Audio and subtitle selection survives a discontinuity. A framework that re-runs automatic selection per item loses the audio rendition at the first ad splice of a stitched stream"
   },
   "clients": {
     "mse": {
@@ -47,11 +50,14 @@
         "demo.rendition"
       ],
       "cannot": {
-        "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement."
+        "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
+        "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
+        "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
+        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission"
       }
     },
     "avplayer": {
-      "path": "platforms/appletv",
+      "path": "platforms/apple",
       "language": "Swift",
       "implements": [
         "probe.report",
@@ -70,7 +76,10 @@
         "text.discover",
         "text.select",
         "text.render",
-        "demo.rendition"
+        "demo.rendition",
+        "playback.exactSeek",
+        "playback.audioSession",
+        "playback.stableSelection"
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
@@ -101,7 +110,10 @@
         "stream.hls": "Only the DASH module is wired. HLS is a one-line dependency away and untested, so it is not claimed.",
         "text.discover": "Not wired. ExoPlayer exposes text tracks through its own TrackSelector and this client does not read them yet.",
         "text.select": "Not wired.",
-        "text.render": "Not wired."
+        "text.render": "Not wired.",
+        "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
+        "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
+        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission"
       }
     }
   }

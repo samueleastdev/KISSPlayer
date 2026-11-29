@@ -24,8 +24,8 @@ One layout. One catalogue. Every platform.
 
 | Platform | Demo | Status |
 |---|---|---|
-| `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | built |
-| `avplayer` | [`platforms/apple/`](../../platforms/apple/) | built |
+| `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | one screen; no list/player split, no thumbnails, no chapters |
+| `avplayer` | player [`src/apple/KissPlayerKit/KissPlayerView.swift`](../../src/apple/KissPlayerKit/KissPlayerView.swift), list [`platforms/apple/Shared/MediaLibraryView.swift`](../../platforms/apple/Shared/MediaLibraryView.swift) | built |
 | `exoplayer` | — | planned |
 
 ## One catalogue
@@ -63,7 +63,33 @@ catalogue. That was wrong: it re-derived, in a config file, a decision the
 server already makes from strictly more information. See
 [playback-negotiation](../playback-negotiation/SKILL.md).
 
-## The layout
+## Two surfaces: a list, and a player
+
+A demo is **a list of what you can watch, and a full-screen player you get
+to by picking one.** Not a single screen with the catalogue at the bottom
+under the instrumentation — that was the first shape here and it had the
+priorities backwards: choosing what to watch is the first thing anyone does.
+
+| Surface | Holds |
+|---|---|
+| **The list** | every item this stack can play, catalogue order, OTNet first. Title, what it is for, what it showcases |
+| **The player** | full-bleed video, the segmented timeline, the ad badge, scrub thumbnails, subtitles, chapters |
+
+Two rules about that split, both learned by getting them wrong:
+
+- **Nothing plays until something is picked.** A demo that autostarts the
+  first item means audio from a stream nobody chose, behind a list, with no
+  player on screen to pause it. Harness flags for unattended device runs are
+  the one exception.
+- **Closing the player stops playback.** Otherwise it keeps playing behind
+  the list.
+
+The player is the thing an end project embeds, so it lives in
+`src/<stack>/`, not in the demo app. The app supplies the catalogue and the
+content source; it does not implement playback or draw a second timeline of
+its own.
+
+## The player layout
 
 Five things, in this order down the screen:
 
@@ -79,13 +105,19 @@ Five things, in this order down the screen:
 │ ▓▓▓▓▓▓░░ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓ ░░░░ ▓▓▓▓      │   segmented timeline
 │ 1:18                                   9:02 │
 ├─────────────────────────────────────────────┤
-│ [Pause] [« 10s] [10s »] [Subtitles] [Stop]  │   controls
-├─────────────────────────────────────────────┤
-│ 640×360 · 567 kbps · 6 subtitle tracks      │   what is playing
-├─────────────────────────────────────────────┤
-│ item · item · item                          │   the catalogue
+│ [Pause] [« 10s] [10s »] [Subtitles] [Chaps] │   controls
 └─────────────────────────────────────────────┘
 ```
+
+While scrubbing, the frame for the position under the finger sits above the
+bar — see [thumbnail-scrubbing](../thumbnail-scrubbing/SKILL.md), and note
+that a BIF is indexed by SOURCE time while the bar reads stitched.
+
+Chapter marks sit on the bar and in a list that seeks to them. Chapter times
+are **source** time too, so they convert the opposite way to the playhead.
+Read them from wherever the stream actually carries them and show none when
+it carries none; marks derived from the ad breaks and labelled "chapters"
+are invented data.
 
 ### The timeline is segmented, not a bar with markers on it
 

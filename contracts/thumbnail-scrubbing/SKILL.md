@@ -88,7 +88,7 @@ exactly this reason, and that is where the rule comes from.
 
 ## Enforcement
 
-**The arithmetic is gated. The rendering is not, because nothing renders yet.**
+**The arithmetic is gated, in both directions. The rendering is not.**
 
 ```sh
 ./build.sh conformance
@@ -104,8 +104,30 @@ whole point of keeping the conversion in its own module with no knowledge of
 BIFs or seek bars: the risky part is a pure function, so it can be checked
 rather than trusted.
 
+**`sourceToStitched` is gated by round trip, not by its own fixtures.**
+Outside a break the two conversions are inverses, so every probe with a
+source answer also asserts that converting back lands where it started. That
+direction had no coverage at all until chapter marks needed it — and the
+Swift port was missing the function entirely while the JavaScript reference
+had it, which is exactly the silent drift this directory exists to catch.
+
+### Which direction, and when
+
+| | Arrives in | Needs |
+|---|---|---|
+| BIF frame | source time | `stitchedToSource` before lookup |
+| Chapter mark | source time | `sourceToStitched` before drawing |
+| Subtitle cue | **already stitched** | nothing — see [subtitles](../subtitles/SKILL.md) |
+
+Three kinds of sidecar, two of them converted and one of them not. Getting
+any of the three wrong fails by an amount that grows through the programme.
+
 What is **not** checked: that a client actually calls it, that the frame
-fetched is the right one, or that nothing is drawn over an ad. Those arrive
-with `demo.thumbnails` in
-[client-parity](../client-parity/parity.json), at the point someone decides
-to build it.
+fetched is the right one, or that nothing is drawn over an ad.
+
+`avplayer` builds it now. The conversion is inside the only lookup
+`ThumbnailIndex` exposes — it takes stitched time and converts internally,
+and there is no index-by-seconds entry point to forget. That is the rule
+made structural rather than documentary, and it is worth copying: OTNet's
+own BIF reader indexes by raw seconds and relies on every caller converting
+first, which holds until one does not.

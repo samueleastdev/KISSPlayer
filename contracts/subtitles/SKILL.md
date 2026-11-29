@@ -126,17 +126,39 @@ the viewer's choice is lost each time.
 | Stack | Discovery | Selection | Rendering |
 |---|---|---|---|
 | `mse` | text `AdaptationSet`s from the MPD | own UI | fetch VTT, parse, `addTextTrack` + `VTTCue` at the times given |
-| `avplayer` | `AVMediaSelectionGroup` for `.legible` | `select(_:in:)` | AVPlayer renders it |
+| `avplayer` | parse the master's `EXT-X-MEDIA:TYPE=SUBTITLES` | own UI | fetch VTT, parse, paint the cue over the video |
 | `exoplayer` | `TrackGroup` of `C.TRACK_TYPE_TEXT` | `TrackSelectionOverride` | ExoPlayer renders it |
 
-Only the `mse` stack parses VTT itself, because only it has no text pipeline.
-That is also the only stack that can get the timing rule wrong.
+## The native pipeline is not usable on a stitched stream
+
+`avplayer` used to be the easy row in that table: hand AVFoundation the
+legible group and let it render. **It does not survive SSAI.** AVPlayer
+re-anchors cue times when a track is *enabled*, so cues on a server-stitched
+stream come up progressively later at every ad boundary — correct at the
+start of a programme, visibly wrong near the end. Confirmed on device by
+OTNet's own iOS client, which bypasses the pipeline for this reason, and the
+same bug exists in WebKit.
+
+So two of the three stacks now parse VTT themselves, and the Apple rule is:
+
+- **Deselect the legible group on load.** AVFoundation otherwise auto-picks a
+  track from the system's language preferences, so a stream opens with
+  subtitles nobody chose, in a language nobody chose, drifting.
+- **Fetch and parse the VTT**, and paint the active cue yourself.
+
+`exoplayer` is untested against this and may have the same problem. It is
+marked unaudited in [client-parity](../client-parity/parity.json) rather than
+assumed fine.
 
 ## Enforcement
 
 **Nothing here is gated.** `./build.sh parity` checks that each client claims
 the `text.*` capabilities, which catches a client silently dropping subtitle
 support — it does not check that the cues land at the right time.
+
+What makes that gap sharper now: on `mse` and `avplayer` the drift came from
+a *framework* re-timing cues, not from arithmetic a test could inspect. A
+fixture is the only thing that would have caught either.
 
 The gate worth building is a fixture: a stitched manifest with a known cue at
 a known stitched time, and an assertion in each client that the cue fires

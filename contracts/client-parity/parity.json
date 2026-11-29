@@ -23,7 +23,12 @@
     "demo.rendition": "Show which rendition is playing",
     "playback.exactSeek": "Seek with zero tolerance. The approximate variant lets the framework land where it likes, and across a timeline being rewritten at an ad splice that was measured resolving to 0.0s while reporting success",
     "playback.audioSession": "Declare the platform's audio session for video before playing. iOS defaults to .soloAmbient, which the Ring/Silent switch mutes and other apps take away",
-    "playback.stableSelection": "Audio and subtitle selection survives a discontinuity. A framework that re-runs automatic selection per item loses the audio rendition at the first ad splice of a stitched stream"
+    "playback.stableSelection": "Audio and subtitle selection survives a discontinuity. A framework that re-runs automatic selection per item loses the audio rendition at the first ad splice of a stitched stream",
+    "demo.list": "A list of what this stack can play, catalogue order, OTNet first, and nothing plays until something is picked",
+    "demo.fullScreenPlayer": "A full-screen player the demo opens into, and the thing an end project would embed",
+    "demo.thumbnails": "Scrub thumbnails from the BIF, indexed by SOURCE time, showing nothing inside an ad break",
+    "demo.chapters": "Chapter marks from wherever the stream carries them, converted from source time, and none shown when it carries none",
+    "text.ownPipeline": "Parse and paint cues rather than using the framework's text pipeline, which re-anchors cue times across an SSAI splice"
   },
   "clients": {
     "mse": {
@@ -53,7 +58,12 @@
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
-        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission"
+        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
+        "demo.list": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.fullScreenPlayer": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.thumbnails": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.chapters": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "text.ownPipeline": "Not built on this stack yet; avplayer has it and demo-layout asks for it"
       }
     },
     "avplayer": {
@@ -79,7 +89,12 @@
         "demo.rendition",
         "playback.exactSeek",
         "playback.audioSession",
-        "playback.stableSelection"
+        "playback.stableSelection",
+        "demo.list",
+        "demo.fullScreenPlayer",
+        "demo.thumbnails",
+        "demo.chapters",
+        "text.ownPipeline"
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
@@ -113,7 +128,12 @@
         "text.render": "Not wired.",
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
-        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission"
+        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
+        "demo.list": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.fullScreenPlayer": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.thumbnails": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "demo.chapters": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
+        "text.ownPipeline": "Not built on this stack yet; avplayer has it and demo-layout asks for it"
       }
     }
   }

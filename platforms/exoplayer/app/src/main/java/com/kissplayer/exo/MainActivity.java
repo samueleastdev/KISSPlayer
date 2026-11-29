@@ -58,7 +58,12 @@ public class MainActivity extends Activity {
         // get to by picking one. contracts/demo-layout. Only one is up at a
         // time, and nothing plays until something is chosen.
         view = new PlayerView(this);
-        view.setUseController(false);
+        // Controls. The probe never had any -- it rendered video and logged,
+        // which is enough to measure a device and not enough to judge one.
+        // contracts/demo-layout asks every client for play/pause and seek,
+        // and on a television the D-pad drives ExoPlayer's own controller.
+        view.setUseController(true);
+        view.setControllerShowTimeoutMs(3500);
 
         list = new ListView(this);
         list.setBackgroundColor(0xFF101418);

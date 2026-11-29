@@ -95,7 +95,8 @@ Environment (none committed — all of these are machine- or house-specific):
   KISS_APPLE_TEAM     Apple Team ID for signing. Defaults to appleTeam in
                       platforms/apple/local-config.json, which is gitignored
                       because it is an account identifier, not project config.
-  KISS_ADB_DEVICE     adb device for androidtv/firetv.
+  KISS_ADB_DEVICE     adb device for any Android target. --device overrides it,
+                      and with several attached it is worth passing explicitly.
 
 Why plain http, not https: the DASH ad-period test stream
 (dash-vod-multiperiod-ads) resolves its middle period over http://. Served
@@ -1093,13 +1094,13 @@ BRIDGE
 
     $RUN || return 0
 
-    local dev="${KISS_ANDROID_DEVICE:-}"
+    local dev="${ADB_DEVICE:-${KISS_ANDROID_DEVICE:-${KISS_ADB_DEVICE:-}}}"
     if [ -z "$dev" ]; then
         dev=$(adb devices | awk '/\tdevice$/ {print $1; exit}')
     fi
     [ -n "$dev" ] || {
         echo -e "${RED}No Android device attached.${NC}"
-        echo "  adb connect <address>:5555, or set KISS_ANDROID_DEVICE."
+        echo "  adb connect <address>:5555, or pass --device=<addr>:5555."
         return 1
     }
     echo -e "${YELLOW}Installing on ${dev}...${NC}"
@@ -1179,13 +1180,16 @@ PYEOF
 
     $RUN || return 0
 
-    local dev="${KISS_ANDROID_DEVICE:-}"
+    local dev="${ADB_DEVICE:-${KISS_ANDROID_DEVICE:-${KISS_ADB_DEVICE:-}}}"
     [ -n "$dev" ] || dev=$(adb devices | awk '/\tdevice$/ {print $1; exit}')
     [ -n "$dev" ] || {
         echo -e "${RED}No Android device attached.${NC}"
-        echo "  adb connect <address>:5555, or set KISS_ANDROID_DEVICE."
+        echo "  adb connect <address>:5555, or pass --device=<addr>:5555."
         return 1
     }
+    # Say which, every time. With three boxes on the bench, "it installed"
+    # and "it installed where you meant" are different statements.
+    echo -e "${DIM}  device: $dev${NC}"
     # A sleeping television reports a zero-size window while still being the
     # resumed activity, which reads as a decoder fault. Wake it first.
     adb -s "$dev" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1

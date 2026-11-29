@@ -71,9 +71,9 @@ this player works somewhere it does not.
 [x] Android TV and Google TV  OTNet SSAI + Widevine plays. Nokia Streaming
                               Box 8000, Android 14, via the WebView wrapper
                               in platforms/androidtv. 2026-11-28
-[~] Amazon Fire TV            Fire OS 11, AFTMA08C15. Fails on BOTH stacks,
-                              clear and encrypted alike. Not the WebView and
-                              not DRM - this one box plays nothing
+[x] Amazon Fire TV            OTNet SSAI + Widevine plays, on exoplayer.
+                              Fire OS 11, AFTMA08C15, 2026-11-29. Still
+                              nothing through the WebView - see below
 [~] Amazon Fire TV Vega       Kepler WebView. Clear DASH plays; createMediaKeys
                               refuses every key system, so no DRM at all
 [x] Apple tvOS                OTNet SSAI + FairPlay plays. Apple TV 4K, 2026-11-28
@@ -186,7 +186,8 @@ cannot play encrypted anything" on the Fire TV.
 
 ```
 [ ] Roku Express, Streaming Stick, Ultra
-[~] Fire TV Stick, Fire TV Cube   AFTMA08C15: nothing plays, either stack
+[x] Fire TV Stick, Fire TV Cube   AFTMA08C15: plays on exoplayer, 2026-11-29.
+                                  The mse WebView path still plays nothing
 [ ] Chromecast with Google TV
 [ ] Nvidia Shield
 [x] Apple TV HD and 4K        AppleTV14,1. OTNet SSAI + FairPlay plays
@@ -294,7 +295,30 @@ whether a device plays a studio title. An emulator is fine for the report
 plumbing and not for the verdict — the same rule that keeps the iOS row at
 `[~]` behind a simulator.
 
-### The Fire TV plays nothing, on either stack — and I blamed the wrong thing twice
+### The Fire TV plays, on exoplayer — measured 2026-11-29
+
+The heading below is kept because the investigation under it is sound and
+the WebView half still stands. What changed is the conclusion in its title.
+
+Measured on `AFTMA08C15`, Fire OS 11, through the native Media3 client:
+
+```
+status: KISSPlayer Demo Video — 4 ad break(s), encrypted
+play: DRM requesting widevine
+play: state READY   ready, duration 978s   isPlaying true
+beat t=7.76 → 17.77 → 27.77 → 37.77     (10.01s per 10s)
+```
+
+Report: [`reports/20261129-105438-androidtv-Android_11_(SDK_30)-AFTMA08C15.json`](reports/20261129-105438-androidtv-Android_11_\(SDK\ 30\)-AFTMA08C15.json).
+Photographed off the set: the preroll playing, full screen.
+
+So "this one box plays nothing" was too broad. It plays nothing **in
+Amazon's Chromium fork**, which is what every earlier attempt went through,
+and the native stack on the same hardware plays the hardest title in the
+catalogue. That is the distinction the three-stack table exists to make,
+and it took having the third stack to see it.
+
+### The Fire TV plays nothing through the WebView — and I blamed the wrong thing twice
 
 Fire OS 11, `AFTMA08C15`. Four runs, two completely independent stacks:
 

@@ -114,7 +114,8 @@
         "stream.dash",
         "demo.adEvents",
         "demo.list",
-        "demo.fullScreenPlayer"
+        "demo.fullScreenPlayer",
+        "demo.controls"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
@@ -122,7 +123,6 @@
         "demo.layout": "No demo UI. It renders video and logs; the layout contract applies to a client a person drives, and this one is driven by adb.",
         "demo.segmentedTimeline": "No UI.",
         "demo.adBadge": "No UI.",
-        "demo.controls": "No UI. Playback is started by the activity and not by a viewer.",
         "demo.rendition": "No UI. ExoPlayer selects the track itself, and reporting it needs the report above.",
         "stream.hls": "Only the DASH module is wired. HLS is a one-line dependency away and untested, so it is not claimed.",
         "text.discover": "Not wired. ExoPlayer exposes text tracks through its own TrackSelector and this client does not read them yet.",

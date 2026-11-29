@@ -50,17 +50,25 @@ public final class OTNet {
         public final String protocol;
         public final boolean encrypted;
         public final List<AdBreak> adBreaks;
+        /** Sidecars, both keyed by SOURCE time: the BIF is scrub thumbnails,
+         *  the metadata holds sections[].items[], which are the chapters.
+         *  contracts/thumbnail-scrubbing says which converts which way. */
+        public final String bifUrl;
+        public final String metadataUrl;
         /** Gates the licence exchange. Never logged, never reported. */
         final String sessionToken;
         final String base;
 
         Session(String title, String url, String protocol, boolean encrypted,
-                List<AdBreak> adBreaks, String sessionToken, String base) {
+                List<AdBreak> adBreaks, String bifUrl, String metadataUrl,
+                String sessionToken, String base) {
             this.title = title;
             this.url = url;
             this.protocol = protocol;
             this.encrypted = encrypted;
             this.adBreaks = adBreaks;
+            this.bifUrl = bifUrl;
+            this.metadataUrl = metadataUrl;
             this.sessionToken = sessionToken;
             this.base = base;
         }
@@ -113,7 +121,7 @@ public final class OTNet {
      *  playback on a device that fails at both. */
     public static Session direct(String url) {
         return new Session(null, url, "dash", false,
-                new ArrayList<AdBreak>(), null, DEFAULT_BASE);
+                new ArrayList<AdBreak>(), null, null, null, DEFAULT_BASE);
     }
 
     /** Mints a session. Blocking — call it off the main thread. */
@@ -173,6 +181,8 @@ public final class OTNet {
             }
         }
 
+        JSONObject res = pb.optJSONObject("resources");
+
         return new Session(
                 doc.optString("title", null),
                 url,
@@ -180,6 +190,9 @@ public final class OTNet {
                 pb.optString("protocol", protocol),
                 pb.opt("drm") != null && !pb.isNull("drm"),
                 breaks,
+                // resources sits inside playback, not at the document root.
+                res == null ? null : res.optString("bif", null),
+                res == null ? null : res.optString("metadata", null),
                 pb.optString("sessionToken", doc.optString("sessionToken", null)),
                 base);
     }

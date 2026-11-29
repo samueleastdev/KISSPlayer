@@ -34,7 +34,10 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.ui.PlayerView;
 
+import com.kissplayer.player.KissControlsView;
 import com.kissplayer.player.KissPlayer;
+import com.kissplayer.player.ThumbnailIndex;
+import com.kissplayer.player.TimeBase;
 
 @OptIn(markerClass = UnstableApi.class)
 public class MainActivity extends Activity {
@@ -44,9 +47,13 @@ public class MainActivity extends Activity {
     private KissPlayer kiss;
     private PlayerView view;
     private ListView list;
+    private KissControlsView controls;
+    private ThumbnailIndex thumbs;
+    private java.util.List<TimeBase.Break> breaks = new java.util.ArrayList<>();
     private FrameLayout root;
     private java.util.List<Catalogue.Item> items = new java.util.ArrayList<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable progress;
 
     private static void log(String s) { Log.i(TAG, s); }
 
@@ -62,9 +69,11 @@ public class MainActivity extends Activity {
         // which is enough to measure a device and not enough to judge one.
         // contracts/demo-layout asks every client for play/pause and seek,
         // and on a television the D-pad drives ExoPlayer's own controller.
-        view.setUseController(true);
-        view.setControllerShowTimeoutMs(3500);
-        insetForOverscan(view);
+        // Our own controls, not ExoPlayer's. The default one gives a plain
+        // bar and a speed menu; contracts/demo-layout asks for one block per
+        // period, an ad badge and a scrub frame.
+        view.setUseController(false);
+        controls = new KissControlsView(this);
 
         list = new ListView(this);
         list.setBackgroundColor(0xFF101418);
@@ -74,6 +83,8 @@ public class MainActivity extends Activity {
         root.addView(list, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(controls, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -177,6 +188,44 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** Drive the controls off the player's clock. */
+    private void startProgress() {
+        if (progress != null) ui.removeCallbacks(progress);
+        progress = new Runnable() {
+            @Override public void run() {
+                if (kiss != null && kiss.player() != null) {
+                    controls.setProgress(kiss.player().getCurrentPosition() / 1000.0,
+                            Math.max(0, kiss.player().getDuration()) / 1000.0,
+                            kiss.player().isPlaying());
+                }
+                ui.postDelayed(this, 250);
+            }
+        };
+        ui.post(progress);
+    }
+
+    /** Scrub thumbnails and chapters. Both optional; a title with neither
+     *  plays exactly as before. */
+    private void loadSidecars(OTNet.Session s) {
+        if (s.bifUrl != null) {
+            new Thread(() -> {
+                ThumbnailIndex idx = ThumbnailIndex.load(s.bifUrl);
+                if (idx == null) return;
+                thumbs = idx;
+                log("thumbnails: " + idx.count + " frame(s), " + idx.interval + "s apart");
+            }).start();
+        }
+        if (s.metadataUrl != null) {
+            new Thread(() -> {
+                java.util.List<KissControlsView.Chapter> cs =
+                        Chapters.load(s.metadataUrl, breaks);
+                if (cs.isEmpty()) return;
+                ui.post(() -> controls.setChapters(cs));
+                log(cs.size() + " chapter(s) from the sidecar, source times converted");
+            }).start();
+        }
+    }
+
     private void showLibrary() {
         list.setVisibility(android.view.View.VISIBLE);
         view.setVisibility(android.view.View.GONE);
@@ -230,9 +279,17 @@ public class MainActivity extends Activity {
         // Playback is the player's. This activity supplies a URL and a
         // licence endpoint and renders the surface; it does not build a
         // MediaSource or decide how a stitch is keyed.
+        breaks = new java.util.ArrayList<>();
+        for (OTNet.AdBreak b : s.adBreaks) breaks.add(new TimeBase.Break(b.startTime, b.duration));
+        controls.setTitle(s.title == null ? "OTNet" : s.title,
+                (s.encrypted ? "DRM" : "clear") + "  ·  " + s.adBreaks.size() + " ad breaks");
+        controls.setBreaks(breaks);
+
         kiss = new KissPlayer(this, MainActivity::log);
         kiss.load(s.url, licence);
         view.setPlayer(kiss.player());
+        startProgress();
+        loadSidecars(s);
     }
 
     @Override

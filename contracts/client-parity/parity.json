@@ -115,14 +115,16 @@
         "demo.adEvents",
         "demo.list",
         "demo.fullScreenPlayer",
-        "demo.controls"
+        "demo.controls",
+        "demo.layout",
+        "demo.segmentedTimeline",
+        "demo.adBadge",
+        "demo.thumbnails",
+        "demo.chapters"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
         "probe.conformance": "The conformance suite tests MSE behaviour. ExoPlayer owns its own buffering and never exposes a SourceBuffer, so there is nothing of that shape to conform to - the same reason avplayer cannot.",
-        "demo.layout": "No demo UI. It renders video and logs; the layout contract applies to a client a person drives, and this one is driven by adb.",
-        "demo.segmentedTimeline": "No UI.",
-        "demo.adBadge": "No UI.",
         "demo.rendition": "No UI. ExoPlayer selects the track itself, and reporting it needs the report above.",
         "stream.hls": "Only the DASH module is wired. HLS is a one-line dependency away and untested, so it is not claimed.",
         "text.discover": "Not wired. ExoPlayer exposes text tracks through its own TrackSelector and this client does not read them yet.",
@@ -131,8 +133,6 @@
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
-        "demo.thumbnails": "No BIF reader on this stack yet",
-        "demo.chapters": "No sidecar reader on this stack yet",
         "text.ownPipeline": "No subtitle support at all yet, so the SSAI drift that forced mse and avplayer off their framework pipelines is untested here"
       }
     }

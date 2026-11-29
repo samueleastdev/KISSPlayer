@@ -99,6 +99,11 @@ real demo stitch, back-to-back breaks, and positions inside a break — against
 the reference implementation in
 [`src/web/timebase.js`](../../src/web/timebase.js).
 
+Two ports are now checked rather than trusted: the JavaScript reference and
+the Java one in `src/exoplayer`, both run by `./build.sh conformance`. The
+Swift port is still on trust, because this repo has no Swift test runner and
+adding one is a decision about repo shape rather than a tidy-up.
+
 A port in another language must reproduce those cases exactly. That is the
 whole point of keeping the conversion in its own module with no knowledge of
 BIFs or seek bars: the risky part is a pure function, so it can be checked

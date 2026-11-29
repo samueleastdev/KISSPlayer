@@ -707,6 +707,30 @@ NODE
     echo -e "${DIM}contracts/playback-negotiation: DRM init-data identity.${NC}"
     echo -e "${DIM}Two blobs asking for the same key are one licence session.${NC}"
     echo
+    # The same cases against the Java port, because a port nobody checks is
+    # how sourceToStitched went missing from the Swift one. Skipped rather
+    # than failed where there is no JDK: not every machine that runs the
+    # web gates has Android tooling.
+    local jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    [ -d "$jdk" ] || jdk="${JAVA_HOME:-}"
+    echo
+    echo -e "${DIM}contracts/thumbnail-scrubbing: the same cases, Java port.${NC}"
+    if [ -n "$jdk" ] && [ -x "$jdk/bin/javac" ]; then
+        local jout="$BUILD/timebase-java"
+        mkdir -p "$jout"
+        if "$jdk/bin/javac" -d "$jout" \
+                "$BASE_DIR/src/exoplayer/com/kissplayer/player/TimeBase.java" \
+                "$BASE_DIR/contracts/thumbnail-scrubbing/TimeBaseCases.java" 2>/dev/null; then
+            "$jdk/bin/java" -cp "$jout" TimeBaseCases \
+                "$BASE_DIR/contracts/thumbnail-scrubbing/cases.json" || return 1
+        else
+            echo -e "${RED}  the Java port does not compile.${NC}"
+            return 1
+        fi
+    else
+        echo -e "${YELLOW}  no JDK; the Java port is unchecked on this machine.${NC}"
+    fi
+
     CASES="$BASE_DIR/contracts/playback-negotiation/key-identity-cases.json" \
     IMPL="$BASE_DIR/src/web/drm-min.js" node - <<'NODE'
 const fs = require('fs');

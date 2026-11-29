@@ -185,3 +185,31 @@
   min-height: 20px;
 }
 #rendition .on { color: #9aa3ad; }
+
+/* Scrub preview. The frame for the position under the cursor, above the bar.
+   Hidden inside an ad break, because an ad has no frame in the BIF. */
+#scrub-frame {
+  position: absolute;
+  bottom: 46px;
+  width: 160px;
+  height: 90px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, .4);
+  border-radius: 4px;
+  background: #000;
+  pointer-events: none;
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+/* Chapter marks sit on the bar, not between the blocks: they are positions
+   in the programme, not divisions of it. */
+#chapter-marks { position: absolute; inset: 0; pointer-events: none; }
+#chapter-marks i {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  margin-top: -7px;
+  background: rgba(255, 255, 255, .9);
+}

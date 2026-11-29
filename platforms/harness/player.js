@@ -18,6 +18,8 @@
   'use strict';
 
   var video, dispose = null, adBreaks = [], duration = 0;
+  /* Sidecars, both keyed by SOURCE time and both converted before use. */
+  var thumbs = null, chapters = [];
   var textTracks = null, subLangs = [], subIndex = -1, rendition = null;
   var autoplayNoted = false;
   var chunks = [], chunkEls = [];
@@ -138,17 +140,22 @@
 
   /* Which ad break, if any, the playhead is inside. This is the thing a host
      application needs events for; here it just paints a badge. */
-  function adAt(t) {
-    /* The shared arithmetic, not a second copy of it. KissTimebase owns the
-       stitched-timeline maths and its conformance cases are checked by
-       ./build.sh conformance; a private loop here would be the same
-       decision in a second place, which is what contracts/ exists to stop.
-       The {at,dur} shape is the contract's; the mint's is {startTime,duration}. */
+  /* The mint speaks {startTime,duration}; the contract speaks {at,dur}.
+     One translation, used by everything that needs the shared arithmetic. */
+  function timeBreaks() {
     var breaks = [], i;
     for (i = 0; i < adBreaks.length; i++) {
       breaks.push({ at: adBreaks[i].startTime, dur: adBreaks[i].duration });
     }
-    var hit = w.KissTimebase.adAt(t, breaks);
+    return breaks;
+  }
+
+  function adAt(t) {
+    /* The shared arithmetic, not a second copy of it. KissTimebase owns the
+       stitched-timeline maths and its conformance cases are checked by
+       ./build.sh conformance; a private loop here would be the same
+       decision in a second place, which is what contracts/ exists to stop. */
+    var hit = w.KissTimebase.adAt(t, timeBreaks());
     return hit ? { index: hit.index, brk: adBreaks[hit.index] } : null;
   }
 
@@ -328,6 +335,8 @@
     if (dispose) { try { dispose(); } catch (e) {} dispose = null; }
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
     adBreaks = []; duration = 0; currentAd = null;
+    thumbs = null; chapters = [];
+    renderChapterMarks(); hideScrubFrame();
     textTracks = null; subLangs = []; subIndex = -1; rendition = null;
     autoplayNoted = false;
     renderSubButton();
@@ -397,6 +406,7 @@
       }
       adBreaks = r.adBreaks || [];
       renderChunks();
+      loadSidecars(r);
 
       var drm = null;
       if (r.drm) {
@@ -428,6 +438,54 @@
   }
 
   /* ---- stream picker ---- */
+
+  /* Scrub thumbnails and chapters. Both optional: a title that has neither
+   * plays exactly as before, which is why nothing here fails loudly. */
+  function loadSidecars(r) {
+    var breaks = timeBreaks();
+    if (r.bifUrl && w.KissThumbnails) {
+      w.KissThumbnails.load(r.bifUrl, function (index) {
+        thumbs = index;
+        if (index) report('thumbnails: ' + index.count + ' frame(s), ' +
+                          index.interval + 's apart');
+      });
+    }
+    if (r.metadataUrl && w.KissChapters) {
+      w.KissChapters.load(r.metadataUrl, breaks, function (list) {
+        chapters = list;
+        renderChapterMarks();
+        if (list.length) report(list.length + ' chapter(s) from the sidecar, ' +
+                                'source times converted to stitched');
+      });
+    }
+  }
+
+  function renderChapterMarks() {
+    var host = $('chapter-marks'), h = [], i;
+    if (!host) return;
+    if (!duration) { host.innerHTML = ''; return; }
+    for (i = 0; i < chapters.length; i++) {
+      h.push('<i style="left:' + pct(chapters[i].start) + '"></i>');
+    }
+    host.innerHTML = h.join('');
+  }
+
+  /* The frame under the cursor, or nothing inside a break. */
+  function showScrubFrame(t, leftPx) {
+    var el = $('scrub-frame');
+    if (!el) return;
+    var url = thumbs && thumbs.urlAtStitched(t, timeBreaks());
+    if (!url) { el.hidden = true; return; }
+    if (el.src && el.src.indexOf('blob:') === 0) URL.revokeObjectURL(el.src);
+    el.src = url;
+    el.style.left = leftPx + 'px';
+    el.hidden = false;
+  }
+
+  function hideScrubFrame() {
+    var el = $('scrub-frame');
+    if (el) el.hidden = true;
+  }
 
   /* ---- the demo catalogue ----
    *
@@ -521,6 +579,38 @@
   /* ---- boot ---- */
 
   video = $('v');
+
+  /* Pointer scrubbing. The bar was built for a D-pad, which is right on a
+     television and leaves a phone or a desktop browser with a seek bar it
+     cannot drag. Both now work, and the preview frame follows the cursor. */
+  (function () {
+    var bar = $('bar');
+    if (!bar) return;
+
+    function timeAt(e) {
+      var box = bar.getBoundingClientRect();
+      var x = (e.touches ? e.touches[0].clientX : e.clientX) - box.left;
+      var f = Math.min(Math.max(x / box.width, 0), 1);
+      return { t: f * duration, x: x };
+    }
+
+    function preview(e) {
+      if (!duration) return;
+      var at = timeAt(e);
+      showScrubFrame(at.t, at.x);
+    }
+
+    bar.addEventListener('mousemove', preview);
+    bar.addEventListener('mouseleave', hideScrubFrame);
+    bar.addEventListener('touchmove', function (e) { preview(e); e.preventDefault(); });
+    bar.addEventListener('click', function (e) {
+      if (!duration) return;
+      var at = timeAt(e);
+      seekBy(at.t - (video ? video.currentTime : 0));
+      hideScrubFrame();
+    });
+    bar.addEventListener('touchend', hideScrubFrame);
+  })();
 
   $('btn-play').onclick = togglePlay;
   $('btn-back').onclick = function () { seekBy(-10); };

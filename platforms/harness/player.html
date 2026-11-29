@@ -76,8 +76,10 @@
       <!-- data-nav so the bar takes focus like a control: left and right
            seek only while it is focused, so moving along the button row no
            longer jumps the video. -->
+      <img id="scrub-frame" alt="" hidden>
       <div id="bar" data-nav tabindex="0" role="slider" aria-label="Seek">
         <div id="chunks"></div>
+        <div id="chapter-marks"></div>
         <div id="knob"></div>
       </div>
       <div id="times"><span id="t-now">0:00</span><span id="t-dur">0:00</span></div>
@@ -104,6 +106,8 @@
 <script src="nav.js"></script>
 <script src="probe.js"></script>
 <script src="timebase.js"></script>
+<script src="thumbnails.js"></script>
+<script src="chapters.js"></script>
 <script src="text-min.js"></script>
 <script src="dash-min.js"></script>
 <script src="drm-min.js"></script>

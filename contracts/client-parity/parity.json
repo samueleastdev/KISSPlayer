@@ -52,18 +52,18 @@
         "text.discover",
         "text.select",
         "text.render",
-        "demo.rendition"
+        "demo.rendition",
+        "demo.thumbnails",
+        "demo.chapters",
+        "text.ownPipeline"
       ],
       "cannot": {
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
-        "demo.list": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.fullScreenPlayer": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.thumbnails": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.chapters": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "text.ownPipeline": "Not built on this stack yet; avplayer has it and demo-layout asks for it"
+        "demo.list": "One screen with the catalogue under the player, not a list you pick from and a player you open",
+        "demo.fullScreenPlayer": "The demo page is the player; there is no separate full-screen surface to open into"
       }
     },
     "avplayer": {

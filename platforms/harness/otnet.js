@@ -16,6 +16,7 @@
  *        playback.decision       why it chose it
  *        playback.drm            null, or a session-DRM block
  *        playback.adbreaks       { breaks: [...] }
+ *        playback.resources      { bif, metadata, poster, waveform }
  *        playback.sessionToken   gates DRM licence calls
  *
  * The mint answers CORS `*` and allows the X-Api-Key header, so this works
@@ -129,6 +130,11 @@
            failure that says nothing about the device. */
         drm: pb.drm || null,
         adBreaks: breaks,
+        /* Sidecars, both keyed by SOURCE time. The BIF is scrub thumbnails;
+           the metadata holds sections[].items[], which are the chapters.
+           See contracts/thumbnail-scrubbing for which converts which way. */
+        bifUrl: (pb.resources && pb.resources.bif) || null,
+        metadataUrl: (pb.resources && pb.resources.metadata) || null,
         decision: pb.decision || null,
         expiresAt: pb.expiresAt || null,
         /* Kept so a DRM-capable caller can do the licence exchange. Never

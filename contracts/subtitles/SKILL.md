@@ -127,7 +127,7 @@ the viewer's choice is lost each time.
 |---|---|---|---|
 | `mse` | text `AdaptationSet`s from the MPD | own UI | fetch VTT, parse, `addTextTrack` + `VTTCue` at the times given |
 | `avplayer` | parse the master's `EXT-X-MEDIA:TYPE=SUBTITLES` | own UI | fetch VTT, parse, paint the cue over the video |
-| `exoplayer` | `TrackGroup` of `C.TRACK_TYPE_TEXT` | `TrackSelectionOverride` | ExoPlayer renders it |
+| `exoplayer` | `TrackGroup` of `C.TRACK_TYPE_TEXT` | `TrackSelectionOverride` | ExoPlayer renders it — **drift unmeasured** |
 
 ## The native pipeline is not usable on a stitched stream
 
@@ -146,9 +146,13 @@ So two of the three stacks now parse VTT themselves, and the Apple rule is:
   subtitles nobody chose, in a language nobody chose, drifting.
 - **Fetch and parse the VTT**, and paint the active cue yourself.
 
-`exoplayer` is untested against this and may have the same problem. It is
-marked unaudited in [client-parity](../client-parity/parity.json) rather than
-assumed fine.
+`exoplayer` now has subtitles and still uses the framework pipeline, so it
+is the one stack where the question is open. Both others drifted; that is
+two out of two, and it would be odd to assume the third is fine. What it
+needs is somebody watching a cue across an ad boundary, which is a
+measurement nobody has made — `text.ownPipeline` stays declared unbuilt in
+[client-parity](../client-parity/parity.json) for that reason, and the row
+above says "drift unmeasured" rather than leaving it blank.
 
 ## Enforcement
 

@@ -6,6 +6,9 @@ import android.os.Looper;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -17,6 +20,8 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback;
 import androidx.media3.exoplayer.source.MediaSource;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -109,6 +114,54 @@ public final class KissPlayer {
         player.prepare();
         player.setPlayWhenReady(true);
         startHeartbeat();
+    }
+
+    /**
+     * Text tracks the stream carries, as language tags.
+     *
+     * Rendered by ExoPlayer's own text pipeline, which is what `mse` and
+     * `avplayer` both had to abandon: those frameworks re-anchor cue times
+     * when a track is enabled, so cues drift further out at every ad
+     * boundary on a stitched stream. **Whether ExoPlayer does the same is
+     * not known** -- nobody has watched cues across a splice here. Until
+     * somebody does, this is subtitles that exist rather than subtitles
+     * that are known to be in time. contracts/subtitles.
+     */
+    public List<String> textTracks() {
+        List<String> out = new ArrayList<>();
+        if (player == null) return out;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                String lang = g.getTrackFormat(i).language;
+                out.add(lang == null ? "und" : lang);
+            }
+        }
+        return out;
+    }
+
+    /** Index into textTracks(), or -1 for off. */
+    public void selectText(int index) {
+        if (player == null) return;
+        TrackSelectionParameters.Builder b =
+                player.getTrackSelectionParameters().buildUpon();
+        if (index < 0) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+            player.setTrackSelectionParameters(b.build());
+            return;
+        }
+        b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
+        int seen = 0;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (seen++ == index) {
+                    b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), i));
+                    player.setTrackSelectionParameters(b.build());
+                    return;
+                }
+            }
+        }
     }
 
     public void togglePlay() {

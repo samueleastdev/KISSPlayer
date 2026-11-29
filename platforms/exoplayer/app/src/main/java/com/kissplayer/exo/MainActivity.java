@@ -238,6 +238,32 @@ public class MainActivity extends Activity {
         view.requestFocus();
     }
 
+    /** Subtitles cycle on the up key: off, then each track the stream has. */
+    private int subIndex = -1;
+
+    private void cycleSubtitles() {
+        if (kiss == null) return;
+        java.util.List<String> tracks = kiss.textTracks();
+        if (tracks.isEmpty()) { log("status: this stream carries no subtitles"); return; }
+        subIndex = subIndex + 1 >= tracks.size() ? -1 : subIndex + 1;
+        kiss.selectText(subIndex);
+        log("status: subtitles " + (subIndex < 0 ? "off" : tracks.get(subIndex)));
+    }
+
+    @Override
+    public boolean onKeyDown(int code, android.view.KeyEvent e) {
+        if (view.getVisibility() == android.view.View.VISIBLE && kiss != null) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == android.view.KeyEvent.KEYCODE_ENTER) {
+                kiss.togglePlay(); return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT)  { kiss.skip(-10); return true; }
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) { kiss.skip(10);  return true; }
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_UP)    { cycleSubtitles(); return true; }
+        }
+        return super.onKeyDown(code, e);
+    }
+
     /** Back closes the player and stops it, rather than leaving audio behind
      *  a list with nothing on screen to pause it. */
     @Override

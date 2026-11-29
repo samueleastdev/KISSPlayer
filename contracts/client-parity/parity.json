@@ -120,20 +120,20 @@
         "demo.segmentedTimeline",
         "demo.adBadge",
         "demo.thumbnails",
-        "demo.chapters"
+        "demo.chapters",
+        "text.discover",
+        "text.select",
+        "text.render"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
         "probe.conformance": "The conformance suite tests MSE behaviour. ExoPlayer owns its own buffering and never exposes a SourceBuffer, so there is nothing of that shape to conform to - the same reason avplayer cannot.",
         "demo.rendition": "No UI. ExoPlayer selects the track itself, and reporting it needs the report above.",
         "stream.hls": "Only the DASH module is wired. HLS is a one-line dependency away and untested, so it is not claimed.",
-        "text.discover": "Not wired. ExoPlayer exposes text tracks through its own TrackSelector and this client does not read them yet.",
-        "text.select": "Not wired.",
-        "text.render": "Not wired.",
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
-        "text.ownPipeline": "No subtitle support at all yet, so the SSAI drift that forced mse and avplayer off their framework pipelines is untested here"
+        "text.ownPipeline": "Uses ExoPlayer's own text pipeline. Whether it re-anchors cue times across an SSAI splice the way mse and avplayer both did is UNMEASURED - nobody has watched cues across a break here"
       }
     }
   }

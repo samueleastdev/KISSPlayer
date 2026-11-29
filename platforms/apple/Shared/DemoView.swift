@@ -349,7 +349,9 @@ final class DemoModel: ObservableObject {
            let licence = session.licenceURL(base: OTNetConfig.load()?.base ?? "https://otnet.io") {
             drm = KissPlayer.DRM(certificateURL: certURL, licenceURL: licence)
         }
-        attach(url: session.url, drm: drm, title: session.title)
+        attach(url: session.url, drm: drm, title: session.title,
+               thumbnails: session.bifURL,
+               breaks: session.adBreaks.map { .init(at: $0.startTime, dur: $0.duration) })
     }
 
     private func startPlain(_ url: URL, title: String) {
@@ -361,7 +363,11 @@ final class DemoModel: ObservableObject {
     /// it plays -- seek tolerance, audio session, media selection, FairPlay
     /// -- lives in src/apple/KissPlayerKit and is shared by every Apple
     /// client. This app is UI and measurement over that.
-    private func attach(url: URL, drm: KissPlayer.DRM?, title: String?) {
+    private func attach(url: URL,
+                        drm: KissPlayer.DRM?,
+                        title: String?,
+                        thumbnails: URL? = nil,
+                        breaks: [TimeBase.Break] = []) {
         kiss.onLog = { [weak self] line in
             Task { @MainActor in self?.status = line }
         }
@@ -381,7 +387,7 @@ final class DemoModel: ObservableObject {
                        + "\(self.adBreaks.count) ad break(s) from the mint are "
                        + "unchanged and now describe a shorter timeline")
         }
-        kiss.load(url: url, drm: drm)
+        kiss.load(url: url, drm: drm, thumbnails: thumbnails, breaks: breaks)
         status = title ?? "playing"
 
         instrument()

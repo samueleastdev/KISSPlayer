@@ -44,6 +44,9 @@ struct OTNetSession {
     /// Gates the licence exchange. Never logged, never put in a report.
     let sessionToken: String?
     let fairplayCertificateURL: URL?
+    /// Scrub thumbnails, when the mint built a BIF for this title. Keyed by
+    /// SOURCE time -- see contracts/thumbnail-scrubbing.
+    let bifURL: URL?
 
     struct AdBreak: Decodable {
         let type: String
@@ -145,7 +148,10 @@ enum OTNet {
                 // A count. Never the key ids themselves.
                 keyCount: (drm?["kids"] as? [Any])?.count ?? 0,
                 sessionToken: playback["sessionToken"] as? String,
-                fairplayCertificateURL: (fairplay?["certificateUrl"] as? String).flatMap(URL.init(string:))
+                fairplayCertificateURL: (fairplay?["certificateUrl"] as? String).flatMap(URL.init(string:)),
+                // resources sits inside playback, not at the document root.
+                bifURL: ((playback["resources"] as? [String: Any])?["bif"] as? String)
+                    .flatMap(URL.init(string:))
             )))
         }.resume()
     }

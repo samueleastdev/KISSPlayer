@@ -32,6 +32,14 @@ public final class KissPlayer: ObservableObject {
     @Published public private(set) var duration: Double = 0
     @Published public private(set) var isPlaying = false
     @Published public private(set) var subtitleOptions: [AVMediaSelectionOption] = []
+    /// Scrub thumbnails, once the BIF has loaded. nil means this title has
+    /// none, or it has not arrived yet.
+    @Published public private(set) var thumbnails: ThumbnailIndex?
+
+    /// The ad breaks this stream was stitched with. The player needs them for
+    /// the thumbnail time-base conversion; a host that has none passes none
+    /// and gets straight source-time lookups, which is the unstitched case.
+    public var adBreaks: [TimeBase.Break] = []
 
     /// Every state change worth seeing, as a line of text. The host decides
     /// where it goes: a beacon on a television, a console on a phone.
@@ -51,9 +59,15 @@ public final class KissPlayer: ObservableObject {
 
     // MARK: - Loading
 
-    /// Load a stream. `drm` nil plays it clear.
-    public func load(url: URL, drm: DRM? = nil) {
+    /// Load a stream. `drm` nil plays it clear. `thumbnails` is a BIF keyed
+    /// by source time; `breaks` is what converts the playhead into it.
+    public func load(url: URL,
+                     drm: DRM? = nil,
+                     thumbnails bif: URL? = nil,
+                     breaks: [TimeBase.Break] = []) {
         stop()
+        adBreaks = breaks
+        if let bif { loadThumbnails(bif) }
         let asset = AVURLAsset(url: url)
         guard let drm else { attach(asset); return }
 
@@ -74,6 +88,33 @@ public final class KissPlayer: ObservableObject {
                 self.attach(asset)
             }
         }
+    }
+
+    /// Fetch and parse the BIF off the main actor. A miss is not an error:
+    /// plenty of titles have no thumbnails and the seek bar simply shows none.
+    private func loadThumbnails(_ url: URL) {
+        Task { [weak self] in
+            var request = URLRequest(url: url)
+            request.cachePolicy = .returnCacheDataElseLoad
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
+                  let index = ThumbnailIndex(data: data)
+            else {
+                await MainActor.run { self?.onLog?("thumbnails: none for this title") }
+                return
+            }
+            await MainActor.run {
+                self?.thumbnails = index
+                self?.onLog?("thumbnails: \(index.count) frame(s), "
+                             + "\(String(format: "%.1f", index.interval))s apart")
+            }
+        }
+    }
+
+    /// The scrub frame for a position on the playhead's own timeline. Returns
+    /// nil inside an ad break, because an ad is not in the programme's BIF.
+    public func thumbnailJPEG(atStitched stitched: Double) -> Data? {
+        thumbnails?.jpeg(atStitched: stitched, breaks: adBreaks)
     }
 
     private func attach(_ asset: AVURLAsset) {
@@ -210,6 +251,8 @@ public final class KissPlayer: ObservableObject {
         keyLoader = nil
         legibleGroup = nil
         subtitleOptions = []
+        thumbnails = nil
+        adBreaks = []
         position = 0
         duration = 0
         isPlaying = false

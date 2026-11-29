@@ -13,18 +13,22 @@
 
 import Foundation
 
-enum TimeBase {
+public enum TimeBase {
 
-    struct Break {
-        let at: Double
-        let dur: Double
+    public struct Break {
+        public let at: Double
+        public let dur: Double
+        public init(at: Double, dur: Double) {
+            self.at = at
+            self.dur = dur
+        }
     }
 
     /// Position on the playhead to position in the source asset.
     ///
     /// `nil` when the playhead is inside an ad break: there is no source
     /// frame there, and nil is the honest answer. A caller shows nothing.
-    static func stitchedToSource(_ stitched: Double, breaks: [Break]) -> Double? {
+    public static func stitchedToSource(_ stitched: Double, breaks: [Break]) -> Double? {
         // Before zero is not a real position. Treated as inside whatever
         // starts the programme rather than returned as a negative time.
         guard stitched >= 0 else { return nil }
@@ -40,7 +44,7 @@ enum TimeBase {
     }
 
     /// Which break the playhead is inside, if any.
-    static func adAt(_ stitched: Double, breaks: [Break]) -> Int? {
+    public static func adAt(_ stitched: Double, breaks: [Break]) -> Int? {
         for (i, b) in breaks.enumerated() where stitched >= b.at && stitched < b.at + b.dur {
             return i
         }

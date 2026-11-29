@@ -394,7 +394,12 @@ final class DemoModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self, let p = self.kiss.player else { return }
-                if self.blocks.isEmpty, self.duration > 0 { self.rebuildBlocks() }
+                if self.blocks.isEmpty, self.duration > 0 {
+                    self.rebuildBlocks()
+                    Beacon.log("demo: timeline built — \(self.blocks.count) block(s) "
+                               + "over \(String(format: "%.0f", self.duration))s "
+                               + "from \(self.adBreaks.count) ad break(s)")
+                }
                 self.harness.tick(p)
                 self.noteAdBoundary()
                 self.refreshRendition(p)

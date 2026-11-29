@@ -31,7 +31,21 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
   function report(m) { if (w.__kissReport) w.__kissReport(m); }
-  function status(m) { $('demo-status').innerHTML = esc(m); report('status: ' + m); }
+  function status(m) {
+    var where = d.body.className.indexOf('playing') >= 0 ? 'demo-status' : 'library-status';
+    var el = $(where);
+    if (el) el.innerHTML = esc(m);
+    report('status: ' + m);
+  }
+
+  /* Swap surfaces. The library until something is picked, the player from
+     then until Done -- and Done stops playback, because leaving it running
+     behind a list is audio from something nobody can see to pause. */
+  function showPlayer() { d.body.className += ' playing'; }
+  function showLibrary() {
+    d.body.className = d.body.className.replace(/\s*playing/g, '');
+    hideScrubFrame();
+  }
 
   function clock(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -336,7 +350,7 @@
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
     adBreaks = []; duration = 0; currentAd = null;
     thumbs = null; chapters = [];
-    renderChapterMarks(); hideScrubFrame();
+    renderChapterMarks(); renderChapterList(); hideScrubFrame();
     textTracks = null; subLangs = []; subIndex = -1; rendition = null;
     autoplayNoted = false;
     renderSubButton();
@@ -407,6 +421,7 @@
       adBreaks = r.adBreaks || [];
       renderChunks();
       loadSidecars(r);
+      showPlayer();
 
       var drm = null;
       if (r.drm) {
@@ -434,6 +449,7 @@
       status(s.type.toUpperCase() + ' is not supported by this demo — it drives the DASH loader only');
       return;
     }
+    showPlayer();
     startDash({ url: s.url }, s.name);
   }
 
@@ -454,9 +470,29 @@
       w.KissChapters.load(r.metadataUrl, breaks, function (list) {
         chapters = list;
         renderChapterMarks();
+        renderChapterList();
         if (list.length) report(list.length + ' chapter(s) from the sidecar, ' +
                                 'source times converted to stitched');
       });
+    }
+  }
+
+  function renderChapterList() {
+    var box = $('chapter-list'), btn = $('btn-chapters'), h = [], i;
+    if (!box || !btn) return;
+    btn.hidden = chapters.length === 0;
+    if (!chapters.length) { box.hidden = true; box.innerHTML = ''; return; }
+    for (i = 0; i < chapters.length; i++) {
+      h.push('<button class="stream" data-nav data-at="' + chapters[i].start + '">' +
+             clock(chapters[i].start) + '  ' + esc(chapters[i].title) + '</button>');
+    }
+    box.innerHTML = h.join('');
+    var items = box.getElementsByTagName('button'), k;
+    for (k = 0; k < items.length; k++) {
+      items[k].onclick = function () {
+        seekBy(parseFloat(this.getAttribute('data-at')) - (video ? video.currentTime : 0));
+        $('chapter-list').hidden = true;
+      };
     }
   }
 
@@ -616,7 +652,13 @@
   $('btn-back').onclick = function () { seekBy(-10); };
   $('btn-fwd').onclick = function () { seekBy(10); };
   $('btn-subs').onclick = cycleSubtitles;
-  $('btn-stop').onclick = function () { stop(); status('stopped'); };
+  $('btn-done').onclick = function () { stop(); showLibrary(); status('pick a stream'); };
+
+  /* Chapters: marks on the bar, and a list that seeks to them. */
+  $('btn-chapters').onclick = function () {
+    var box = $('chapter-list');
+    box.hidden = !box.hidden;
+  };
 
   /* D-pad, because this runs on a television. The remote's own play/pause
      keys are mapped where the engine exposes them as standard keyCodes.

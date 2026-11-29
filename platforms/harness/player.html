@@ -52,6 +52,16 @@
 
 <pre id="fault"></pre>
 
+<!-- Two surfaces: a list of what you can watch, and the player you get to
+     by picking one. contracts/demo-layout. The body carries `playing` while
+     the player is up, which is what swaps them. -->
+<div id="library">
+  <h1>KissPlayer</h1>
+  <div id="pick" class="list">loading&hellip;</div>
+  <div id="library-status">pick a stream</div>
+  <a id="library-probe" href="index.html" data-nav>Probe</a>
+</div>
+
 <div id="stage">
   <video id="v" playsinline></video>
 
@@ -89,12 +99,10 @@
       <button id="btn-back" data-nav>&laquo; 10s</button>
       <button id="btn-fwd" data-nav>10s &raquo;</button>
       <button id="btn-subs" data-nav>Subtitles: off</button>
-      <button id="btn-stop" data-nav>Stop</button>
-      <a id="btn-probe" href="index.html" data-nav>Probe</a>
+      <button id="btn-chapters" data-nav hidden>Chapters</button>
+      <button id="btn-done" data-nav>Done</button>
     </div>
-    <div id="pick-wrap">
-      <div id="pick" class="list">loading&hellip;</div>
-    </div>
+    <div id="chapter-list" class="list" hidden></div>
     <div id="rendition"></div>
     <div id="demo-status">pick a stream</div>
   </div>

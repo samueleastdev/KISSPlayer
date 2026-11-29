@@ -213,3 +213,21 @@
   margin-top: -7px;
   background: rgba(255, 255, 255, .9);
 }
+
+/* The two surfaces. Only one is up at a time: the library until something is
+   picked, the stage from then until Done. */
+#library {
+  padding: 40px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+#library h1 { margin: 0 0 24px; font-size: 28px; }
+#library-status { margin-top: 18px; opacity: .6; font-size: 14px; }
+#library-probe { display: inline-block; margin-top: 24px; }
+
+body.playing #library { display: none; }
+body:not(.playing) #stage { display: none; }
+
+/* Chapters, listed under the controls when asked for. */
+#chapter-list { margin-top: 12px; max-height: 190px; overflow-y: auto; }
+#chapter-list button { display: block; width: 100%; text-align: left; }

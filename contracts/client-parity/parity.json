@@ -112,7 +112,9 @@
         "source.otnet",
         "drm.playback",
         "stream.dash",
-        "demo.adEvents"
+        "demo.adEvents",
+        "demo.list",
+        "demo.fullScreenPlayer"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
@@ -129,11 +131,9 @@
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
-        "demo.list": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.fullScreenPlayer": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.thumbnails": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "demo.chapters": "Not built on this stack yet; avplayer has it and demo-layout asks for it",
-        "text.ownPipeline": "Not built on this stack yet; avplayer has it and demo-layout asks for it"
+        "demo.thumbnails": "No BIF reader on this stack yet",
+        "demo.chapters": "No sidecar reader on this stack yet",
+        "text.ownPipeline": "No subtitle support at all yet, so the SSAI drift that forced mse and avplayer off their framework pipelines is untested here"
       }
     }
   }

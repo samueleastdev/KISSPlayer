@@ -4,6 +4,9 @@
 <component name="MintTask" extends="Task">
   <interface>
     <field id="result" type="assocarray" />
+    <!-- Which title to mint. Set by the caller, because the catalogue has
+         more than one and local-config carries only a default. -->
+    <field id="contentId" type="string" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/MintTask.brs" />
 </component>

@@ -24,9 +24,10 @@ One layout. One catalogue. Every platform.
 
 | Platform | Demo | Status |
 |---|---|---|
-| `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | one screen; no list/player split, no thumbnails, no chapters |
+| `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | list and player, thumbnails, chapters |
 | `avplayer` | player [`src/apple/KissPlayerKit/KissPlayerView.swift`](../../src/apple/KissPlayerKit/KissPlayerView.swift), list [`platforms/apple/Shared/MediaLibraryView.swift`](../../platforms/apple/Shared/MediaLibraryView.swift) | built |
-| `exoplayer` | — | planned |
+| `exoplayer` | [`platforms/exoplayer`](../../platforms/exoplayer) | list and player; no thumbnails, chapters or subtitles yet |
+| `roku` | [`platforms/roku`](../../platforms/roku) | list and player; **unverified on hardware** — BrightScript has no compiler here, so this is reviewed, not measured |
 
 ## One catalogue
 

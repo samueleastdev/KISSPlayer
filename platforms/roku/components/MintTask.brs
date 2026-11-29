@@ -23,7 +23,9 @@ sub run()
     if base = invalid or base = "" then base = "https://otnet.io"
 
     payload = {}
-    payload.AddReplace("contentId", cfg.contentId)
+    wanted = m.top.contentId
+    if wanted = invalid or wanted = "" then wanted = cfg.contentId
+    payload.AddReplace("contentId", wanted)
     payload.AddReplace("protocol", "dash")
     body = FormatJson(payload)
     ' The content id is public - it is in platforms/demo-items.json - and the

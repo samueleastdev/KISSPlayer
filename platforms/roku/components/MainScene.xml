@@ -10,7 +10,14 @@
            wrap="true" text="starting…">
       <Font role="font" uri="font:MediumSystemFont" size="36" />
     </Label>
-    <Video id="video" width="1920" height="1080" translation="[0,0]" />
+    <!-- Two surfaces: a list of what you can watch, and the player you get
+         to by picking one. Only one is visible at a time, and nothing plays
+         until a row is chosen. contracts/demo-layout. -->
+    <LabelList id="library" translation="[80,220]" itemSize="[1760,64]"
+               numRows="8" visible="true">
+      <Font role="font" uri="font:MediumSystemFont" size="30" />
+    </LabelList>
+    <Video id="video" width="1920" height="1080" translation="[0,0]" visible="false" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
 </component>

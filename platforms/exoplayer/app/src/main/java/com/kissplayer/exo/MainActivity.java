@@ -26,6 +26,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
+import android.widget.ListView;
 
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
@@ -40,6 +43,9 @@ public class MainActivity extends Activity {
 
     private KissPlayer kiss;
     private PlayerView view;
+    private ListView list;
+    private FrameLayout root;
+    private java.util.List<Catalogue.Item> items = new java.util.ArrayList<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private static void log(String s) { Log.i(TAG, s); }
@@ -48,11 +54,24 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Two surfaces: a list of what you can watch, and the player you
+        // get to by picking one. contracts/demo-layout. Only one is up at a
+        // time, and nothing plays until something is chosen.
         view = new PlayerView(this);
         view.setUseController(false);
-        setContentView(view, new ViewGroup.LayoutParams(
+
+        list = new ListView(this);
+        list.setBackgroundColor(0xFF101418);
+
+        root = new FrameLayout(this);
+        root.addView(list, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        showLibrary();
 
         // A plain URL, when one is configured, so this client can be pointed
         // at a clear stream without the mint. That is what separates "this
@@ -88,19 +107,65 @@ public class MainActivity extends Activity {
             return;
         }
 
-        final String contentId = getString(R.string.content_id);
-        log("status: minting OTNet session…");
+        showCatalogue(cfg);
+    }
 
+    /** The list. Nothing plays until a row is chosen. */
+    private void showCatalogue(OTNet.Config cfg) {
+        items = Catalogue.load(this, Catalogue.streams(this), cfg != null);
+        String[] rows = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            Catalogue.Item it = items.get(i);
+            rows[i] = it.subtitle.isEmpty() ? it.title : it.title + "\n" + it.subtitle;
+        }
+        list.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, rows));
+        list.setOnItemClickListener((parent, v, position, id) -> play(items.get(position), cfg));
+        log("status: ready — " + items.size() + " item(s). OTNet first.");
+    }
+
+    private void play(Catalogue.Item item, OTNet.Config cfg) {
+        showPlayer();
+        if (!item.isOtnet()) {
+            log("status: " + item.title);
+            start(OTNet.direct(item.url));
+            return;
+        }
+        log("status: minting OTNet session…");
         new Thread(() -> {
             try {
                 // A hint, not a decision: the mint answers with the protocol
                 // and we obey it. See contracts/playback-negotiation.
-                final OTNet.Session s = OTNet.resolve(cfg, contentId, "dash");
+                final OTNet.Session s = OTNet.resolve(cfg, item.contentId, "dash");
                 ui.post(() -> start(s));
             } catch (Exception e) {
-                log("status: mint failed: " + e.getMessage());
+                ui.post(() -> { log("status: mint failed: " + e.getMessage()); showLibrary(); });
             }
         }).start();
+    }
+
+    private void showLibrary() {
+        list.setVisibility(android.view.View.VISIBLE);
+        view.setVisibility(android.view.View.GONE);
+        list.requestFocus();
+    }
+
+    private void showPlayer() {
+        list.setVisibility(android.view.View.GONE);
+        view.setVisibility(android.view.View.VISIBLE);
+        view.requestFocus();
+    }
+
+    /** Back closes the player and stops it, rather than leaving audio behind
+     *  a list with nothing on screen to pause it. */
+    @Override
+    public void onBackPressed() {
+        if (view.getVisibility() == android.view.View.VISIBLE) {
+            if (kiss != null) { kiss.stop(); kiss = null; }
+            showLibrary();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void start(OTNet.Session s) {

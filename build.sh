@@ -1140,6 +1140,10 @@ build_exoplayer() {
     # copy is gitignored because it carries a real one.
     local assets="$out/app/src/main/assets"
     mkdir -p "$assets"
+    # One catalogue, every platform. Copied rather than re-typed, the same
+    # way streams.json is. contracts/demo-layout.
+    cp "$PLAT/demo-items.json" "$assets/demo-items.json" || return 1
+    cp "$PLAT/streams.json" "$assets/streams.json" || return 1
     if [ -f "$PLAT/harness/local-config.js" ]; then
         python3 - "$PLAT/harness/local-config.js" "$assets/local-config.json" <<'PYEOF'
 import io, re, sys, json
@@ -1216,6 +1220,8 @@ build_roku() {
     # The player, from src/roku, staged into source/ beside the channel's own
     # BrightScript. Shared, never duplicated into the channel.
     cp "$BASE_DIR/src/roku/"*.brs "$build/source/" || return 1
+    # One catalogue, every platform. contracts/demo-layout.
+    cp "$PLAT/demo-items.json" "$PLAT/streams.json" "$build/" || return 1
 
     # The OTNet key, from the one source every target reads. Staged, never
     # committed - platforms/build is gitignored.

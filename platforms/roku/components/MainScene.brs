@@ -34,10 +34,94 @@ sub init()
     m.currentAd = -1
     m.breaks = []
 
-    m.top.setFocus(true)
-    say("status: minting OTNet session…")
+    m.library = m.top.findNode("library")
+    m.library.observeField("itemSelected", "onPick")
 
+    m.items = loadCatalogue()
+    titles = CreateObject("roArray", m.items.Count(), true)
+    for i = 0 to m.items.Count() - 1
+        titles.Push(m.items[i].title)
+    end for
+    m.library.content = listContent(titles)
+
+    showLibrary()
+    say("status: ready — " + num(m.items.Count()) + " item(s). OTNet first.")
+end sub
+
+' The shared catalogue, read from the same demo-items.json every other
+' client reads. An item this stack cannot play is not offered: the Video
+' node here is pointed at DASH, so an HLS entry is absent rather than
+' offered and failing. contracts/demo-layout.
+function loadCatalogue() as object
+    out = []
+    raw = ReadAsciiFile("pkg:/demo-items.json")
+    if raw = "" then return out
+    doc = ParseJson(raw)
+    if doc = invalid or doc.items = invalid then return out
+
+    byId = {}
+    sraw = ReadAsciiFile("pkg:/streams.json")
+    if sraw <> ""
+        sdoc = ParseJson(sraw)
+        if sdoc <> invalid and sdoc.streams <> invalid
+            for each st in sdoc.streams
+                byId[st.id] = st
+            end for
+        end if
+    end if
+
+    for each it in doc.items
+        if it.title <> invalid
+        if it.source = "otnet"
+            out.Push({ title: it.title, otnet: true, contentId: it.contentId, url: invalid })
+        else
+            st = byId[it.streamId]
+            if st <> invalid and st.type = "dash"
+                out.Push({ title: it.title, otnet: false, contentId: invalid, url: st.url })
+            end if
+        end if
+        end if
+    end for
+    return out
+end function
+
+function listContent(titles as object) as object
+    root = CreateObject("roSGNode", "ContentNode")
+    for each t in titles
+        row = root.CreateChild("ContentNode")
+        row.title = t
+    end for
+    return root
+end function
+
+sub showLibrary()
+    m.library.visible = true
+    m.video.visible = false
+    m.library.setFocus(true)
+end sub
+
+sub showPlayer()
+    m.library.visible = false
+    m.video.visible = true
+    m.video.setFocus(true)
+end sub
+
+' Nothing plays until a row is chosen.
+sub onPick()
+    i = m.library.itemSelected
+    if i < 0 or i >= m.items.Count() then return
+    item = m.items[i]
+    showPlayer()
+
+    if item.otnet <> true
+        say("status: " + item.title)
+        KissPlayer_load(m.video, KissPlayer_content(item.url, item.title, invalid))
+        return
+    end if
+
+    say("status: minting OTNet session…")
     m.mint = CreateObject("roSGNode", "MintTask")
+    if item.contentId <> invalid then m.mint.contentId = item.contentId
     m.mint.observeField("result", "onMint")
     m.mint.control = "RUN"
 end sub
@@ -168,9 +252,19 @@ end sub
 ' out is the Home button - which is how this looked like a wedged Roku
 ' rather than a channel with no exit handling.
 function onKeyEvent(key as string, press as boolean) as boolean
-    if press and (key = "back" or key = "home")
-        if m.video <> invalid then m.video.control = "stop"
-        return false      ' false lets Roku close the channel
+    if press and key = "back"
+        ' Back closes the player and stops it, rather than leaving audio
+        ' behind a list with nothing on screen to pause it. Only when the
+        ' player is up; from the list, back still closes the channel.
+        if m.video <> invalid and m.video.visible = true
+            KissPlayer_stop(m.video)
+            showLibrary()
+            say("status: pick a stream")
+            return true
+        end if
     end if
-    return false
+    if press and key = "home"
+        if m.video <> invalid then m.video.control = "stop"
+    end if
+    return false      ' false lets Roku close the channel
 end function

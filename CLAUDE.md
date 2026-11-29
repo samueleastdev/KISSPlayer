@@ -5,9 +5,32 @@ around the KISS principle. Open source.
 
 Repository: <https://github.com/samueleastdev/KISSPlayer>
 
-**Current state: architecture proposal plus a device harness. No player yet.**
-The code in `src/` is an earlier prototype that the proposal replaces. Do not
-treat it as the reference implementation.
+**KissPlayer is not a web player.** One player to rule them all: a single
+common API, a native implementation behind it per playback stack, and the
+platform decides which one it gets. Every platform is in scope — televisions,
+operator boxes, consoles, phones, sticks — not just the ones with a browser.
+An app embeds KissPlayer and calls that API; it never implements playback
+itself.
+
+| Stack | Lives in | Covers |
+|---|---|---|
+| `mse` | `src/` (TypeScript) | Smart TVs, operator boxes, consoles, browsers |
+| `avplayer` | `src/apple/` (Swift) | Apple TV, iPhone, iPad — tvOS has no WebKit, so this is the only option there |
+| `exoplayer` | `src/exoplayer/` (Media3) | Android TV, Google TV, Fire TV, Android phones |
+| `roku` | `src/roku/` (BrightScript) | Roku — its own player, no MSE and no JavaScript |
+
+**Current state, honestly.** The `mse` player is still a proposal; the code in
+`src/` outside those stack folders is an earlier prototype the proposal
+replaces, and is not the reference implementation. `src/apple/` is real but
+partial — it is being extracted from the probe app in `platforms/appletv/`,
+which had grown playback logic that belongs in the player. `src/exoplayer/`
+does not exist yet; the Media3 client is still in `platforms/exoplayer/`.
+
+**Playback decisions belong in `src/<stack>/`, never in an app.** The probe
+apps and demos under `platforms/` are UI and measurement. If a fix changes how
+playback behaves, it goes in the stack implementation and the rule goes in
+[`contracts/`](contracts/README.md) — because each stack hand ports every
+decision and those ports drift silently.
 
 ## Read before changing anything
 

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- iPhone and iPad. Same Swift as tvOS, plus the keys only iOS reads. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -38,5 +39,19 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+
+	<!-- iOS only; tvOS ignores both. Without UILaunchScreen an iPhone runs
+	     the app in a letterboxed compatibility mode at the wrong size, which
+	     would make every screen measurement the probe reports a measurement
+	     of the letterbox. Empty dict is the whole requirement: it says "this
+	     app is built for this display", not what to draw. -->
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 </dict>
 </plist>

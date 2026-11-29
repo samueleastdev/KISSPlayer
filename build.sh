@@ -48,10 +48,14 @@ Usage: $0 <target> [run] [options]
 Packaged app targets (install onto the device):
   tizen         Samsung TV. Packages a signed .wgt, installs, launches.
   lg            LG webOS TV. Packages an .ipk, installs, launches.
+  ios           iPhone / iPad. Same Swift probe and the same AVPlayer stack
+                as appletv, second target in the same Xcode project.
   appletv       Apple TV. Native Swift probe - tvOS has no WebKit, so the
                 web harness cannot run there. Needs xcodegen.
   vega          Amazon Vega (the new Fire TV OS). Linux + React Native, with
                 a WebView, so the harness runs unchanged. Needs the Vega SDK.
+  exoplayer     Android TV / Fire TV, native Media3 client. No WebView.
+  roku          Roku channel. BrightScript, its own player.
 
 Browser targets (the device opens a URL this machine serves):
   vidaa         Hisense VIDAA. Prints the URL to type into the TV browser.
@@ -494,30 +498,57 @@ build_lg() {
     fi
 }
 
+# The UDID of a paired PHYSICAL device of one kind. Both an Apple TV and an
+# iPhone can be paired at once, and the old detector took the first non-Mac,
+# non-simulator row -- which picked whichever happened to be listed first and
+# was silently a coin toss once a phone was paired. devicectl names the model
+# and says physical or simulated, so ask for the one that is wanted.
+apple_device_id() {
+    local pattern
+    case "$1" in
+        tv)  pattern="Apple TV" ;;
+        ios) pattern="iPhone|iPad" ;;
+        *)   return 1 ;;
+    esac
+    xcrun devicectl list devices 2>/dev/null \
+        | grep -E "physical" | grep -E "$pattern" \
+        | sed -E 's/.*[[:space:]]([0-9A-Fa-f][0-9A-Fa-f-]{7,})[[:space:]]*\(UDID\).*/\1/' \
+        | head -1
+}
+
+# tvOS and iOS are one source tree and one Xcode project with two targets.
+# Everything below is identical for both bar the scheme, the bundle id and
+# which device to look for.
 build_appletv() {
+    local kind="${1:-tv}" scheme bundle label
+    case "$kind" in
+        tv)  scheme="KissProbeTV";  bundle="com.kissplayer.probe.tv";  label="Apple TV" ;;
+        ios) scheme="KissProbeiOS"; bundle="com.kissplayer.probe.ios"; label="iPhone / iPad" ;;
+    esac
+
     command -v xcodegen >/dev/null 2>&1 || {
         echo -e "${RED}xcodegen is not on PATH.${NC}"
         echo "  brew install xcodegen"
         return 1
     }
 
-    local out="$PLAT/appletv"
+    local out="$PLAT/apple"
 
     # The catalogue is copied in rather than duplicated, so the Apple probe
     # and the web harness always test the same list. Same reason the web
     # stage inlines it.
-    cp "$PLAT/streams.json" "$out/KissProbeTV/Resources/streams.json" || return 1
-    cp "$PLAT/demo-items.json" "$out/KissProbeTV/Resources/demo-items.json" || return 1
+    cp "$PLAT/streams.json" "$out/Shared/Resources/streams.json" || return 1
+    cp "$PLAT/demo-items.json" "$out/Shared/Resources/demo-items.json" || return 1
     echo -e "${DIM}  copied streams.json + demo-items.json into the app bundle${NC}"
 
     # The OTNet key, if this machine has one. Gitignored on both sides, and
     # the app reads it with a nil fallback, so its absence is normal: the
     # demo just shows the clear items.
     if [ -f "$out/local-config.json" ]; then
-        cp "$out/local-config.json" "$out/KissProbeTV/Resources/local-config.json"
+        cp "$out/local-config.json" "$out/Shared/Resources/local-config.json"
         echo -e "${DIM}  included local-config.json (gitignored, not committed)${NC}"
     else
-        rm -f "$out/KissProbeTV/Resources/local-config.json"
+        rm -f "$out/Shared/Resources/local-config.json"
         echo -e "${DIM}  no local-config.json: OTNet items will be unavailable${NC}"
     fi
 
@@ -528,38 +559,33 @@ build_appletv() {
     # device is connected; the simulator is not useful here because the
     # questions are about real hardware decoding.
     local dest="${DEV_TARGET:-${KISS_APPLETV_ID:-}}"
+    [ -n "$dest" ] || dest=$(apple_device_id "$kind")
     if [ -z "$dest" ]; then
-        dest=$(xcrun xctrace list devices 2>/dev/null \
-               | awk '/^== Devices ==/{f=1;next} /^== /{f=0} f && /\(/ {print}' \
-               | grep -viE "mac|simulator" | head -1 \
-               | sed -E 's/.*\(([0-9A-Fa-f-]{8,})\).*/\1/')
-    fi
-    if [ -z "$dest" ]; then
-        echo -e "${RED}No Apple TV found.${NC}"
+        echo -e "${RED}No paired $label found.${NC}"
         echo "  Pair one in Xcode (Window > Devices and Simulators), then:"
-        echo "    ./build.sh appletv run --target=<device-id>"
-        echo "  xctrace lists a sleeping set under 'Devices Offline'; it is"
-        echo "  usually still reachable, so pass the id explicitly."
+        echo "    ./build.sh ${kind/tv/appletv} run --target=<device-id>"
+        echo "  A sleeping device may still be reachable, so pass the id"
+        echo "  explicitly if you believe it is there."
         return 1
     fi
     echo -e "${YELLOW}Device: $dest${NC}"
 
     $RUN || {
-        ( cd "$out" && xcodebuild -project KissProbeTV.xcodeproj -scheme KissProbeTV \
+        ( cd "$out" && xcodebuild -project KissProbe.xcodeproj -scheme "$scheme" \
             -destination "id=$dest" -derivedDataPath build -allowProvisioningUpdates \
             build ) >/dev/null || return 1
-        banner "Apple TV probe built" "$out/build"
+        banner "$label probe built" "$out/build"
         return 0
     }
 
     echo -e "${YELLOW}Building and installing...${NC}"
     ( cd "$out" && KISS_BEACON="${KISS_BEACON:-}" xcodebuild \
-        -project KissProbeTV.xcodeproj -scheme KissProbeTV \
+        -project KissProbe.xcodeproj -scheme "$scheme" \
         -destination "id=$dest" -derivedDataPath build \
         -allowProvisioningUpdates build ) | tail -5 || return 1
 
     local app
-    app=$(find "$out/build/Build/Products" -name "KissProbeTV.app" -maxdepth 3 2>/dev/null | head -1)
+    app=$(find "$out/build/Build/Products" -name "$scheme.app" -maxdepth 3 2>/dev/null | head -1)
     [ -n "$app" ] || { echo -e "${RED}No .app produced.${NC}"; return 1; }
 
     # Keep devicectl's own words. The guess below ("may be asleep") happens
@@ -573,7 +599,7 @@ build_appletv() {
         sed 's/^/  /' "$dcl" | tail -12
         return 1
     fi
-    if ! xcrun devicectl device process launch --device "$dest" com.kissplayer.probe.tv >"$dcl" 2>&1; then
+    if ! xcrun devicectl device process launch --device "$dest" "$bundle" >"$dcl" 2>&1; then
         echo -e "${RED}Launch failed.${NC}"
         if grep -q "System is asleep" "$dcl"; then
             # tvOS refuses a foreground launch while asleep, and there is no
@@ -587,7 +613,7 @@ build_appletv() {
         fi
         return 1
     fi
-    echo -e "${GREEN}Launched on the Apple TV.${NC}"
+    echo -e "${GREEN}Launched on the $label.${NC}"
 
     if [ -n "${KISS_BEACON:-}" ]; then
         echo "  Beacon:  ${KISS_BEACON}"
@@ -1525,12 +1551,12 @@ case "$TARGET" in
     web)        build_browser_target "Desktop / mobile browser" \
                   "Open it on this machine, or on a phone on the same network." ;;
     androidtv|android|firetv|fire) build_androidtv ;;
-    appletv|tvos)   build_appletv ;;
+    appletv|tvos)   build_appletv tv ;;
+    ios|iphone|ipad) build_appletv ios ;;
     vega)           build_vega ;;
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
     conformance)    run_conformance ;;
-    androidtv)  build_androidtv ;;
     exoplayer)  build_exoplayer ;;
     roku)       build_roku ;;
     serve)      build_serve ;;

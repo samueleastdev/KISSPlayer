@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Apple TV. Shares every Swift file with the iOS app; this exists
+     because the two platforms do not want the same Info.plist. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>KissPlayer</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+
+	<!-- Where the probe posts its report. Substituted at build time from
+	     KISS_BEACON, exactly as the TV builds do. Not a credential: it is a
+	     LAN address for a throwaway collector. -->
+	<key>KISSBeacon</key>
+	<string>$(KISS_BEACON)</string>
+
+	<!-- The collector is plain http on the LAN, and several test streams in
+	     the catalogue are http too - deliberately, because the DASH ad-period
+	     case resolves its middle period over http and https silently empties
+	     it. See platforms/README.md.
+
+	     This is a test harness that never ships to a store, so arbitrary
+	     loads are the honest setting rather than a pile of per-domain
+	     exceptions that would need editing every time a test stream moves. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+
+</dict>
+</plist>

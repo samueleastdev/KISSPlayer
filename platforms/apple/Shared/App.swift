@@ -57,12 +57,35 @@ enum Beacon {
         return u
     }
 
+    /// Which platform this build is, for the log prefix. It used to be the
+    /// literal "tvos" on every build, which was true until the iOS target
+    /// existed and silently wrong afterwards -- two devices posting to one
+    /// collector both claiming to be the television.
+    static let platform: String = {
+        #if os(tvOS)
+        return "tvos"
+        #elseif os(iOS)
+        return "ios"
+        #else
+        return "macos"
+        #endif
+    }()
+
     /// A log line, as a GET, mirroring the web harness's image beacon. On a
     /// television with no console this is the only way to see anything.
+    ///
+    /// It also goes to stdout. A TV has no console, but a phone plugged into
+    /// a Mac does -- Xcode's, or `devicectl ... --console` -- and without
+    /// this the whole diagnostic trail below (timeControlStatus,
+    /// reasonForWaitingToPlay, the item's error log) was reachable only by
+    /// standing up a collector and rebuilding with KISS_BEACON pointed at it.
+    /// Printing costs nothing and makes the device self-describing.
     static func log(_ message: String) {
+        let line = platform + ": " + String(message.prefix(880))
+        print(line)
         guard let base = url,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }
-        comps.queryItems = [URLQueryItem(name: "m", value: "tvos: " + String(message.prefix(880)))]
+        comps.queryItems = [URLQueryItem(name: "m", value: line)]
         guard let u = comps.url else { return }
         URLSession.shared.dataTask(with: u).resume()
     }

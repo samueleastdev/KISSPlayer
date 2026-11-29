@@ -1,8 +1,0 @@
-# Never commit local device config: the OTNet API key lives here.
-# Same rule, same reason as platforms/harness/.gitignore.
-local-config.json
-KissProbeTV/Resources/local-config.json
-KissProbeTV/Resources/streams.json
-KissProbeTV/Resources/demo-items.json
-KissProbeTV.xcodeproj/
-build/

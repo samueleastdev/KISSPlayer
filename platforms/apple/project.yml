@@ -1,0 +1,83 @@
+# Generated into an .xcodeproj by XcodeGen at build time, so no project file
+# is committed. Same approach as the Audibase TV app, deliberately: the build
+# conventions on this machine already work, and a probe is not the place to
+# invent new ones.
+#
+# tvOS 17.0 matches Audibase. Nothing here needs a newer API.
+#
+# Two targets, one source tree. tvOS and iOS are the same AVPlayer stack and
+# the same probe, so they share every Swift file and the same Info.plist --
+# Capabilities.device() already branches on os(tvOS)/os(iOS) and reports the
+# right platform. They are separate targets rather than one multi-platform
+# target so the tvOS scheme name, bundle id and settings stay exactly as they
+# were when that device was measured.
+
+name: KissProbe
+
+options:
+  bundleIdPrefix: com.kissplayer
+  deploymentTarget:
+    tvOS: "17.0"
+    iOS: "17.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: "FT97GD7996"
+    CODE_SIGN_STYLE: Automatic
+    # No third-party anything. The zero-dependency rule is not only for the
+    # web build: a probe with a dependency measures the dependency too.
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+targets:
+  # Apple TV. Shared/ is every Swift file; tvOS/ is what only this platform
+  # needs. Same split on the iOS target below, so which file belongs to which
+  # app is readable from the directory listing.
+  KissProbeTV:
+    type: application
+    platform: tvOS
+    sources:
+      # The player itself. Playback behaviour lives in src/apple and is
+      # shared by every Apple client; this app is UI and measurement over it.
+      - path: ../../src/apple/KissPlayerKit
+      - path: Shared
+        excludes:
+          - "**/.DS_Store"
+      - path: tvOS
+    # streams.json is copied in by build.sh from platforms/streams.json rather
+    # than duplicated here, so both harnesses test the same catalogue and
+    # neither can drift.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kissplayer.probe.tv
+        INFOPLIST_FILE: tvOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+        # The collector is plain http on the LAN, for the reason in
+        # platforms/README.md: the DASH ad test resolves a period over http
+        # and https would silently empty it. ATS has to allow that, and only
+        # that.
+        TARGETED_DEVICE_FAMILY: "3"
+
+  KissProbeiOS:
+    type: application
+    platform: iOS
+    sources:
+      # The player itself. Playback behaviour lives in src/apple and is
+      # shared by every Apple client; this app is UI and measurement over it.
+      - path: ../../src/apple/KissPlayerKit
+      - path: Shared
+        excludes:
+          - "**/.DS_Store"
+      # iOS-only files. Kept out of Shared/ so the tvOS target compiles
+      # exactly the files it did when that device was measured: a tvOS icon is
+      # a layered .imagestacklayer set, not this, and actool is strict about
+      # the difference.
+      - path: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kissplayer.probe.ios
+        INFOPLIST_FILE: iOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # iPhone and iPad. The probe asks the same questions on both.
+        TARGETED_DEVICE_FAMILY: "1,2"

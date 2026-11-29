@@ -15,6 +15,15 @@
 import AVFoundation
 import Foundation
 
+/// The module's own error type. This used to borrow `OTNet.Err`, which tied
+/// the player to one content source; a player does not know what OTNet is.
+struct KissPlayerError: LocalizedError {
+    let errorDescription: String?
+    static func message(_ m: String) -> KissPlayerError {
+        KissPlayerError(errorDescription: m)
+    }
+}
+
 final class FairPlayKeyLoader: NSObject, AVContentKeySessionDelegate {
 
     private let certificate: Data
@@ -71,7 +80,7 @@ final class FairPlayKeyLoader: NSObject, AVContentKeySessionDelegate {
         else {
             onLog("DRM key request with no usable identifier")
             keyRequest.processContentKeyResponseError(
-                OTNet.Err("no skd identifier on the key request"))
+                KissPlayerError.message("no skd identifier on the key request"))
             return
         }
 
@@ -82,7 +91,13 @@ final class FairPlayKeyLoader: NSObject, AVContentKeySessionDelegate {
         keyRequest.makeStreamingContentKeyRequestData(
             forApp: certificate,
             contentIdentifier: contentIdData,
-            options: [AVContentKeyRequestProtocolVersionsKey: [1]]
+            // nil, not [AVContentKeyRequestProtocolVersionsKey: [1]].
+            //
+            // Pinning protocol version 1 is the legacy FairPlay handshake.
+            // OTNet's own iOS client passes nil here and gets sound from this
+            // same stream, and this was the last remaining difference between
+            // its key path and this one.
+            options: nil
         ) { [weak self] spc, error in
             guard let self else { return }
             if let error {
@@ -91,7 +106,7 @@ final class FairPlayKeyLoader: NSObject, AVContentKeySessionDelegate {
                 return
             }
             guard let spc else {
-                keyRequest.processContentKeyResponseError(OTNet.Err("no SPC produced"))
+                keyRequest.processContentKeyResponseError(KissPlayerError.message("no SPC produced"))
                 return
             }
             self.onLog("DRM challenge \(spc.count) bytes -> licence server")
@@ -116,7 +131,7 @@ final class FairPlayKeyLoader: NSObject, AVContentKeySessionDelegate {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(code), let data, !data.isEmpty else {
                 self.onLog("DRM licence HTTP \(code)")
-                keyRequest.processContentKeyResponseError(OTNet.Err("licence HTTP \(code)"))
+                keyRequest.processContentKeyResponseError(KissPlayerError.message("licence HTTP \(code)"))
                 return
             }
 

@@ -27,7 +27,11 @@ It is also **not the player**. Read on, because what that photograph actually pr
 | **An architecture proposal** | [`docs/architecture/`](docs/architecture/README.md) — the design, in detail, with its own critical self-review and a list of what could sink it |
 | **A device harness** | [`platforms/`](platforms/README.md) — a probe that runs on real TVs and turns design assumptions into measurements |
 | **Committed evidence** | [`platforms/reports/`](platforms/reports/) — dated JSON from real hardware, sanitised and safe to attach to a public issue |
-| **The player** | **Not written yet.** `src/` is an earlier prototype that the proposal replaces |
+| **Two player implementations** | [`src/apple/`](src/apple/) (Swift, AVPlayer) and [`src/web/`](src/web/) (MSE, ES5). Both play a DRM + server-stitched-ad stream on real hardware |
+
+KissPlayer is **one API with a native implementation per playback stack**, not a web player — tvOS has no WebKit at all, so on an Apple TV a native implementation is the only option there is.
+
+**What is and is not written, precisely.** `src/apple/` is real: it plays the OTNet DRM + SSAI stitch on an Apple TV and an iPhone, with FairPlay. `src/web/` is real but **deliberately primitive** — lowest representation, strictly sequential, no ABR, no retry — because a dumb loader tells you about the television rather than about itself. Neither is the player the proposal describes: the ABR engine, the scheduler, the module structure in [`docs/architecture/`](docs/architecture/README.md) are still a proposal. `src/exoplayer/` and `src/roku/` do not exist yet; those clients still live under `platforms/`.
 
 The sequencing is deliberate, and it is the lesson from the previous attempt: **the hard questions get answered on real hardware before the player is written, not after.** A design built on an unverified hypothesis is how the last attempt ended up rewriting itself.
 
@@ -88,7 +92,7 @@ The [support list](platforms/SUPPORT.md) is long — every TV OS, operator box, 
 | Stack | Covers | Probe |
 |---|---|---|
 | `mse` | nearly every smart TV, operator box, console and browser | [`harness/`](platforms/harness/) — ES5, runs on Chrome 38 |
-| `avplayer` | Apple TV, iPhone, iPad, Safari on macOS | [`appletv/`](platforms/appletv/) — Swift |
+| `avplayer` | Apple TV, iPhone, iPad, Safari on macOS | [`apple/`](platforms/apple/) — Swift |
 | `exoplayer` | Android TV, Google TV, Fire TV, Android | [`exoplayer/`](platforms/exoplayer/) — Java, Media3 |
 
 Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with MSE. They differ in *which* MSE bugs they have — which is what the harness is for — not in needing new code. Only two are genuine ports: **Roku** (BrightScript) and **Apple tvOS** (no WebKit at all).
@@ -154,9 +158,17 @@ Plain http is deliberate. The DASH ad-period test stream resolves its middle per
 
 ```
 docs/architecture/     the proposal: design, API, config, errors, compatibility, roadmap
-platforms/             the device harness, test stream catalogue, per-device docs, reports
-src/                   earlier prototype — being replaced, not the reference
+contracts/             the rules every client implements, and the gates that check them
+src/apple/             the avplayer implementation — Swift, FairPlay, iOS + tvOS
+src/web/               the mse implementation — ES5, no dependencies, runs on Chrome 38
+src/core/ src/*.ts     earlier TypeScript prototype — being replaced, not the reference
+platforms/             the apps that embed the player: packaging, probe UI, reports
 ```
+
+Playback behaviour lives in `src/<stack>/`. An app under `platforms/` embeds a
+player and never implements one — five AVPlayer defaults were once wrong in the
+Apple probe for exactly that reason, and they are now written down in
+[`contracts/playback-negotiation`](contracts/playback-negotiation/SKILL.md).
 
 Planned shape of the player, optional modules on their own entry points so the core bundle stays small:
 
@@ -180,7 +192,9 @@ These are enforced, not aspirational:
 - **No secrets, ever** — not even "public" vendor test tokens.
 - **Never log** licence payloads, keys, key ids, auth headers or URL query strings.
 
-That list is why this README says "the player is not written yet" instead of something more flattering.
+That list is why this README says the `mse` player is a dumb sequential loader
+and the proposal's player is still a proposal, instead of something more
+flattering.
 
 ---
 

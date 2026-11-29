@@ -22,7 +22,7 @@ itself.
 **Current state, honestly.** The `mse` player is still a proposal; the code in
 `src/` outside those stack folders is an earlier prototype the proposal
 replaces, and is not the reference implementation. `src/apple/` is real but
-partial — it is being extracted from the probe app in `platforms/appletv/`,
+partial — it is being extracted from the probe app in `platforms/apple/`,
 which had grown playback logic that belongs in the player. `src/exoplayer/`
 does not exist yet; the Media3 client is still in `platforms/exoplayer/`.
 

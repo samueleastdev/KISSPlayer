@@ -3,26 +3,31 @@
 The device harness: a probe app, the packaging to get it onto each TV, and a
 verified catalogue of test streams.
 
-**It is not the player, and not a prototype of it.** The player does not exist
-yet ([the architecture proposal](../docs/architecture/README.md) is still a
-proposal). This folder answers the questions that have to be settled *before*
-the player is written — which is the sequencing lesson from the previous
-attempt.
+**Nothing in here is the player.** The player lives in
+[`src/<stack>/`](../src) — [`src/apple/`](../src/apple) for AVPlayer,
+[`src/web/`](../src/web) for MSE — and these are the apps that embed it:
+packaging, probe UI and measurement. A playback fix belongs in the stack
+implementation, never here. The full player the
+[architecture proposal](../docs/architecture/README.md) describes, with ABR
+and a scheduler, is still a proposal; what `src/web/` holds today is a
+deliberately dumb sequential loader.
 
 ```
 platforms/
-  contract/           the shared contracts: one report shape, one demo layout
   SUPPORT.md          every target, and how far each has got
   demo-items.json     the demo catalogue, one list for every platform
-  appletv/            native Swift probe + demo (tvOS has no WebKit)
-  harness/            the probe app: plain HTML + ES5, zero dependencies
-  harness/otnet.js    OTNet source: content id -> stitched manifest URL
-  harness/drm-min.js  minimal EME, used only by the OTNet source
-  harness/player.html the demo page: a viewing surface with real controls
   streams.json        test stream catalogue, every URL verified
-  docs/               one page per device
+  apple/              iOS + tvOS probe. Shared/, iOS/, tvOS/, one Xcode project
+  harness/            the web probe app: plain HTML + ES5, zero dependencies
+  harness/otnet.js    OTNet source: content id -> stitched manifest URL
+  harness/player.html the demo page: a viewing surface with real controls
+  androidtv/          Android TV / Fire TV WebView wrapper
+  exoplayer/          native Media3 client (not yet moved to src/exoplayer)
+  roku/               BrightScript channel (not yet moved to src/roku)
+  vega/               Amazon Vega React Native host
   tizen/              config.xml + icon for the .wgt
   lg/                 appinfo.json + icons for the .ipk
+  docs/               one page per device
   reports/            committed probe reports, one per device
   build/              staged output, gitignored
 ```
@@ -59,9 +64,9 @@ breaks, grey for the content between them -- and the badge reads "Ad · before
 
 Photographed off the set on 2026-11-27: `Jamiroquai - Love Foolosophy` via
 OTNet, Widevine licence acquired on the device, seven periods on the real
-timeline, 0 dropped frames. **This is the harness, not KissPlayer** -- the
-player is still unwritten, and what is on screen is a deliberately dumb
-sequential loader with just enough EME to fetch one licence. It is here because
+timeline, 0 dropped frames. **This is the harness app, driving the `mse`
+player in `src/web/`** -- which is a deliberately dumb sequential loader with
+just enough EME to fetch one licence, not the player the proposal describes. It is here because
 it is the first evidence that the hard parts of this target are reachable on a
 2016-era TV, not because it is the thing being built.
 
@@ -200,7 +205,7 @@ bundler, no dependencies, no build step. Because:
   sequential, no ABR, no retry — so that when a stream fails on a TV you learn
   something about the device, not about the harness.
 
-`harness/dash-min.js` does do five things on purpose, because they are what
+`src/web/dash-min.js` does do five things on purpose, because they are what
 the ad tests need: it resolves `xlink` periods, places each period from the
 segment's own `tfdt` rather than trusting the manifest, appends periods
 contiguously so playback actually crosses each boundary, walks appended
@@ -214,7 +219,7 @@ means `canplay` never fires, playback never starts, and a buffer-ahead
 throttle measuring from `currentTime` waits forever on a drain that cannot
 happen. That deadlock is in the code comments so nobody reinvents it.
 
-`harness/drm-min.js` is the one further exception, and it is loaded only by the
+`src/web/drm-min.js` is the one further exception, and it is loaded only by the
 OTNet source: enough EME to fetch one Widevine licence and play one encrypted
 stream. Every clear stream still goes through the dumb loader untouched, so a
 clear-stream failure still tells you about the device rather than about the

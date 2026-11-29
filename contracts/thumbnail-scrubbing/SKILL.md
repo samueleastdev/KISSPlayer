@@ -97,7 +97,7 @@ exactly this reason, and that is where the rule comes from.
 runs [`cases.json`](cases.json) — 25 probes over six scenarios, including the
 real demo stitch, back-to-back breaks, and positions inside a break — against
 the reference implementation in
-[`platforms/harness/timebase.js`](../../platforms/harness/timebase.js).
+[`src/web/timebase.js`](../../src/web/timebase.js).
 
 A port in another language must reproduce those cases exactly. That is the
 whole point of keeping the conversion in its own module with no knowledge of

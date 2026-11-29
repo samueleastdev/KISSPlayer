@@ -140,6 +140,9 @@ stage() {
     echo -e "${GREEN}Staging harness -> ${out#$BASE_DIR/}${NC}"
     rm -rf "$out"
     mkdir -p "$out"
+    # The player, then the probe app that embeds it. Two directories, one
+    # flat staged folder, so the pages keep referencing bare filenames.
+    cp "$BASE_DIR/src/web/"*.js "$out/" 2>/dev/null
     cp "$PLAT/harness/"*.html "$PLAT/harness/"*.css "$PLAT/harness/"*.js "$out/" 2>/dev/null
     # local-config.example.js is a template, not something to ship.
     rm -f "$out/local-config.example.js"
@@ -519,7 +522,7 @@ apple_device_id() {
 # tvOS and iOS are one source tree and one Xcode project with two targets.
 # Everything below is identical for both bar the scheme, the bundle id and
 # which device to look for.
-build_appletv() {
+build_apple() {
     local kind="${1:-tv}" scheme bundle label
     case "$kind" in
         tv)  scheme="KissProbeTV";  bundle="com.kissplayer.probe.tv";  label="Apple TV" ;;
@@ -634,7 +637,7 @@ run_conformance() {
         return 1
     }
     CASES="$BASE_DIR/contracts/thumbnail-scrubbing/cases.json" \
-    IMPL="$BASE_DIR/platforms/harness/timebase.js" node - <<'NODE'
+    IMPL="$BASE_DIR/src/web/timebase.js" node - <<'NODE'
 const fs = require('fs');
 const cases = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
 const impl = require(process.env.IMPL);
@@ -673,7 +676,7 @@ NODE
     echo -e "${DIM}Two blobs asking for the same key are one licence session.${NC}"
     echo
     CASES="$BASE_DIR/contracts/playback-negotiation/key-identity-cases.json" \
-    IMPL="$BASE_DIR/platforms/harness/drm-min.js" node - <<'NODE'
+    IMPL="$BASE_DIR/src/web/drm-min.js" node - <<'NODE'
 const fs = require('fs');
 const cases = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
 const impl = require(process.env.IMPL);
@@ -1551,8 +1554,8 @@ case "$TARGET" in
     web)        build_browser_target "Desktop / mobile browser" \
                   "Open it on this machine, or on a phone on the same network." ;;
     androidtv|android|firetv|fire) build_androidtv ;;
-    appletv|tvos)   build_appletv tv ;;
-    ios|iphone|ipad) build_appletv ios ;;
+    appletv|tvos)   build_apple tv ;;
+    ios|iphone|ipad) build_apple ios ;;
     vega)           build_vega ;;
     validate-reports) validate_reports ;;
     parity)         check_parity ;;

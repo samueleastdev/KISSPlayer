@@ -229,7 +229,7 @@ all**, Widevine included. Measured 2026-11-27 on `blah`, webOS Chrome 53.
 ## DRM: it plays
 
 The DASH stitch is `cenc`/Widevine and **the harness plays it**, ads included.
-`platforms/harness/drm-min.js` is the whole of it: get a CDM, hand it the init
+`src/web/drm-min.js` is the whole of it: get a CDM, hand it the init
 data the media carries, post the challenge, feed the licence back. One key, one
 session, no persistence, no renewal, no rotation, no FairPlay.
 
@@ -408,7 +408,7 @@ OTNet:
   `playback.drm.fairplay.certificateUrl`.
 - **The CKC comes back raw, not base64.** Servers differ, and the difference
   is invisible until playback silently fails, so
-  [`FairPlay.swift`](../appletv/KissProbeTV/FairPlay.swift) tries base64 and
+  [`FairPlayKeyLoader.swift`](../../src/apple/KissPlayerKit/FairPlayKeyLoader.swift) tries base64 and
   falls back to raw rather than assuming either.
 
 Apple needs no gap jumping here: `AVPlayer` handles the 104ms holes itself,

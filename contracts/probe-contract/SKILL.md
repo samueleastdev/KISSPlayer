@@ -61,7 +61,7 @@ the device matrix becomes a pile of anecdotes.
 | Stack | Platforms | Probe | Status |
 |---|---|---|---|
 | `mse` | webOS, Tizen, VIDAA, HbbTV, desktop/mobile browsers | [`harness/`](../../platforms/harness/) — ES5, no dependencies | built |
-| `avplayer` | tvOS, iOS, iPadOS, macOS native | [`appletv/`](../../platforms/appletv/) — Swift, AVFoundation | built for tvOS |
+| `avplayer` | tvOS, iOS, iPadOS, macOS native | [`apple/`](../../platforms/apple/) — Swift, AVFoundation | built for tvOS |
 | `exoplayer` | Android TV, Fire TV, Android | not written yet | **planned** |
 
 The three cannot share code. tvOS has no WebKit at all — verified against the

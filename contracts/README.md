@@ -41,7 +41,7 @@ answer on one platform while the others stay right:
 | Client | Stack | Lives in | Language |
 |---|---|---|---|
 | Web harness | `mse` | [`platforms/harness`](../platforms/harness) | ES5, no dependencies |
-| Apple TV | `avplayer` | [`platforms/appletv`](../platforms/appletv) | Swift, AVFoundation |
+| Apple TV | `avplayer` | [`platforms/apple`](../platforms/apple) | Swift, AVFoundation |
 | Android | `exoplayer` | — | planned |
 
 ## What is enforced, and what is on trust

@@ -25,7 +25,7 @@ One layout. One catalogue. Every platform.
 | Platform | Demo | Status |
 |---|---|---|
 | `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | built |
-| `avplayer` | [`platforms/appletv/`](../../platforms/appletv/) | built |
+| `avplayer` | [`platforms/apple/`](../../platforms/apple/) | built |
 | `exoplayer` | — | planned |
 
 ## One catalogue

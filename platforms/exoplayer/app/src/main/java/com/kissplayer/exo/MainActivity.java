@@ -28,30 +28,19 @@ import android.util.Log;
 import android.view.ViewGroup;
 
 import androidx.annotation.OptIn;
-import androidx.media3.common.C;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.dash.DashMediaSource;
-import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
-import androidx.media3.exoplayer.drm.DrmSessionManager;
-import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
-import androidx.media3.exoplayer.drm.HttpMediaDrmCallback;
-import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.ui.PlayerView;
+
+import com.kissplayer.player.KissPlayer;
 
 @OptIn(markerClass = UnstableApi.class)
 public class MainActivity extends Activity {
 
     private static final String TAG = "KissExo";
 
-    private ExoPlayer player;
+    private KissPlayer kiss;
     private PlayerView view;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private Runnable beat;
 
     private static void log(String s) { Log.i(TAG, s); }
 
@@ -131,99 +120,26 @@ public class MainActivity extends Activity {
                     + Math.round(b.duration) + "s");
         }
 
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory();
-
-        DrmSessionManager drm = DrmSessionManager.DRM_UNSUPPORTED;
+        String licence = null;
         if (s.encrypted) {
-            String licence = s.licenceUrl("widevine");
+            licence = s.licenceUrl("widevine");
             if (licence == null) {
                 log("status: encrypted but the mint returned no session token");
                 return;
             }
-            log("play: DRM requesting widevine");
-            drm = new DefaultDrmSessionManager.Builder()
-                    .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID,
-                            FrameworkMediaDrm.DEFAULT_PROVIDER)
-                    // Not multi-session: the whole stitch declares one key id,
-                    // measured against the manifest, and asking the CDM to
-                    // re-key per period is what froze a 2017 Samsung for
-                    // thirty seconds. See contracts/playback-negotiation.
-                    .setMultiSession(false)
-                    .build(new HttpMediaDrmCallback(licence, http));
         }
 
-        final DrmSessionManager sessions = drm;
-        MediaSource source = new DashMediaSource.Factory(http)
-                .setDrmSessionManagerProvider(item -> sessions)
-                .createMediaSource(MediaItem.fromUri(s.url));
-
-        player = new ExoPlayer.Builder(this).build();
-        view.setPlayer(player);
-
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                log("play: state " + stateName(state));
-                if (state == Player.STATE_READY) {
-                    log("play: ready, duration "
-                            + Math.round(player.getDuration() / 1000.0) + "s");
-                }
-            }
-
-            @Override
-            public void onPlayerError(PlaybackException e) {
-                // errorCodeName is the useful half and carries nothing secret.
-                log("play: FAIL " + e.getErrorCodeName() + " — " + e.getMessage());
-            }
-
-            @Override
-            public void onIsPlayingChanged(boolean isPlaying) {
-                log("play: isPlaying " + isPlaying);
-            }
-        });
-
-        player.setMediaSource(source);
-        player.prepare();
-        player.setPlayWhenReady(true);
-
-        // The same heartbeat the web harness emits, in the same shape, so a
-        // stuck clock looks identical whichever client produced it.
-        beat = new Runnable() {
-            private long last = -1;
-            @Override
-            public void run() {
-                if (player == null) return;
-                long t = player.getCurrentPosition();
-                String moved = last < 0 ? "first"
-                        : String.format(java.util.Locale.UK, "%.2fs", (t - last) / 1000.0);
-                last = t;
-                log(String.format(java.util.Locale.UK,
-                        "beat t=%.2f moved=%s state=%s playing=%s buffered=%ds",
-                        t / 1000.0, moved, stateName(player.getPlaybackState()),
-                        player.isPlaying(), player.getBufferedPosition() / 1000));
-                ui.postDelayed(this, 10000);
-            }
-        };
-        ui.postDelayed(beat, 10000);
-    }
-
-    private static String stateName(int s) {
-        switch (s) {
-            case Player.STATE_IDLE: return "IDLE";
-            case Player.STATE_BUFFERING: return "BUFFERING";
-            case Player.STATE_READY: return "READY";
-            case Player.STATE_ENDED: return "ENDED";
-            default: return "?" + s;
-        }
+        // Playback is the player's. This activity supplies a URL and a
+        // licence endpoint and renders the surface; it does not build a
+        // MediaSource or decide how a stitch is keyed.
+        kiss = new KissPlayer(this, MainActivity::log);
+        kiss.load(s.url, licence);
+        view.setPlayer(kiss.player());
     }
 
     @Override
     protected void onDestroy() {
-        if (beat != null) ui.removeCallbacks(beat);
-        if (player != null) {
-            player.release();
-            player = null;
-        }
+        if (kiss != null) { kiss.stop(); kiss = null; }
         super.onDestroy();
     }
 }

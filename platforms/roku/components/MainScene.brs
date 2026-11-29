@@ -73,24 +73,20 @@ sub onMint()
         say(line)
     end for
 
-    content = CreateObject("roSGNode", "ContentNode")
-    content.url = r.url
-    content.streamFormat = "dash"
-    content.title = title
-
+    licence = invalid
     if r.encrypted
         if r.licenceUrl = invalid
             say("status: encrypted but the mint returned no session token")
             return
         end if
         say("play: DRM requesting widevine")
-        ' The licence url carries the session token, so it is set and never
-        ' printed. Roku fetches the licence itself from here.
-        content.drmParams = { keySystem: "Widevine", licenseServerURL: r.licenceUrl }
+        licence = r.licenceUrl
     end if
 
-    m.video.content = content
-    m.video.control = "play"
+    ' Playback is the player's. This scene supplies a url and a licence
+    ' endpoint and owns the surface; it does not build a ContentNode or
+    ' decide a key system. src/roku/KissPlayer.brs.
+    KissPlayer_load(m.video, KissPlayer_content(r.url, title, licence))
 end sub
 
 sub onState()

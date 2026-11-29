@@ -1213,6 +1213,9 @@ build_roku() {
     rm -rf "$build"; mkdir -p "$build"
 
     cp -R "$out/source" "$out/components" "$out/images" "$out/manifest" "$build/" || return 1
+    # The player, from src/roku, staged into source/ beside the channel's own
+    # BrightScript. Shared, never duplicated into the channel.
+    cp "$BASE_DIR/src/roku/"*.brs "$build/source/" || return 1
 
     # The OTNet key, from the one source every target reads. Staged, never
     # committed - platforms/build is gitignored.

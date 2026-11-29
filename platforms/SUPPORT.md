@@ -21,7 +21,7 @@ them:
 |---|---|---|
 | `mse` | nearly every smart TV, operator box, console and browser on this list | [`src/web/`](../src/web/) — ES5, no dependencies, runs on Chrome 38; app in [`harness/`](harness/) |
 | `avplayer` | Apple TV, iPhone, iPad, Safari on macOS | [`src/apple/`](../src/apple/) — Swift; app in [`apple/`](apple/) |
-| `exoplayer` | Android TV, Google TV, Fire TV, Android phones | [`exoplayer/`](exoplayer/) — Media3, Java. Measured playing on 2026-11-28; not yet moved to `src/exoplayer/` |
+| `exoplayer` | Android TV, Google TV, Fire TV, Android phones | [`src/exoplayer/`](../src/exoplayer/) — Media3, Java. Measured playing on 2026-11-28; app shell in [`exoplayer/`](exoplayer/) |
 
 The long tail — Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan — are all browsers
 with MSE. They differ in *which* MSE bugs they have, which is exactly what the

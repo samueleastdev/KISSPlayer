@@ -3,6 +3,10 @@ plugins {
 }
 
 android {
+    // The player lives in src/exoplayer, shared by every Android client and
+    // never duplicated into an app. platforms/ holds the app shell.
+    sourceSets["main"].java.srcDirs("src/main/java", "../../../src/exoplayer")
+
     namespace = "com.kissplayer.exo"
     compileSdk = 36
 

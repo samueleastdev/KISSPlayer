@@ -16,15 +16,18 @@ itself.
 |---|---|---|
 | `mse` | `src/` (TypeScript) | Smart TVs, operator boxes, consoles, browsers |
 | `avplayer` | `src/apple/` (Swift) | Apple TV, iPhone, iPad — tvOS has no WebKit, so this is the only option there |
-| `exoplayer` | `src/exoplayer/` (Media3) | Android TV, Google TV, Fire TV, Android phones |
+| `exoplayer` | `src/exoplayer/` (Media3, Java) | Android TV, Google TV, Fire TV, Android phones |
 | `roku` | `src/roku/` (BrightScript) | Roku — its own player, no MSE and no JavaScript |
 
-**Current state, honestly.** The `mse` player is still a proposal; the code in
-`src/` outside those stack folders is an earlier prototype the proposal
-replaces, and is not the reference implementation. `src/apple/` is real but
-partial — it is being extracted from the probe app in `platforms/apple/`,
-which had grown playback logic that belongs in the player. `src/exoplayer/`
-does not exist yet; the Media3 client is still in `platforms/exoplayer/`.
+**Current state, honestly.** All four stack folders exist and all four hold
+real playback code. None of them is the player the
+[proposal](docs/architecture/README.md) describes: that one has an ABR engine
+and a scheduler, and none of these do. `src/web/` is a deliberately dumb
+sequential loader. `src/apple/` is the most complete — scrub thumbnails,
+subtitles, chapters and a full-screen player. `src/exoplayer/` and
+`src/roku/` hold the playback decisions for their stacks and little else.
+The TypeScript under `src/core/` and `src/*.ts` is the earlier prototype the
+proposal replaces and is not the reference implementation.
 
 **Playback decisions belong in `src/<stack>/`, never in an app.** The probe
 apps and demos under `platforms/` are UI and measurement. If a fix changes how

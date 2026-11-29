@@ -4,8 +4,9 @@ The device harness: a probe app, the packaging to get it onto each TV, and a
 verified catalogue of test streams.
 
 **Nothing in here is the player.** The player lives in
-[`src/<stack>/`](../src) — [`src/apple/`](../src/apple) for AVPlayer,
-[`src/web/`](../src/web) for MSE — and these are the apps that embed it:
+[`src/<stack>/`](../src) — [`src/apple/`](../src/apple),
+[`src/web/`](../src/web), [`src/exoplayer/`](../src/exoplayer) and
+[`src/roku/`](../src/roku) — and these are the apps that embed it:
 packaging, probe UI and measurement. A playback fix belongs in the stack
 implementation, never here. The full player the
 [architecture proposal](../docs/architecture/README.md) describes, with ABR
@@ -22,8 +23,8 @@ platforms/
   harness/otnet.js    OTNet source: content id -> stitched manifest URL
   harness/player.html the demo page: a viewing surface with real controls
   androidtv/          Android TV / Fire TV WebView wrapper
-  exoplayer/          native Media3 client (not yet moved to src/exoplayer)
-  roku/               BrightScript channel (not yet moved to src/roku)
+  exoplayer/          Android app shell; the player is src/exoplayer
+  roku/               Roku channel shell; the player is src/roku
   vega/               Amazon Vega React Native host
   tizen/              config.xml + icon for the .wgt
   lg/                 appinfo.json + icons for the .ipk

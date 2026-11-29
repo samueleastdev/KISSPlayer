@@ -47,6 +47,9 @@ struct OTNetSession {
     /// Scrub thumbnails, when the mint built a BIF for this title. Keyed by
     /// SOURCE time -- see contracts/thumbnail-scrubbing.
     let bifURL: URL?
+    /// Sidecar metadata: sections, each holding the items that become
+    /// chapters. Also keyed by SOURCE time.
+    let metadataURL: URL?
 
     struct AdBreak: Decodable {
         let type: String
@@ -151,8 +154,43 @@ enum OTNet {
                 fairplayCertificateURL: (fairplay?["certificateUrl"] as? String).flatMap(URL.init(string:)),
                 // resources sits inside playback, not at the document root.
                 bifURL: ((playback["resources"] as? [String: Any])?["bif"] as? String)
+                    .flatMap(URL.init(string:)),
+                metadataURL: ((playback["resources"] as? [String: Any])?["metadata"] as? String)
                     .flatMap(URL.init(string:))
             )))
+        }.resume()
+    }
+
+    /// Chapters from the sidecar metadata.
+    ///
+    /// The file describes the ORIGINAL asset, so every `time` in it is
+    /// source time while the bar a mark is drawn on counts the ads too.
+    /// Converted on the way out, which is the opposite direction to
+    /// thumbnails and the reason TimeBase has both.
+    ///
+    /// Shape: sections[] each with items[] of { title, time, duration }.
+    /// Sections are the grouping; the items are the chapters.
+    static func chapters(metadata url: URL,
+                         breaks: [TimeBase.Break],
+                         completion: @escaping ([KissPlayer.Chapter]) -> Void) {
+        URLSession.shared.dataTask(with: url) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data, (200..<300).contains(code),
+                  let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let sections = doc["sections"] as? [[String: Any]]
+            else { completion([]); return }
+
+            var out: [KissPlayer.Chapter] = []
+            for section in sections {
+                for item in (section["items"] as? [[String: Any]]) ?? [] {
+                    guard let title = item["title"] as? String,
+                          let source = item["time"] as? Double,
+                          let stitched = TimeBase.sourceToStitched(source, breaks: breaks)
+                    else { continue }
+                    out.append(.init(title: title, start: stitched))
+                }
+            }
+            completion(out.sorted { $0.start < $1.start })
         }.resume()
     }
 

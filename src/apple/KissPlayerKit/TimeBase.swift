@@ -44,6 +44,24 @@ public enum TimeBase {
     }
 
     /// Which break the playhead is inside, if any.
+    /// Position in the source asset to position on the playhead.
+    ///
+    /// The other direction, and the one chapter marks need: chapter times
+    /// describe the programme without its ads, the bar they are drawn on
+    /// counts the ads too. A port of sourceToStitched in src/web/timebase.js,
+    /// including its trick of comparing in SOURCE terms so the walk stays
+    /// monotonic -- a break at stitched `at` sits at source `at - shiftSoFar`.
+    public static func sourceToStitched(_ source: Double, breaks: [Break]) -> Double? {
+        guard source >= 0 else { return nil }
+        let sorted = breaks.sorted { $0.at < $1.at }
+        var stitched = source
+        for (i, b) in sorted.enumerated() {
+            let shift = sorted[..<i].reduce(0.0) { $0 + $1.dur }
+            if (b.at - shift).rounded(toPlaces: 6) <= source { stitched += b.dur }
+        }
+        return stitched.rounded(toPlaces: 6)
+    }
+
     public static func adAt(_ stitched: Double, breaks: [Break]) -> Int? {
         for (i, b) in breaks.enumerated() where stitched >= b.at && stitched < b.at + b.dur {
             return i

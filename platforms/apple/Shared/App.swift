@@ -13,13 +13,19 @@ import SwiftUI
 
 @main
 struct KissProbeTVApp: App {
+    /// The catalogue and the playback it drives. Media lists it,
+    /// KissPlayerView plays it; there is no separate demo surface, because
+    /// the player already draws the segmented timeline and the ad badge
+    /// that contracts/demo-layout asks for.
+    @StateObject private var demo = DemoModel()
+
     var body: some Scene {
         WindowGroup {
             TabView {
-                DemoView()
-                    .tabItem { Text("Demo") }
+                MediaLibraryView(model: demo)
+                    .tabItem { Label("Media", systemImage: "play.rectangle.on.rectangle") }
                 ContentView()
-                    .tabItem { Text("Probe") }
+                    .tabItem { Label("Probe", systemImage: "chart.bar.doc.horizontal") }
             }
         }
     }

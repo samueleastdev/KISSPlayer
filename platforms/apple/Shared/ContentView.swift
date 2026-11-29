@@ -8,12 +8,53 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var model = ProbeModel()
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    private var narrow: Bool { widthClass == .compact }
+    #else
+    private var narrow: Bool { false }
+    #endif
 
     var body: some View {
-        HStack(alignment: .top, spacing: 40) {
-            VStack(alignment: .leading, spacing: 18) {
+        // Side by side on a television or an iPad, stacked on a phone. The
+        // first version was the TV layout everywhere: a fixed 520pt column
+        // plus 60pt padding each side is 640pt of content on a 390pt screen,
+        // so on an iPhone the controls sat off the edge and the screen read
+        // as blank.
+        Group {
+            if narrow {
+                VStack(alignment: .leading, spacing: 18) {
+                    controls
+                    log
+                }
+            } else {
+                HStack(alignment: .top, spacing: 40) {
+                    controls.frame(width: 520)
+                    log
+                }
+            }
+        }
+        .padding(narrow ? 20 : 60)
+        .onAppear {
+            model.probeCapabilities()
+            #if os(tvOS)
+            // Run without being asked. A television has no keyboard and the
+            // person who installed this is usually at a laptop in another
+            // room, so a probe that waits for a remote press is a probe that
+            // does not get run.
+            //
+            // Not on a phone: the person holding it can press the button,
+            // and autostarting means a screen full of nothing while audio
+            // plays from a stream nobody asked for.
+            model.runStreams()
+            #endif
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 18) {
                 Text("KissPlayer Device Probe")
-                    .font(.largeTitle).bold()
+                    .font(narrow ? .title2.bold() : .largeTitle.bold())
                 Text(model.deviceLine)
                     .font(.headline).foregroundStyle(.secondary)
 
@@ -28,10 +69,12 @@ struct ContentView: View {
                 Text(model.status)
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(width: 520)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            ScrollView {
+    private var log: some View {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(model.lines.enumerated()), id: \.offset) { _, line in
                         Text(line)
@@ -40,17 +83,7 @@ struct ContentView: View {
                                              ? .orange : .primary)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(60)
-        .onAppear {
-            model.probeCapabilities()
-            // Run without being asked. A television has no keyboard and the
-            // person who installed this is usually at a laptop in another
-            // room, so a probe that waits for a remote press is a probe that
-            // does not get run. The buttons stay for re-running by hand.
-            model.runStreams()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

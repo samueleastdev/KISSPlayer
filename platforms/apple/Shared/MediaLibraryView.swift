@@ -1,0 +1,99 @@
+import SwiftUI
+
+/// The catalogue, as the first thing the app shows: pick something, and it
+/// opens in the full-screen player.
+///
+/// It used to be a row of buttons at the bottom of the Demo screen, below
+/// the instrumentation, which is backwards -- choosing what to watch is the
+/// first thing a person does and the measurement surface is the specialist
+/// one. contracts/demo-layout: one catalogue, every platform, led by the
+/// OTNet SSAI titles because they are the hardest thing the player does.
+struct MediaLibraryView: View {
+    @ObservedObject var model: DemoModel
+    @State private var fullScreen = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if model.items.isEmpty {
+                        Text(model.status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 40)
+                    }
+                    // Catalogue order. The three DASH entries are absent
+                    // rather than disabled: AVFoundation has no MPD parser,
+                    // so this stack genuinely cannot play them, and the
+                    // contract says a client shows only what it can play.
+                    ForEach(model.items) { item in
+                        DemoItemRow(item: item, playing: model.playingID == item.id) {
+                            model.play(item)
+                            fullScreen = true
+                        }
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("KissPlayer")
+        }
+        .onAppear {
+            // Tabs re-appear; the catalogue only needs reading once.
+            if model.items.isEmpty { model.load() }
+        }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $fullScreen) {
+            KissPlayerView(player: model.kiss,
+                           title: model.currentTitle,
+                           onDone: {
+                               // Closing the player stops it. Leaving it
+                               // running means audio from behind a list with
+                               // nothing on screen to pause it.
+                               model.stop()
+                               fullScreen = false
+                           })
+        }
+        #endif
+    }
+}
+
+struct DemoItemRow: View {
+    let item: DemoModel.Item
+    let playing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: playing ? "play.circle.fill" : "play.circle")
+                    .font(.title3)
+                    .foregroundStyle(playing ? Color.accentColor : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.subheadline.weight(.semibold))
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !item.showcases.isEmpty {
+                        Text(item.showcases.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(playing ? Color.accentColor.opacity(0.15) : Color.white.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - the segmented timeline
+
+/// One pill per block of the timeline, sized by its real duration.
+///
+/// A server-stitched stream genuinely IS a sequence of blocks, so the bar
+/// says so. Gaps are cut from each block's right edge rather than added
+/// between them, which keeps every block's offset true to the timeline.

@@ -663,12 +663,26 @@ let failed = 0, ran = 0;
 
 for (const group of cases.cases) {
   let groupBad = 0;
-  for (const probe of group.probes) {
+  for (let probe of group.probes) {
     ran++;
     const got = impl.stitchedToSource(probe.stitched, group.breaks);
     const want = probe.expect;
-    const ok = (got === null && want === null) ||
-               (got !== null && want !== null && Math.abs(got - want) < 1e-6);
+    let ok = (got === null && want === null) ||
+             (got !== null && want !== null && Math.abs(got - want) < 1e-6);
+
+    // Round trip, which is what gates the OTHER direction. Outside a break
+    // the two conversions are inverses, so every probe that has a source
+    // answer also checks sourceToStitched without needing its own fixture.
+    // Chapter marks depend on that direction and nothing else tested it.
+    if (ok && want !== null && typeof impl.sourceToStitched === 'function') {
+      const back = impl.sourceToStitched(want, group.breaks);
+      if (back === null || Math.abs(back - probe.stitched) > 1e-6) {
+        ok = false;
+        probe = Object.assign({}, probe, {
+          why: `round trip: source ${want} -> stitched ${back}, expected ${probe.stitched}`
+        });
+      }
+    }
     if (!ok) {
       if (!groupBad) console.log(`  ${R}FAIL${N} ${group.name}`);
       groupBad++; failed++;

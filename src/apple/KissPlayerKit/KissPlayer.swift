@@ -31,10 +31,31 @@ public final class KissPlayer: ObservableObject {
     @Published public private(set) var position: Double = 0
     @Published public private(set) var duration: Double = 0
     @Published public private(set) var isPlaying = false
-    @Published public private(set) var subtitleOptions: [AVMediaSelectionOption] = []
+    /// Subtitle tracks parsed from the master playlist, not AVFoundation's
+    /// legible group. See Subtitles.swift for why the native pipeline is
+    /// bypassed on stitched streams.
+    @Published public private(set) var subtitleTracks: [SubtitleTrack] = []
+    @Published public private(set) var selectedSubtitle: SubtitleTrack?
+    /// The cue that should be on screen right now, or empty.
+    @Published public private(set) var activeCue: String = ""
     /// Scrub thumbnails, once the BIF has loaded. nil means this title has
     /// none, or it has not arrived yet.
     @Published public private(set) var thumbnails: ThumbnailIndex?
+
+    /// Chapters, when the host has them. Positions are STITCHED time, the
+    /// same base the playhead reads, because a chapter mark is a place on
+    /// the bar the viewer is looking at.
+    @Published public var chapters: [Chapter] = []
+
+    public struct Chapter: Identifiable, Equatable {
+        public let id = UUID()
+        public let title: String
+        public let start: Double
+        public init(title: String, start: Double) {
+            self.title = title
+            self.start = start
+        }
+    }
 
     /// The ad breaks this stream was stitched with. The player needs them for
     /// the thumbnail time-base conversion; a host that has none passes none
@@ -52,7 +73,6 @@ public final class KissPlayer: ObservableObject {
     private var keySession: AVContentKeySession?
     private var keyLoader: FairPlayKeyLoader?
     private var timeObserver: Any?
-    private var legibleGroup: AVMediaSelectionGroup?
     private let queue = DispatchQueue(label: "kissplayer.fairplay")
 
     public init() {}
@@ -119,6 +139,7 @@ public final class KissPlayer: ObservableObject {
 
     private func attach(_ asset: AVURLAsset) {
         activateAudioSession()
+        loadSubtitles(from: asset.url)
         let item = AVPlayerItem(asset: asset)
         let p = AVPlayer(playerItem: item)
 
@@ -136,7 +157,8 @@ public final class KissPlayer: ObservableObject {
         player = p
         isPlaying = true
         observe(p)
-        deselectSubtitles(item)
+        deselectNativeSubtitles(item)
+        loadChapters(item)
         p.play()
     }
 
@@ -199,29 +221,82 @@ public final class KissPlayer: ObservableObject {
     }
 
     // MARK: - Subtitles
-    //
-    // Deselected on load. AVFoundation otherwise auto-picks a legible track
-    // from the system's language preferences, so a stream comes up with
-    // subtitles nobody asked for in a language nobody chose.
-    private func deselectSubtitles(_ item: AVPlayerItem) {
-        Task { @MainActor in
-            for _ in 0..<40 where item.status != .readyToPlay {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                  !group.options.isEmpty else { return }
-            item.select(nil, in: group)
-            self.legibleGroup = group
-            self.subtitleOptions = group.options.filter {
-                !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+
+    /// Load and parse the tracks ourselves, and keep AVFoundation's own
+    /// legible group deselected so it never paints a second, drifting set of
+    /// cues underneath ours.
+    private func loadSubtitles(from master: URL) {
+        Task { [weak self] in
+            let tracks = await HLSSubtitleLoader.load(masterUrl: master)
+            await MainActor.run {
+                guard let self else { return }
+                self.subtitleTracks = tracks
+                self.onLog?("\(tracks.count) subtitle track(s): "
+                            + tracks.map(\.language).joined(separator: ","))
             }
         }
     }
 
+    private func deselectNativeSubtitles(_ item: AVPlayerItem) {
+        Task { @MainActor in
+            for _ in 0..<40 where item.status != .readyToPlay {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard let group = try? await item.asset
+                    .loadMediaSelectionGroup(for: .legible) else { return }
+            item.select(nil, in: group)
+        }
+    }
+
     /// Pass nil for off.
-    public func selectSubtitle(_ option: AVMediaSelectionOption?) {
-        guard let group = legibleGroup else { return }
-        player?.currentItem?.select(option, in: group)
+    public func selectSubtitle(_ track: SubtitleTrack?) {
+        selectedSubtitle = track
+        activeCue = ""
+        refreshCue()
+    }
+
+    /// Cues are matched against the playhead directly: the server built this
+    /// VTT for this stitch, so they are already in stitched time.
+    private func refreshCue() {
+        guard let track = selectedSubtitle else {
+            if !activeCue.isEmpty { activeCue = "" }
+            return
+        }
+        let now = position
+        let text = track.cues.first { now >= $0.start && now < $0.end }?.text ?? ""
+        if text != activeCue { activeCue = text }
+    }
+
+    // MARK: - Chapters
+    //
+    // Read from the asset, never invented. An HLS asset carries them when
+    // the packager wrote them and carries none when it did not, and an empty
+    // list is the honest answer rather than a set of marks derived from
+    // something else and presented as chapters.
+    private func loadChapters(_ item: AVPlayerItem) {
+        Task { @MainActor in
+            for _ in 0..<40 where item.status != .readyToPlay {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            let languages = Locale.preferredLanguages
+            guard let groups = try? await item.asset
+                    .loadChapterMetadataGroups(bestMatchingPreferredLanguages: languages),
+                  !groups.isEmpty
+            else { return }
+
+            var found: [Chapter] = []
+            for group in groups {
+                let start = group.timeRange.start.seconds
+                guard start.isFinite else { continue }
+                let titleItem = group.items.first { $0.commonKey == .commonKeyTitle }
+                let title = (try? await titleItem?.load(.stringValue)) ?? nil
+                found.append(Chapter(title: title ?? "Chapter \(found.count + 1)", start: start))
+            }
+            if !found.isEmpty {
+                self.chapters = found.sorted { $0.start < $1.start }
+                self.onLog?("chapters: \(found.count) from the asset")
+            }
+        }
     }
 
     // MARK: - Observation
@@ -233,6 +308,7 @@ public final class KissPlayer: ObservableObject {
             guard let self else { return }
             self.position = t.seconds.isFinite ? t.seconds : 0
             self.isPlaying = p.timeControlStatus == .playing
+            self.refreshCue()
             let d = p.currentItem?.duration.seconds ?? 0
             if d.isFinite, d > 0, d != self.duration {
                 let was = self.duration
@@ -249,10 +325,12 @@ public final class KissPlayer: ObservableObject {
         player = nil
         keySession = nil
         keyLoader = nil
-        legibleGroup = nil
-        subtitleOptions = []
+        subtitleTracks = []
+        selectedSubtitle = nil
+        activeCue = ""
         thumbnails = nil
         adBreaks = []
+        chapters = []
         position = 0
         duration = 0
         isPlaying = false

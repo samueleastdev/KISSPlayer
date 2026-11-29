@@ -64,9 +64,11 @@ public class MainActivity extends Activity {
         // and on a television the D-pad drives ExoPlayer's own controller.
         view.setUseController(true);
         view.setControllerShowTimeoutMs(3500);
+        insetForOverscan(view);
 
         list = new ListView(this);
         list.setBackgroundColor(0xFF101418);
+        insetSafeArea(list);
 
         root = new FrameLayout(this);
         root.addView(list, new FrameLayout.LayoutParams(
@@ -113,6 +115,32 @@ public class MainActivity extends Activity {
         }
 
         showCatalogue(cfg);
+    }
+
+    /**
+     * Keep UI out of the overscan.
+     *
+     * A television crops the edges of what it is sent -- how much is the
+     * panel's business, not the app's -- so anything drawn at the edge is
+     * simply not on screen. Measured here: the clock and the settings button
+     * were both half off a Technika panel. 5% a side is the usual allowance
+     * and what Android TV asks for.
+     *
+     * The video itself is deliberately NOT inset: it should fill the panel
+     * and be cropped like any other picture. Only the controls move in.
+     */
+    private void insetForOverscan(PlayerView v) {
+        android.view.View controller = v.findViewById(androidx.media3.ui.R.id.exo_controller);
+        if (controller != null) insetSafeArea(controller);
+    }
+
+    private void insetSafeArea(android.view.View v) {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        int x = Math.round(m.widthPixels * 0.05f);
+        int y = Math.round(m.heightPixels * 0.05f);
+        v.setPadding(x, y, x, y);
+        // Only a ViewGroup can draw past its padding; a plain View cannot.
+        if (v instanceof ViewGroup) ((ViewGroup) v).setClipToPadding(false);
     }
 
     /** The list. Nothing plays until a row is chosen. */

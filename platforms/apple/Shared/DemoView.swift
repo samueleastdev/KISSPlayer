@@ -8,6 +8,7 @@
 
 import AVFoundation
 import AVKit
+import Combine
 import SwiftUI
 
 struct DemoView: View {
@@ -182,13 +183,9 @@ final class DemoModel: ObservableObject {
     /// bug: five playback decisions lived in this file and a sibling client
     /// in the same organisation had already paid for all five.
     let kiss = KissPlayer()
-    @Published var player: AVPlayer?
     @Published var items: [Item] = []
     @Published var blocks: [Block] = []
     @Published var adBreaks: [OTNetSession.AdBreak] = []
-    @Published var position: Double = 0
-    @Published var duration: Double = 0
-    @Published var paused = true
     @Published var subtitleLabel = "Subtitles: off"
     @Published var renditionLine = ""
 
@@ -200,10 +197,31 @@ final class DemoModel: ObservableObject {
         didSet { if status != oldValue { Beacon.log("demo: " + status) } }
     }
 
-    private var timeObserver: Any?
+    private var tick: AnyCancellable?
+    private var playerChanges: AnyCancellable?
+    private lazy var harness = DemoHarness(kiss: kiss) { [weak self] d in self?.seek(d) }
+
+    init() {
+        // position, duration and paused read through to the player rather
+        // than being copies, so a change inside KissPlayer has to be
+        // republished here or SwiftUI never re-renders. Without this the
+        // transport bar renders once and then sits still.
+        playerChanges = kiss.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
 
     /// The ad breaks as the shared arithmetic wants them. The mint speaks
     /// {startTime, duration}; contracts/thumbnail-scrubbing speaks {at, dur}.
+    /// Read through to the player. These used to be @Published copies kept in
+    /// step by a second periodic observer on the same AVPlayer -- two
+    /// observers, two sources of truth, and the module's own published values
+    /// going unread. One owner now: KissPlayer.
+    var player: AVPlayer? { kiss.player }
+    var position: Double { kiss.position }
+    var duration: Double { kiss.duration }
+    var paused: Bool { !kiss.isPlaying }
+
     private var timeBreaks: [TimeBase.Break] {
         adBreaks.map { .init(at: $0.startTime, dur: $0.duration) }
     }
@@ -319,146 +337,8 @@ final class DemoModel: ObservableObject {
         }
     }
 
-    /// Read the master playlist and report its SHAPE, never its contents.
-    ///
-    /// Chasing "video plays, audio is silent" from the client side alone got
-    /// as far as proving the audio path is healthy -- volume up, not muted,
-    /// .playback category, routed to the speaker -- and exactly one FairPlay
-    /// key request for the session. The next question is whether the audio
-    /// rendition is separately keyed, and only the manifest can answer it.
-    ///
-    /// No URL, query string or URI is logged: those carry the session token,
-    /// which is on the never-log list in CLAUDE.md. Tag names, counts and
-    /// non-URI attributes only.
-    private func probeManifestShape(_ url: URL) {
-        URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data, let text = String(data: data, encoding: .utf8) else {
-                Beacon.log("demo: manifest probe: unreadable"); return
-            }
-            var media: [String] = []
-            var keys: [String] = []
-            var variants = 0
-            for raw in text.split(separator: "\n") {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                if line.hasPrefix("#EXT-X-STREAM-INF") {
-                    variants += 1
-                    // The whole line is safe: STREAM-INF carries no URI (the
-                    // URI is the following line, which is never logged).
-                    // AUDIO= is the attribute that pairs a variant with the
-                    // audio rendition group -- without it a player renders
-                    // video and nothing else, while the media selection group
-                    // still cheerfully lists the audio option.
-                    if variants <= 2 { Beacon.log("demo: manifest VARIANT \(line.prefix(200))") }
-                }
-                let strip: (String) -> String = { s in
-                    s.split(separator: ",")
-                     .filter { !$0.uppercased().contains("URI") }
-                     .joined(separator: ",")
-                }
-                if line.hasPrefix("#EXT-X-MEDIA") { media.append(strip(line)) }
-                if line.hasPrefix("#EXT-X-KEY") || line.hasPrefix("#EXT-X-SESSION-KEY") {
-                    keys.append(strip(line))
-                }
-            }
-            var types: [String: Int] = [:]
-            for m in media {
-                let t = m.components(separatedBy: "TYPE=").dropFirst().first?
-                    .components(separatedBy: ",").first ?? "?"
-                types[t, default: 0] += 1
-            }
-            Beacon.log("demo: manifest: \(variants) variant(s), \(media.count) EXT-X-MEDIA "
-                       + "\(types.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")), "
-                       + "\(keys.count) key line(s)")
-            for m in media where !m.uppercased().contains("TYPE=SUBTITLES") {
-                Beacon.log("demo: manifest MEDIA \(m.prefix(180))")
-            }
-            // Audio is its own rendition here, so it has its own playlist and
-            // therefore its own EXT-X-KEY. Compare the two: if they key
-            // differently and only one key was ever requested, the unasked
-            // one is the silence. URIs are compared but never logged -- only
-            // whether they match, and the non-URI attributes.
-            self.compareRenditionKeys(master: url, body: text)
-            for k in keys.prefix(4) { Beacon.log("demo: manifest KEY \(k.prefix(180))") }
-        }.resume()
-    }
-
-    /// Fetch the audio rendition playlist and the first video variant, and
-    /// report how each is encrypted. Attributes only; a KEY line's URI is the
-    /// licence locator and is never logged.
-    private func compareRenditionKeys(master: URL, body: String) {
-        func uri(after tag: String, in line: String) -> String? {
-            guard line.hasPrefix(tag),
-                  let r = line.range(of: "URI=\"") else { return nil }
-            let rest = line[r.upperBound...]
-            guard let end = rest.firstIndex(of: "\"") else { return nil }
-            return String(rest[..<end])
-        }
-        var audioURI: String? = nil
-        var videoURI: String? = nil
-        let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        for (i, line) in lines.enumerated() {
-            if line.hasPrefix("#EXT-X-MEDIA"), line.uppercased().contains("TYPE=AUDIO"),
-               audioURI == nil {
-                audioURI = uri(after: "#EXT-X-MEDIA", in: line)
-            }
-            if line.hasPrefix("#EXT-X-STREAM-INF"), videoURI == nil, i + 1 < lines.count {
-                let next = lines[i + 1]
-                if !next.isEmpty, !next.hasPrefix("#") { videoURI = next }
-            }
-        }
-        func report(_ label: String, _ rel: String?, _ done: @escaping (String?) -> Void) {
-            guard let rel, let u = URL(string: rel, relativeTo: master) else {
-                Beacon.log("demo: \(label) playlist: no URI"); done(nil); return
-            }
-            URLSession.shared.dataTask(with: u) { d, _, _ in
-                guard let d, let t = String(data: d, encoding: .utf8) else {
-                    Beacon.log("demo: \(label) playlist: unreadable"); done(nil); return
-                }
-                let keys = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { $0.hasPrefix("#EXT-X-KEY") || $0.hasPrefix("#EXT-X-SESSION-KEY") }
-                let attrs = keys.map { k in
-                    k.split(separator: ",").filter { !$0.uppercased().contains("URI") }
-                        .joined(separator: ",")
-                }
-                let discos = t.components(separatedBy: "#EXT-X-DISCONTINUITY").count - 1
-                // DISTINCT key URIs, not the URIs. One per period means a key
-                // request per period; the client has only ever made one.
-                let distinct = Set(keys.compactMap { uri(after: "#EXT-X-KEY", in: $0) }).count
-                // EXT-X-MAP is the init segment: it carries the codec, sample
-                // rate and channel layout. One per period that DIFFERS means
-                // the periods are encoded differently, and an audio format
-                // change across a discontinuity is the classic way SSAI loses
-                // sound while video carries on. Count only; never the URI.
-                let maps = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { $0.hasPrefix("#EXT-X-MAP") }
-                let distinctMaps = Set(maps.compactMap { uri(after: "#EXT-X-MAP", in: $0) }).count
-                Beacon.log("demo: \(label) init segments: \(maps.count) EXT-X-MAP, "
-                           + "\(distinctMaps) DISTINCT")
-                Beacon.log("demo: \(label) playlist: \(keys.count) key line(s), "
-                           + "\(distinct) DISTINCT key URI(s), \(discos) discontinuity(ies)")
-                for a in Set(attrs).sorted().prefix(3) {
-                    Beacon.log("demo: \(label) KEY \(a.prefix(160))")
-                }
-                done(keys.compactMap { uri(after: "#EXT-X-KEY", in: $0) }.first)
-            }.resume()
-        }
-        report("audio", audioURI) { aKey in
-            report("video", videoURI) { vKey in
-                let verdict: String
-                switch (aKey, vKey) {
-                case let (a?, v?): verdict = (a == v) ? "SAME key URI" : "DIFFERENT key URIs"
-                case (nil, nil):   verdict = "neither is encrypted"
-                case (nil, _):     verdict = "audio UNENCRYPTED, video encrypted"
-                case (_, nil):     verdict = "audio encrypted, video unencrypted"
-                }
-                Beacon.log("demo: audio vs video key: \(verdict)")
-            }
-        }
-    }
-
     private func startOTNet(_ session: OTNetSession) {
         adBreaks = session.adBreaks
-        probeManifestShape(session.url)
 
         // The player does FairPlay. This hands it a certificate and a licence
         // URL and nothing else: KissPlayer has never heard of OTNet, and the
@@ -474,23 +354,20 @@ final class DemoModel: ObservableObject {
 
     private func startPlain(_ url: URL, title: String) {
         adBreaks = []
-        attach(AVURLAsset(url: url), title: title)
+        attach(url: url, drm: nil, title: title)
     }
 
     /// Hand the stream to KissPlayer and observe it. Everything about HOW
     /// it plays -- seek tolerance, audio session, media selection, FairPlay
     /// -- lives in src/apple/KissPlayerKit and is shared by every Apple
     /// client. This app is UI and measurement over that.
-    private func attach(_ asset: AVURLAsset, title: String?) {
-        attach(url: asset.url, drm: nil, title: title)
-    }
-
     private func attach(url: URL, drm: KissPlayer.DRM?, title: String?) {
         kiss.onLog = { [weak self] line in
             Task { @MainActor in self?.status = line }
         }
         kiss.onDurationChanged = { [weak self] was, now in
             guard let self else { return }
+            self.rebuildBlocks()
             // The stitch is not static: measured growing 978s -> 1119s at an
             // ad splice. adBreaks came from the mint once and carries
             // ABSOLUTE startTimes, so they now describe a timeline that no
@@ -505,46 +382,25 @@ final class DemoModel: ObservableObject {
                        + "unchanged and now describe a shorter timeline")
         }
         kiss.load(url: url, drm: drm)
-        paused = false
         status = title ?? "playing"
 
-        // load() is asynchronous when DRM is involved -- the certificate has
-        // to be fetched before an AVPlayer exists -- so the probe's own
-        // instrumentation attaches when the player appears, not before.
-        Task { @MainActor in
-            for _ in 0..<80 where self.kiss.player == nil {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
-            guard let p = self.kiss.player else {
-                Beacon.log("demo: player never came up"); return
-            }
-            self.player = p
-            self.instrument(p)
-            if let item = p.currentItem { self.loadSubtitles(item) }
-        }
+        instrument()
     }
 
-    /// The probe's own measurement. Not the player's job.
-    private func instrument(_ p: AVPlayer) {
-        timeObserver = p.addPeriodicTimeObserver(
-            forInterval: CMTime(value: 1, timescale: 4), queue: .main
-        ) { [weak self] t in
-            guard let self else { return }
-            self.position = t.seconds.isFinite ? t.seconds : 0
-            self.duration = kissDuration(p)
-            self.paused = p.timeControlStatus != .playing
-            if self.blocks.isEmpty || self.lastBlockDuration != self.duration {
-                self.lastBlockDuration = self.duration
-                self.rebuildBlocks()
+    /// The probe's own measurement, driven off the player's clock rather
+    /// than a second observer of its own.
+    private func instrument() {
+        tick = kiss.$position
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, let p = self.kiss.player else { return }
+                if self.blocks.isEmpty, self.duration > 0 { self.rebuildBlocks() }
+                self.harness.tick(p)
+                self.noteAdBoundary()
+                self.refreshRendition(p)
             }
-            self.applyAutoSeek(p)
-            self.noteAdBoundary()
-            self.refreshRendition(p)
-            self.heartbeat(p)
-        }
     }
 
-    private var lastBlockDuration: Double = -1
 
     /// Split the timeline into the blocks it is actually made of: the ad
     /// breaks, and the content between them. With no breaks it collapses to
@@ -556,70 +412,29 @@ final class DemoModel: ObservableObject {
     // AVPlayer places them. All this does is discovery and selection, which
     // is the half contracts/subtitles says every client must have.
 
-    private var legibleGroup: AVMediaSelectionGroup?
-    private var legibleOptions: [AVMediaSelectionOption] = []
+    /// Index into the player's subtitle options. -1 is off. Discovery and
+    /// selection are the player's; which one the demo is showing is the
+    /// demo's.
     private var subIndex = -1
 
-    private func loadSubtitles(_ item: AVPlayerItem) {
-        Task { @MainActor in
-            // Wait for the item before asking. Media selection groups are not
-            // populated until the asset has loaded, and on a protected asset
-            // that is after the content key lands — querying at attach time
-            // silently returns nothing, which reads as "this title has no
-            // subtitles" rather than "ask again in a moment".
-            for _ in 0..<40 where item.status != .readyToPlay {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                  !group.options.isEmpty else {
-                self.legibleOptions = []
-                self.subtitleLabel = "Subtitles: none"
-                Beacon.log("demo: no legible media selection group on this asset")
-                return
-            }
-            // Start with the legible group DESELECTED.
-            //
-            // AVFoundation will otherwise have auto-picked a legible track
-            // from the system's language preferences -- which is why this
-            // app came up showing German subtitles nobody asked for. OTNet's
-            // own iOS client deselects the group for the same reason, and
-            // goes further: it bypasses AVPlayer's native subtitle pipeline
-            // entirely, because that pipeline re-anchors cue times at
-            // enable-time and SSAI-shifted cues then drift across every ad
-            // boundary. Confirmed on device on their side.
-            item.select(nil, in: group)
-            self.legibleGroup = group
-            // Forced-only options are not a viewer choice; they are burned
-            // in by policy. Filtering them keeps the cycle honest.
-            self.legibleOptions = group.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
-            self.subIndex = -1
-            self.subtitleLabel = self.legibleOptions.isEmpty ? "Subtitles: none" : "Subtitles: off"
-            Beacon.log("demo: \(self.legibleOptions.count) subtitle track(s): "
-                       + self.legibleOptions.compactMap { $0.locale?.identifier }.joined(separator: ","))
-        }
-    }
-
-    /// Cycle off -> each language -> off, the same gesture as the web demo.
-    /// A cycle rather than a menu because this is driven by a remote from
-    /// across a room.
     func cycleSubtitles() {
-        guard let item = player?.currentItem, let group = legibleGroup,
-              !legibleOptions.isEmpty else {
+        let options = kiss.subtitleOptions
+        guard !options.isEmpty else {
             status = "this stream carries no subtitles"
             return
         }
-        subIndex = subIndex + 1 >= legibleOptions.count ? -1 : subIndex + 1
-        if subIndex < 0 {
-            item.select(nil, in: group)
+        subIndex = subIndex + 1 >= options.count ? -1 : subIndex + 1
+        guard subIndex >= 0 else {
+            kiss.selectSubtitle(nil)
             subtitleLabel = "Subtitles: off"
             status = "subtitles off"
-        } else {
-            let option = legibleOptions[subIndex]
-            item.select(option, in: group)
-            let name = option.locale?.identifier ?? option.displayName
-            subtitleLabel = "Subtitles: \(name)"
-            status = "subtitles: \(name)"
+            return
         }
+        let option = options[subIndex]
+        kiss.selectSubtitle(option)
+        let name = option.locale?.identifier ?? option.displayName
+        subtitleLabel = "Subtitles: \(name)"
+        status = "subtitles: \(name)"
     }
 
     // MARK: what is playing
@@ -636,139 +451,13 @@ final class DemoModel: ObservableObject {
         if event.observedBitrate > 0 {
             bits.append("observed \(Int(event.observedBitrate / 1000)) kbps")
         }
-        let subs = legibleOptions.isEmpty ? "no subtitles"
-                                          : "\(legibleOptions.count) subtitle track(s)"
+        let subs = kiss.subtitleOptions.isEmpty ? "no subtitles"
+                                                : "\(kiss.subtitleOptions.count) subtitle track(s)"
         bits.append(subs)
         bits.append("chosen by AVPlayer")
         renditionLine = bits.joined(separator: "  ·  ")
     }
 
-    /// A line every ten seconds saying where the playhead is and what the
-    /// player thinks it is doing. On a television in another room this is the
-    /// difference between "it is playing" and "it has been frozen for three
-    /// minutes and nothing said so".
-    private var lastHeartbeat: Double = -99
-    private var previousHeartbeat: Double = -99
-
-    /// `-kissSeek <seconds>` on the command line: jump there once, as soon as
-    /// playback is genuinely running. The device harness equivalent of the
-    /// web targets' `#play=` hook -- without it, reproducing anything past a
-    /// 79-second preroll needs somebody standing over the phone pressing a
-    /// button, which is not a test.
-    private lazy var autoSeekTarget: Double? = {
-        let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "-kissSeek"), i + 1 < args.count,
-              let v = Double(args[i + 1]), v > 0 else { return nil }
-        return v
-    }()
-    private var autoSeekDone = false
-
-    /// `-kissTap <n>`: n successive +10s seeks about two seconds apart, which
-    /// is what a person jabbing the skip button actually produces. The freeze
-    /// being chased did not reproduce from one large seek but did from seven
-    /// small ones, so the pattern is part of the repro and belongs in the
-    /// harness rather than in somebody's thumb.
-    private lazy var autoTapCount: Int? = {
-        let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "-kissTap"), i + 1 < args.count,
-              let v = Int(args[i + 1]), v > 0 else { return nil }
-        return v
-    }()
-    private var autoTapsFired = 0
-    private var autoTapLast = Date.distantPast
-
-    /// Where the last seek was aimed, so the backwards-jump detector can tell
-    /// "the seek landed" from "the player moved on its own". Suppressing the
-    /// detector for the whole duration of a seek -- which is what this used
-    /// to do -- hid a real reset to 0.0s that happened while one was in
-    /// flight. The window a seek excuses is the seek's own target, nothing
-    /// else.
-    var lastSeekTarget: Double? = nil
-
-    /// The audible selection and whether the item actually has an enabled
-    /// audio track. The symptom being chased is video continuing into the
-    /// content with no sound, so "which audio track, and is it on" is the
-    /// question -- a stalled splice and a dropped audio rendition look the
-    /// same from the sofa and are not the same bug.
-    private func audioDescription(_ p: AVPlayer) -> String {
-        guard let item = p.currentItem else { return "" }
-        var bits: [String] = []
-        if let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
-            let chosen = item.currentMediaSelection.selectedMediaOption(in: group)
-            bits.append("audio=" + (chosen?.displayName ?? "none")
-                        + " of \(group.options.count)")
-        } else {
-            bits.append("audio=nogroup")
-        }
-        // NOT a measure of whether audio is playing. AVPlayerItem.tracks
-        // reflects what is loaded this instant, and on HLS it empties
-        // transiently all the time -- measured flapping 1 -> 0 -> 1 mid
-        // preroll with the timeline untouched. It was read here as "the
-        // audio track disappeared" once already, which was wrong. Kept
-        // because the flap itself is occasionally interesting; named so that
-        // nobody draws that conclusion from it again.
-        let enabled = item.tracks.filter { $0.assetTrack?.mediaType == .audio && $0.isEnabled }
-        bits.append("loadedAudioTracksNowUnreliable=\(enabled.count)")
-        if let ev = item.accessLog()?.events.last {
-            bits.append("stalls=\(ev.numberOfStalls)")
-        }
-        // Everything between the decoder and the speaker, because "no sound"
-        // has several boring causes and they should be eliminated before any
-        // interesting one is proposed.
-        bits.append("playerVol=\(p.volume)")
-        bits.append("muted=\(p.isMuted)")
-        #if os(iOS)
-        let sess = AVAudioSession.sharedInstance()
-        bits.append("deviceVol=\(String(format: "%.2f", sess.outputVolume))")
-        bits.append("cat=\(sess.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: ""))")
-        bits.append("route=\(sess.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: "+"))")
-        bits.append("otherAudio=\(sess.isOtherAudioPlaying)")
-        #endif
-        return " " + bits.joined(separator: " ")
-    }
-
-    private func heartbeat(_ p: AVPlayer) {
-        guard position - lastHeartbeat >= 10 || position < lastHeartbeat else { return }
-        lastHeartbeat = position
-        let state: String
-        switch p.timeControlStatus {
-        case .playing: state = "playing"
-        case .paused: state = "paused"
-        case .waitingToPlayAtSpecifiedRate:
-            state = "waiting(" + (p.reasonForWaitingToPlay?.rawValue ?? "?") + ")"
-        @unknown default: state = "?"
-        }
-        var extra = ""
-        if let err = p.currentItem?.error { extra = " error=" + err.localizedDescription }
-        if let log = p.currentItem?.errorLog()?.events.last, let c = log.errorComment {
-            extra += " errorLog=" + c
-        }
-        // A backwards jump nobody asked for. Measured on an iPhone crossing
-        // the preroll splice of the OTNet stitch: 91.8s -> 79.0s, with 79.0s
-        // exactly the preroll duration, and no seek in the log before it. The
-        // player crossed the discontinuity, played on, then snapped back to
-        // the splice and stalled. Worth shouting about, because from the
-        // outside it is indistinguishable from a frozen picture and the clock
-        // keeps moving the whole time.
-        let explainedBySeek = lastSeekTarget.map { abs(position - $0) < 2.0 } ?? false
-        if previousHeartbeat > 0, position < previousHeartbeat - 1, !explainedBySeek {
-            Beacon.log("demo: PLAYHEAD WENT BACKWARDS "
-                       + "\(String(format: "%.1f", previousHeartbeat))s -> "
-                       + "\(String(format: "%.1f", position))s with no seek"
-                       + (lastSeekTarget.map { " (last seek aimed at \(String(format: "%.1f", $0))s)" } ?? "")
-                       + audioDescription(p))
-        }
-        previousHeartbeat = position
-
-        Beacon.log("demo: at \(String(format: "%.1f", position))s / "
-                   + "\(String(format: "%.0f", duration))s \(state)\(extra)"
-                   + audioDescription(p))
-    }
-
-    /// Ad boundary events. The contract makes these first-class: a player
-    /// driving SSAI has to say when a break starts and ends, not merely play
-    /// across it. Here they go to the beacon; in a real player they would be
-    /// a typed event a host application subscribes to.
     private var lastAdIndex: Int? = nil
 
     func noteAdBoundary() {
@@ -802,10 +491,7 @@ final class DemoModel: ObservableObject {
         blocks = out
     }
 
-    func togglePlay() {
-        kiss.togglePlay()
-        paused = !kiss.isPlaying
-    }
+    func togglePlay() { kiss.togglePlay() }
 
     /// Seeking across an SSAI discontinuity is the case the natural-playback
     /// run never exercised: the measured Apple TV pass played straight
@@ -821,30 +507,6 @@ final class DemoModel: ObservableObject {
     /// Fire the -kissSeek jump once, after playback has actually started.
     /// Seeking before the first frame is decoded gets swallowed, so this
     /// waits for a moving playhead rather than a ready item.
-    private func applyAutoSeek(_ p: AVPlayer) {
-        if let n = autoTapCount {
-            // Wait for playback to actually resume before the next tap. The
-            // first version fired on a timer regardless, so each seek
-            // cancelled the one before it (finished=false) -- which no
-            // person does, and which was provoking failures the harness had
-            // manufactured rather than found.
-            guard autoTapsFired < n, duration > 0, position > 0.5,
-                  p.timeControlStatus == .playing,
-                  Date().timeIntervalSince(autoTapLast) > 2.0 else { return }
-            autoTapLast = Date()
-            autoTapsFired += 1
-            Beacon.log("demo: -kissTap \(autoTapsFired)/\(n)")
-            seek(10)
-            return
-        }
-        guard !autoSeekDone, let target = autoSeekTarget,
-              duration > 0, position > 0.5, p.timeControlStatus == .playing else { return }
-        autoSeekDone = true
-        Beacon.log("demo: -kissSeek \(String(format: "%.0f", target))s, "
-                   + "jumping from \(String(format: "%.1f", position))s")
-        seek(target - position)
-    }
-
     /// Skip. The probe records what it asked for and what happened; HOW the
     /// seek is performed -- zero tolerance, measured off the player, clamped
     /// at zero -- is the player's, in src/apple/KissPlayerKit.
@@ -852,7 +514,7 @@ final class DemoModel: ObservableObject {
         guard let p = player else { return }
         let now = p.currentTime().seconds.isFinite ? p.currentTime().seconds : position
         let target = max(0, now + delta)
-        lastSeekTarget = target
+        harness.lastSeekTarget = target
         status = "seek to \(clock(target))"
         Beacon.log("demo: seek \(delta > 0 ? "+" : "")\(Int(delta))s "
                    + "from \(String(format: "%.1f", now))s to "
@@ -861,19 +523,12 @@ final class DemoModel: ObservableObject {
     }
 
     func stop() {
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
-        timeObserver = nil
+        tick = nil
         kiss.stop()
-        player = nil
         blocks = []
         adBreaks = []
-        legibleGroup = nil
-        legibleOptions = []
         subIndex = -1
         subtitleLabel = "Subtitles: off"
         renditionLine = ""
-        position = 0
-        duration = 0
-        paused = true
     }
 }

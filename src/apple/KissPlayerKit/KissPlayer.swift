@@ -219,10 +219,3 @@ public final class KissPlayer: ObservableObject {
         #endif
     }
 }
-
-/// Current duration of the item behind a player, or 0.
-@MainActor
-public func kissDuration(_ p: AVPlayer) -> Double {
-    let d = p.currentItem?.duration.seconds ?? 0
-    return d.isFinite && d > 0 ? d : 0
-}

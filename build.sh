@@ -92,6 +92,9 @@ Environment (none committed — all of these are machine- or house-specific):
                       forgets the set every time it sleeps.
   KISS_TIZEN_AUTHOR_PW  Signing password. Unset, the CLI prompts.
   KISS_WEBOS_DEVICE   Registered webOS device name.
+  KISS_APPLE_TEAM     Apple Team ID for signing. Defaults to appleTeam in
+                      platforms/apple/local-config.json, which is gitignored
+                      because it is an account identifier, not project config.
   KISS_ADB_DEVICE     adb device for androidtv/firetv.
 
 Why plain http, not https: the DASH ad-period test stream
@@ -553,6 +556,20 @@ build_apple() {
     else
         rm -f "$out/Shared/Resources/local-config.json"
         echo -e "${DIM}  no local-config.json: OTNet items will be unavailable${NC}"
+    fi
+
+    # The Apple Team ID comes from the gitignored local config, never from
+    # the tracked project.yml: it is one maintainer's account, and this repo
+    # is open source. KISS_APPLE_TEAM in the environment overrides it.
+    if [ -z "${KISS_APPLE_TEAM:-}" ] && [ -f "$out/local-config.json" ]; then
+        KISS_APPLE_TEAM=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('appleTeam') or '')" \
+                          "$out/local-config.json" 2>/dev/null)
+    fi
+    export KISS_APPLE_TEAM
+    if [ -z "${KISS_APPLE_TEAM:-}" ]; then
+        echo -e "${YELLOW}No Apple Team ID.${NC} Signing will fail."
+        echo "  Put \"appleTeam\": \"<your team id>\" in platforms/apple/local-config.json,"
+        echo "  or export KISS_APPLE_TEAM. Xcode > Settings > Accounts shows it."
     fi
 
     echo -e "${YELLOW}Generating Xcode project...${NC}"

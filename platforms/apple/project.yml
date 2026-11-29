@@ -24,7 +24,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    DEVELOPMENT_TEAM: "FT97GD7996"
+    # Your Apple Team ID, from platforms/apple/local-config.json, which is
+    # gitignored. Not a secret -- it ships in every Apple app -- but it is
+    # one maintainer's account, and hardcoding it here means every
+    # contributor to an open-source repo edits a tracked file to build.
+    DEVELOPMENT_TEAM: ${KISS_APPLE_TEAM}
     CODE_SIGN_STYLE: Automatic
     # No third-party anything. The zero-dependency rule is not only for the
     # web build: a probe with a dependency measures the dependency too.

@@ -26,8 +26,8 @@ One layout. One catalogue. Every platform.
 |---|---|---|
 | `mse` | [`platforms/harness/player.html`](../../platforms/harness/player.html) | list and player, thumbnails, chapters |
 | `avplayer` | player [`src/apple/KissPlayerKit/KissPlayerView.swift`](../../src/apple/KissPlayerKit/KissPlayerView.swift), list [`platforms/apple/Shared/MediaLibraryView.swift`](../../platforms/apple/Shared/MediaLibraryView.swift) | built |
-| `exoplayer` | [`platforms/exoplayer`](../../platforms/exoplayer) | list and player; no thumbnails, chapters or subtitles yet |
-| `roku` | [`platforms/roku`](../../platforms/roku) | list and player; **unverified on hardware** — BrightScript has no compiler here, so this is reviewed, not measured |
+| `exoplayer` | [`platforms/exoplayer`](../../platforms/exoplayer) | list and player, thumbnails, chapters, subtitles |
+| `roku` | [`platforms/roku`](../../platforms/roku) | list and player, thumbnails, chapters, subtitles, and the only **audio** selection; measured on a Roku Express 4K, 2026-12-01 |
 
 ## One catalogue
 

@@ -99,30 +99,105 @@ Vestel, Foxxum, NetRange, Zeasn, Vewd, Titan and the rest are all browsers with 
 
 Every probe, on every stack, emits [one report shape](contracts/probe-contract/SKILL.md), so a webOS report and an Apple TV report read as one table. `./build.sh validate-reports` enforces it.
 
-### Five platforms play the same server-stitched, DRM-protected stream
+### Checked and supported
 
-A tick means **that** stream — seven periods, four ad breaks, encrypted,
-subtitles — actually plays. Not a codec table.
+A tick means **the OTNet demo stream actually plays** on that hardware —
+seven periods, four ad breaks, encrypted, subtitles — not a codec table.
 
-| | Stack | Key system | Measured |
-|---|---|---|---|
-| **LG webOS** (Chrome 53) | `mse` | Widevine | 2026-11-27 |
-| **Samsung Tizen** (2017, Chromium 47) | `mse` | Widevine | 2026-11-28 |
-| **Apple TV 4K** (tvOS 27) | `avplayer` | **FairPlay** | 2026-11-28 |
-| **Chrome 158** (macOS) | `mse` | Widevine | 2026-11-28 |
-| **Firefox 160** (macOS) | `mse` | Widevine | 2026-11-28 |
-| **Android TV** (Nokia Streaming Box 8000) | `mse` in a WebView wrapper | Widevine | 2026-11-28 |
+| Device | Stack | Protocol | Key system | Crosses an ad boundary | Measured | Evidence |
+|---|---|---|---|---|---|---|
+| **LG webOS** (Chrome 53) | `mse` | DASH | Widevine | yes — all 7 periods | 2026-11-27 | [report](platforms/reports/) |
+| **Samsung Tizen** (2017, Chromium 47) | `mse` | DASH | Widevine | not yet watched through | 2026-11-28 | [report](platforms/reports/) |
+| **Apple TV 4K** (tvOS 27) | `avplayer` | HLS | **FairPlay** | yes — preroll, on its declared boundary | 2026-11-28 | [report](platforms/reports/) |
+| **Roku Express 4K** (Roku OS 16.0.4) | `roku` | DASH | Widevine | yes — preroll, watched on screen | 2026-12-01 | **console only** — see below |
+| **Amazon Fire TV** (AFTMA08C15) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-29 | [report](platforms/reports/) |
+| **Android TV** (Nokia Streaming Box 8000) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-28 | [report](platforms/reports/) |
+| **Chrome 158** (macOS) | `mse` | DASH | Widevine | yes | 2026-11-28 | [report](platforms/reports/) |
+| **Firefox 160** (macOS) | `mse` | DASH | Widevine | yes | 2026-11-28 | [report](platforms/reports/) |
 
-Six platforms, one stitched title, one mint, three key systems, two
-completely different stacks — and on the Apple side not a line of shared code, because tvOS has no
-WebKit to port onto. What they share is [`contracts/`](contracts/).
+**Roku is the one row without a committed report**, and it is therefore
+**not** ticked on [`SUPPORT.md`](platforms/SUPPORT.md). The channel is a demo
+and emits no `kiss-probe/2` report at all — `probe.report` is a declared
+`cannot` for that client — so the evidence is a dated console measurement in
+[`platforms/docs/roku.md`](platforms/docs/roku.md) plus somebody watching the
+boundary on the screen. Under the [non-negotiables](#non-negotiables) that is
+not enough for a tick, and the row says so rather than borrowing credibility
+from the rows that have one.
 
-The honest column is the one that is *not* ticked.
+Eight devices, one stitched title, one mint, **two key systems and four
+completely separate implementations** — and on the Apple and Roku sides not a
+line of shared code, because tvOS has no WebKit and Roku has no JavaScript.
+What they share is [`contracts/`](contracts/).
+
+**Measured and *not* supported** is the column that matters more.
 [`platforms/SUPPORT.md`](platforms/SUPPORT.md) marks a device `[~]` when it
 was measured and cannot play that stream — an Amazon Vega WebView that
 advertises EME and creates no CDM, a Fire TV with no EME at all over http, an
-iPhone with no `MediaSource` — with the reason on the line. Three of those
-were ticked on the strength of codec tables until somebody checked.
+iPhone with no `MediaSource`, a Safari with FairPlay but no Widevine — with
+the reason on the line. Three of those were ticked on the strength of codec
+tables until somebody checked.
+
+### What the demo does on each stack
+
+Generated from [`parity.json`](contracts/client-parity/parity.json), which
+`./build.sh parity` gates — so this table cannot drift from the code without
+failing the build.
+
+| | `mse` | `avplayer` | `exoplayer` | `roku` |
+|---|---|---|---|---|
+| A list, opening into a **full-screen player** | yes | yes | yes | yes |
+| Subtitles: discover / select / render | yes | yes | yes | yes |
+| Own cue pipeline (not the framework's) | yes | yes | **no** | **no** |
+| Audio tracks: discover / select | **no** | **no** | **no** | **yes** |
+| Track menu on screen | **no** | **no** | **no** | **yes** |
+| Scrub thumbnails (BIF, source-indexed) | yes | yes | yes | yes |
+| Chapters | yes | yes | yes | yes |
+| Segmented timeline / ad badge / ad events | yes | yes | yes | yes |
+| Exact seeking | **no** | yes | **no** | **no** |
+
+The first row is the shape of the thing, and it is not a detail: every client
+is **a list of what you can watch and a full-screen player you get to by
+picking one** — what an app embedding this would actually ship, not a
+test page with a video element under some instrumentation. Nothing plays
+until something is chosen, and closing the player stops it.
+
+Three rows are worth reading twice:
+
+- **Only Roku can change audio language.** The other three take whichever
+  audio the manifest lists first, so on a title carrying six audio languages
+  five are unreachable. A gap in three clients, not a platform limit.
+- **`mse` and `avplayer` parse and paint cues themselves** because their
+  frameworks re-anchor cue times across an SSAI splice — caught on device in
+  both cases. `exoplayer` and `roku` delegate to their framework and have
+  **not** been measured across a splice, so they record that honestly rather
+  than claiming it works.
+
+### Help validate this on a device we do not have
+
+Sixty-odd targets, eight measured. If you have hardware on
+[the list](platforms/SUPPORT.md) that is not ticked, a report is genuinely
+useful — especially **Hisense VIDAA, Panasonic, Vestel, Vewd, Zeasn, Foxxum,
+a PlayStation or Xbox, an older Roku, or any Android TV that is not a Fire
+TV.**
+
+```bash
+git clone https://github.com/samueleastdev/KISSPlayer
+cd KISSPlayer
+./build.sh serve            # harness on your LAN, plain http
+```
+
+Open the address it prints on the television, run the probe, and open a pull
+request or an issue with the generated report from `platforms/reports/`.
+`./build.sh validate-reports` checks its shape before you send it.
+
+A clear-stream failure tells us about the device; a DRM/SSAI failure needs a
+key, so if you have no OTNet key the clear tests are still worth having.
+
+**Please do not paste secrets into an issue.** Reports are sanitised by
+design — query strings stripped, no keys, no key ids, no session tokens — and
+device dev-mode passphrases, signing passwords and licence tokens are not
+documentation. `validate-reports` enforces the report side; the rest is on
+all of us.
 
 Two stacks, same report shape:
 

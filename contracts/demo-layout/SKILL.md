@@ -174,6 +174,29 @@ menu. This is driven by a D-pad from across a room, and a list that needs
 navigating is worse than a button pressed twice. Label it with the current
 state (`Subtitles: es`), never an icon alone.
 
+**That stops holding once audio is selectable too.** Revised 2026-12-01,
+after building both on `roku`: a cycle works for one dimension and fails for
+two. The demo title carries six audio languages and six subtitle languages,
+so a cycle is twelve presses to return to where you started, with nothing on
+screen saying what the options were or which is live. A viewer cannot answer
+"what am I listening to" without pressing until it comes round again.
+
+So a client that offers **audio** selection shows a **panel** instead
+(`demo.trackMenu`): both lists, the language names rather than codes, what is
+selected, and what else exists. A client that offers only subtitles may keep
+the cycle — it is still the better control for one dimension.
+
+Two rules the panel inherited from getting it wrong first:
+
+- **Selected and focused are different states and need different colours.**
+  They are usually on different rows, and with one colour it is impossible to
+  tell what is playing while moving the cursor.
+- **A panel that is open answers for every key.** An unhandled key falls
+  through to the transport underneath, so the menu seeks the video while the
+  menu is on screen.
+
+See [`src/roku/components/KissTrackMenu.xml`](../../src/roku/components/KissTrackMenu.xml).
+
 When cues appear is governed by [subtitles](../subtitles/SKILL.md), and one
 of its rules bites here: the viewer's choice must survive an ad break.
 

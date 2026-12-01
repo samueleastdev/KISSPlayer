@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One scrub frame out of a BIF, on the Roku stack.
+  contracts/thumbnail-scrubbing.
+
+  A Task because this is network IO and the render thread must not block: a
+  scrub preview that stalls the UI is worse than no preview.
+
+  Roku can render a BIF itself - set hdBifUrl on the ContentNode and its
+  trick-play bar shows previews with no code at all. THAT PATH IS WRONG HERE
+  and the reason is the whole point of the contract: Roku indexes the BIF by
+  the PLAYHEAD, which on a stitched stream is presentation time, while a BIF
+  is indexed by SOURCE time. On the demo stitch that is 79s out immediately
+  and grows by another 79s at every break, and inside an ad it shows a frame
+  from the feature - which tells the viewer the ad is skippable when it is
+  not. So the frame is fetched and placed here instead.
+-->
+<component name="KissBifTask" extends="Task">
+  <interface>
+    <field id="bifUrl"     type="string" />
+    <!-- SOURCE seconds, already converted by KissTimeBase. This task does no
+         time arithmetic: handing it a playhead value is the bug the contract
+         is about, and it cannot tell the difference. -->
+    <field id="sourceSecs" type="float" />
+    <field id="result"     type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/KissBifTask.brs" />
+</component>

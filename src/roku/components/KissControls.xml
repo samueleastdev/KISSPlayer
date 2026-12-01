@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The player's controls, on the Roku stack.
+
+  A port of src/exoplayer/com/kissplayer/player/KissControlsView.java, and it
+  must stay one. contracts/demo-layout is the shared definition: one block
+  per period so a server-stitched stream looks like the sequence of blocks it
+  actually is, a badge while inside a break, and the same wording on every
+  device. A plain bar with thin markers hides the thing a viewer is being
+  asked to judge.
+
+  This lives in src/roku and not in the channel because it is the player, and
+  the player is the thing an end project embeds. ./build.sh roku stages it
+  into the channel's components/.
+
+  The Fire TV draws this on a Canvas. SceneGraph has no canvas, so the bar is
+  a pair of Rectangle nodes per block, created once when the breaks arrive
+  and only moved and resized afterwards - a node tree rebuilt every tick
+  drops frames on an Express.
+-->
+<component name="KissControls" extends="Group">
+  <interface>
+    <!-- What to draw. Set by the channel; nothing is computed here that the
+         player does not already know. -->
+    <field id="titleText" type="string"  onChange="onLabels" />
+    <field id="metaText"  type="string"  onChange="onLabels" />
+    <field id="adBreaks"  type="array"   onChange="onBreaks" />
+    <field id="totalDur"  type="float"   onChange="onBreaks" />
+    <field id="playPos"   type="float"   onChange="onTick" />
+    <field id="playing"   type="boolean" onChange="onTick" />
+    <!-- A local path to one JPEG, or "" for none. The channel sets this; the
+         conversion that chose the frame happens there, not here. -->
+    <field id="scrubUri"  type="string"  onChange="onScrub" />
+    <!-- Where on the bar that frame belongs, in stitched seconds. -->
+    <field id="scrubAt"   type="float"   onChange="onScrub" />
+    <!-- [{ title, at }] with `at` ALREADY in stitched seconds. The channel
+         converts; drawing code never sees a source time. -->
+    <field id="chapters"  type="array"   onChange="onChapters" />
+    <!-- "Subtitles: es", or "" when the stream carries none. Labelled with
+         the current state, never an icon alone. contracts/demo-layout. -->
+    <field id="subsLabel" type="string"  onChange="onTick" />
+  </interface>
+
+  <children>
+    <!-- The ad badge, over the picture, top left, only while inside a
+         break. Hidden until a break starts. -->
+    <Group id="badge" translation="[96,54]" visible="false">
+      <Rectangle id="badgeBg" width="560" height="64" color="0x000000CC" />
+      <Label id="badgeText" translation="[24,14]" width="520" height="40">
+        <Font role="font" uri="font:MediumSystemFont" size="32" />
+      </Label>
+    </Group>
+
+    <Label id="title" translation="[96,742]" width="1728" height="60">
+      <Font role="font" uri="font:MediumSystemFont" size="48" />
+    </Label>
+    <Label id="meta" translation="[96,804]" width="1728" height="36">
+      <Font role="font" uri="font:MediumSystemFont" size="28" />
+    </Label>
+
+    <Label id="timeNow" translation="[96,852]" width="400" height="36">
+      <Font role="font" uri="font:MediumSystemFont" size="28" />
+    </Label>
+    <Label id="timeLeft" translation="[1424,852]" width="400" height="36"
+           horizAlign="right">
+      <Font role="font" uri="font:MediumSystemFont" size="28" />
+    </Label>
+
+    <!-- The scrub frame, above the bar and centred on the playhead. Empty
+         uri hides it, which is also what an ad break looks like: there is no
+         source frame inside one and showing none is the correct answer.
+         contracts/thumbnail-scrubbing. -->
+    <Poster id="scrub" width="320" height="180" visible="false" />
+
+    <!-- The blocks are created into here when the breaks arrive. -->
+    <Group id="bar" />
+    <!-- Chapter marks, above the blocks so a mark on a block edge still
+         reads. Drawn into their own group so new chapters replace the marks
+         without touching the bar. -->
+    <Group id="marks" />
+
+    <!-- The playhead. Last child, so it draws over the blocks and the
+         chapter marks rather than under them. -->
+    <Rectangle id="head" width="4" height="32" color="0xFFFFFFFF" />
+
+    <Label id="state" translation="[96,948]" width="1728" height="36">
+      <Font role="font" uri="font:MediumSystemFont" size="28" />
+    </Label>
+  </children>
+
+  <script type="text/brightscript" uri="pkg:/components/KissControls.brs" />
+</component>

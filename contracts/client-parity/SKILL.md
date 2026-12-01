@@ -25,6 +25,58 @@ description: >
   omission.** The gate exists so that this is a decision rather than an
   oversight.
 
+## Audio and subtitles, per client
+
+Audited from the code on 2026-12-01, not from this file's own claims. Both
+are *selection* questions and they are not the same question, which is why
+they are separate capabilities.
+
+| Client | Subtitles | How | Audio selection |
+|---|---|---|---|
+| `mse` | yes | **own** parser and painter | **no** |
+| `avplayer` | yes | **own** parser and painter | **no** |
+| `exoplayer` | yes | ExoPlayer's text pipeline | **no** |
+| `roku` | yes | Roku's text pipeline | **yes** |
+
+### Every client can pick a subtitle language. Only one can pick an audio one.
+
+`roku` is the only client with `audio.discover` and `audio.select`. The other
+three take whichever audio the manifest lists first and give the viewer no
+way to change it — on a title carrying six audio languages, five are
+unreachable. That is a gap in three clients, recorded as a `cannot` on each
+with the same reason, not a platform limitation.
+
+The capability came from building it on Roku, which is the usual direction:
+one client implements a thing, the matrix makes its absence elsewhere
+visible, and nobody has to remember.
+
+### The two pipelines are a real split, and both answers are defensible
+
+`mse` and `avplayer` parse and paint cues themselves (`text.ownPipeline`)
+because their frameworks **re-anchor cue times across an SSAI splice** —
+caught on device in both cases. `exoplayer` and `roku` use their framework's
+pipeline and have **not** been measured across a splice, so both record
+`text.ownPipeline` as a `cannot` saying exactly that.
+
+So "subtitles work" means something different on each half of that table, and
+the difference is the thing to measure next on the two that delegate. See
+[subtitles](../subtitles/SKILL.md) for the rule the payload already satisfies
+— cues arrive pre-shifted, so a framework that applies no shift is correct by
+doing nothing, and one that re-anchors is wrong by a growing amount.
+
+### Selection has to survive a discontinuity
+
+`playback.stableSelection` is the capability for this, and it is weaker
+everywhere than it looks:
+
+- a framework that re-runs automatic selection per item loses the viewer's
+  audio rendition at the first ad splice
+- on `roku` a **seek is a reload**, which re-announces both track lists as
+  empty and re-runs that automatic selection, so both choices are re-applied
+  rather than merely remembered
+- whether either choice survives an ad break *mid-playback* is unmeasured on
+  every client
+
 ## The gate
 
 ```sh

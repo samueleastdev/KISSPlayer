@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Audio and subtitle selection, as a side panel.
+
+  contracts/demo-layout asks for a single CYCLE control instead of a menu,
+  on the grounds that a list needing navigation is worse than a button
+  pressed twice from across a room. That holds for subtitles alone. It stops
+  holding once AUDIO is selectable too: a cycle over two independent
+  dimensions has no discoverable state, and this title carries six languages
+  in each - twelve presses to get back to where you started, with nothing on
+  screen saying what the options were. A panel shows both lists, what is
+  selected, and what else exists.
+
+  Keys here are the panel's own: up/down move, OK selects, Back and * close.
+  It takes focus while open so the player's transport cannot fire underneath
+  it - the alternative is Up seeking while the menu is up.
+-->
+<component name="KissTrackMenu" extends="Group">
+  <interface>
+    <field id="audioTracks" type="array"   onChange="onTracks" />
+    <field id="textTracks"  type="array"   onChange="onTracks" />
+    <!-- Which row is live now, so the panel can mark it. -1 text = off. -->
+    <field id="audioIndex"  type="integer" value="0"  onChange="onTracks" />
+    <field id="textIndex"   type="integer" value="-1" onChange="onTracks" />
+    <!-- The panel's answer: { kind: "audio" | "text", index: n }. The scene
+         applies it; this component never touches the Video node. -->
+    <field id="selection"   type="assocarray" />
+    <!-- Set false by the panel itself when Back or * is pressed. -->
+    <field id="open"        type="boolean" value="false" onChange="onOpen" />
+  </interface>
+
+  <children>
+    <!-- Dims the picture so the panel reads, without hiding it: somebody
+         changing the audio language wants to hear and see what changed. -->
+    <Rectangle id="scrim" width="1920" height="1080" color="0x00000080" />
+
+    <!-- Flush to the right edge and full height. A floating card inside the
+         overscan looked like a dialog that had failed to centre; a panel
+         anchored to one edge reads as deliberate, and the TITLE SAFE
+         padding is inside it rather than around it. -->
+    <Rectangle id="panel" translation="[1320,0]" width="600" height="1080"
+               color="0x0E1216FA" />
+    <!-- A hairline on the leading edge, so the panel has an edge against a
+         bright picture instead of dissolving into it. -->
+    <Rectangle id="edge" translation="[1320,0]" width="2" height="1080"
+               color="0xFFFFFF26" />
+
+    <Label id="heading" translation="[1376,84]" width="488" height="44">
+      <Font role="font" uri="font:MediumSystemFont" size="36" />
+    </Label>
+    <!-- What is live right now, so the panel answers "what am I listening
+         to" without anybody scrolling to look for the marker. -->
+    <Label id="current" translation="[1376,136]" width="488" height="34"
+           wrap="true">
+      <Font role="font" uri="font:SmallestSystemFont" size="24" />
+    </Label>
+    <Rectangle id="rule" translation="[1376,186]" width="488" height="2"
+               color="0xFFFFFF1F" />
+
+    <Group id="rows" />
+
+    <Rectangle id="footRule" translation="[1376,982]" width="488" height="2"
+               color="0xFFFFFF1F" />
+    <Label id="hint" translation="[1376,1004]" width="488" height="32">
+      <Font role="font" uri="font:SmallestSystemFont" size="23" />
+    </Label>
+  </children>
+
+  <script type="text/brightscript" uri="pkg:/components/KissTrackMenu.brs" />
+</component>

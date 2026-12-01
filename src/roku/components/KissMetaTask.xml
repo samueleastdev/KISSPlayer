@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Chapters from the OTNet sidecar metadata, on the Roku stack.
+  A port of platforms/exoplayer/.../Chapters.java.
+
+  The sidecar describes the ORIGINAL asset, so every `time` in it is SOURCE
+  time while the bar a mark is drawn on counts the ads too. That is the
+  OPPOSITE direction to a BIF, and the reason KissTimeBase has both
+  functions. contracts/thumbnail-scrubbing.
+
+  The conversion does not happen here: this task fetches and parses, the
+  channel converts. Same split as KissBifTask, for the same reason - a task
+  that did its own time arithmetic would be a second place for it to be
+  wrong.
+-->
+<component name="KissMetaTask" extends="Task">
+  <interface>
+    <field id="metadataUrl" type="string" />
+    <!-- [{ title, sourceTime }], in file order. -->
+    <field id="result"      type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/KissMetaTask.brs" />
+</component>

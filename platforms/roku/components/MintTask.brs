@@ -92,13 +92,30 @@ sub run()
     breaks = []
     if pb.adbreaks <> invalid and pb.adbreaks.breaks <> invalid
         for each b in pb.adbreaks.breaks
-            breaks.Push({ startTime: b.startTime, duration: b.duration, type: b.type })
+            ' skippable travels because the badge says so on every other
+            ' client, and a badge that cannot say it is a badge that differs
+            ' between devices for no reason. contracts/demo-layout.
+            breaks.Push({ startTime: b.startTime, duration: b.duration, type: b.type, skippable: b.skippable })
         end for
+    end if
+
+    ' Scrub thumbnails, when the mint built a BIF for this title. Keyed by
+    ' SOURCE time, so it is never handed a playhead value.
+    ' contracts/thumbnail-scrubbing.
+    bif = invalid
+    meta = invalid
+    if pb.resources <> invalid
+        if pb.resources.bif <> invalid then bif = pb.resources.bif
+        ' The metadata sidecar carries the chapters. Keyed by SOURCE time
+        ' like the BIF, and converted the OPPOSITE way round.
+        if pb.resources.metadata <> invalid then meta = pb.resources.metadata
     end if
 
     m.top.result = {
         ok: true
         title: doc.title
+        bifUrl: bif
+        metadataUrl: meta
         url: pb.masterUrl
         protocol: pb.protocol          ' the server's decision, read back
         encrypted: (pb.drm <> invalid)

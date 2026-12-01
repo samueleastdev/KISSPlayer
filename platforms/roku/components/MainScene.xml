@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="MainScene" extends="Scene">
+  <interface>
+    <!-- Harness only: a zero-based row to start, from ?item= on the launch
+         url. -1 means wait for somebody to choose, which is the rule. -->
+    <field id="autoPlay" type="integer" value="-1" onChange="onAutoPlay" />
+  </interface>
   <children>
     <!-- A background and a status line, so the channel is never an
          unexplained black screen. A bare Video node shows nothing until the
@@ -18,6 +23,33 @@
       <Font role="font" uri="font:MediumSystemFont" size="30" />
     </LabelList>
     <Video id="video" width="1920" height="1080" translation="[0,0]" visible="false" />
+    <!-- The player's own controls, over the picture. Roku's Video node draws
+         its own trick-play bar, and that bar is a plain one with no notion of
+         a period - which is exactly what contracts/demo-layout says not to
+         show for a stitched stream. enableTrickPlay is off in
+         KissPlayer_content so there is only ever one bar on screen. -->
+    <KissControls id="controls" visible="false" />
+    <!-- Retires the scrub frame a moment after the last seek, so a preview
+         does not sit over the picture for the rest of the programme. -->
+    <!-- Audio and subtitle selection. Last child so it draws over the
+         player, and it takes focus while open. -->
+    <KissTrackMenu id="menu" visible="false" />
+    <Timer id="scrubTimer" duration="2.5" repeat="false" />
+    <!-- Coalesces a run of seek presses into ONE reload. A reload re-acquires
+         the Widevine licence and re-buffers, so firing one per keypress makes
+         three taps look like three channel changes. -->
+    <Timer id="seekTimer" duration="0.6" repeat="false" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+  <!-- The player, and it MUST be attached here. A SceneGraph component's
+       namespace does not include pkg:/source/ - that is the channel scope,
+       reachable from main.brs and nowhere else. A component sees only the
+       functions in the <script> files its own XML attaches, so without this
+       line every KissPlayer_* call from this scene fails at runtime with
+       "Function is not defined in component's namespace (&h91)". -->
+  <script type="text/brightscript" uri="pkg:/source/KissPlayer.brs" />
+  <!-- The stitched-to-source conversion, attached for the same namespace
+       reason as the player above. Thumbnails are indexed by SOURCE time and
+       the playhead is in stitched time. contracts/thumbnail-scrubbing. -->
+  <script type="text/brightscript" uri="pkg:/source/KissTimeBase.brs" />
 </component>

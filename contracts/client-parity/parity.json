@@ -28,7 +28,10 @@
     "demo.fullScreenPlayer": "A full-screen player the demo opens into, and the thing an end project would embed",
     "demo.thumbnails": "Scrub thumbnails from the BIF, indexed by SOURCE time, showing nothing inside an ad break",
     "demo.chapters": "Chapter marks from wherever the stream carries them, converted from source time, and none shown when it carries none",
-    "text.ownPipeline": "Parse and paint cues rather than using the framework's text pipeline, which re-anchors cue times across an SSAI splice"
+    "text.ownPipeline": "Parse and paint cues rather than using the framework's text pipeline, which re-anchors cue times across an SSAI splice",
+    "audio.discover": "Discover audio renditions and their languages",
+    "audio.select": "Let the viewer choose an audio language, and have the choice survive an ad break",
+    "demo.trackMenu": "An on-screen way to see and choose audio and subtitle tracks, showing what is selected and what else exists"
   },
   "clients": {
     "mse": {
@@ -63,7 +66,10 @@
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
-        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission"
+        "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
+        "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state."
       }
     },
     "avplayer": {
@@ -98,7 +104,10 @@
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
-        "stream.dash": "AVFoundation has no MPD parser. Verified: no WebKit.framework in the tvOS SDK either, so there is no web fallback."
+        "stream.dash": "AVFoundation has no MPD parser. Verified: no WebKit.framework in the tvOS SDK either, so there is no web fallback.",
+        "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state."
       }
     },
     "exoplayer": {
@@ -133,7 +142,48 @@
         "playback.exactSeek": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
-        "text.ownPipeline": "Uses ExoPlayer's own text pipeline. Whether it re-anchors cue times across an SSAI splice the way mse and avplayer both did is UNMEASURED - nobody has watched cues across a break here"
+        "text.ownPipeline": "Uses ExoPlayer's own text pipeline. Whether it re-anchors cue times across an SSAI splice the way mse and avplayer both did is UNMEASURED - nobody has watched cues across a break here",
+        "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
+        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state."
+      }
+    },
+    "roku": {
+      "path": "platforms/roku",
+      "language": "BrightScript",
+      "implements": [
+        "source.otnet",
+        "drm.playback",
+        "stream.dash",
+        "demo.layout",
+        "demo.list",
+        "demo.fullScreenPlayer",
+        "demo.segmentedTimeline",
+        "demo.adBadge",
+        "demo.adEvents",
+        "demo.controls",
+        "demo.thumbnails",
+        "demo.chapters",
+        "demo.trackMenu",
+        "demo.rendition",
+        "audio.discover",
+        "audio.select",
+        "text.discover",
+        "text.select",
+        "text.render"
+      ],
+      "cannot": {
+        "probe.report": "The channel is a demo, not a probe. Nothing here emits a kiss-probe/2 report, so there is no report to validate and every other probe.* capability follows from this one.",
+        "probe.codecs": "No probe on this stack. BrightScript has no equivalent of isTypeSupported; roDeviceInfo answers a different and coarser question, and reporting that as codec support would be a worse answer than none.",
+        "probe.keySystems": "No probe on this stack. The Video node does Widevine through drmParams and never exposes a key-system negotiation to ask.",
+        "probe.conformance": "The conformance suite tests MSE behaviour. The Video node owns its own buffering and never exposes a SourceBuffer, the same reason avplayer and exoplayer cannot.",
+        "probe.sanitise": "No report is emitted, so there is nothing to sanitise. The never-log rule is still kept in the code - the licence url, its session token and the api key are never printed - but the capability is about report contents and would be a false claim.",
+        "drm.keyIdentity": "Not implemented here, delegated. The Video node owns the Widevine session entirely: it is handed a licence server url and never hands this client init data to identify. Claiming it would mean claiming behaviour nobody wrote.",
+        "stream.hls": "Only DASH is wired, and OTNet packages HLS as cbcs/FairPlay which this box cannot decrypt anyway. An HLS catalogue entry is not offered rather than offered and failing.",
+        "playback.exactSeek": "Impossible as implemented, and the reason is measured: video.seek fails on the OTNet stitch with -5 'no valid bitrates' and ends the stream, so a seek here is a reload at PlayStart - which takes whole seconds. See platforms/docs/roku.md.",
+        "playback.audioSession": "No such concept on this stack. Roku owns audio focus for the channel; there is no session category to declare and nothing to get wrong.",
+        "playback.stableSelection": "Audio and subtitle selection is re-applied after a RELOAD, which is what a seek is here, and that much is implemented. Whether it survives a DISCONTINUITY mid-playback is unmeasured - nobody has changed language and then watched through an ad break on this device.",
+        "text.ownPipeline": "Uses Roku's own text pipeline. That is the right default here - the server emits cues already at stitched-playhead time, so a framework applying no shift is correct by doing nothing - but whether it re-anchors cue times across an SSAI splice is UNMEASURED, and mse and avplayer both caught their framework doing exactly that."
       }
     }
   }

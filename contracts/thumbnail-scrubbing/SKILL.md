@@ -86,6 +86,30 @@ rounding bug rather than a missing conversion.
 OTNet's own player routes every hover through its ad-break manager for
 exactly this reason, and that is where the rule comes from.
 
+## The platform that renders a BIF for you, and why not to let it
+
+Roku is the one stack where BIF is native. Set `hdBifUrl` on the ContentNode
+and its trick-play bar shows scrub previews with no code at all.
+
+**Do not use it on a stitched stream.** Roku indexes that BIF by the
+**playhead**, which is presentation time, and a BIF is indexed by **source**
+time — so it makes exactly the mistake this contract exists to prevent, in
+the platform's own implementation. On the demo stitch it is 79s out from the
+first frame of content and drifts another 79s at every break, and inside a
+break it shows a frame from the feature, which tells the viewer the ad is
+skippable when it is not.
+
+So on Roku the frame is fetched and placed by the client:
+[`src/roku/components/KissBifTask.brs`](../../src/roku/components/KissBifTask.brs)
+does three ranged GETs — header, index, one JPEG — and every lookup goes
+through the conversion first.
+
+This generalises, and it is the reason this contract is not simply "use the
+platform feature where one exists": a framework that offers thumbnails
+offers them in presentation time, because that is the only time base it
+knows about. The conversion is the client's job on every stack, including the
+ones that look like they have done it for you.
+
 ## Enforcement
 
 **The arithmetic is gated, in both directions. The rendering is not.**
@@ -103,6 +127,38 @@ Two ports are now checked rather than trusted: the JavaScript reference and
 the Java one in `src/exoplayer`, both run by `./build.sh conformance`. The
 Swift port is still on trust, because this repo has no Swift test runner and
 adding one is a decision about repo shape rather than a tidy-up.
+
+**The BrightScript port is checked on the device instead.** There is no
+BrightScript runtime on a Mac, so `./build.sh conformance` cannot reach it.
+Rather than add it to the trusted list, `./build.sh roku` stages this
+folder's `cases.json` into the channel and
+[`KissTimeBase_conformance()`](../../src/roku/KissTimeBase.brs) runs all 25
+probes at startup, printing the result in the same console column as
+everything else.
+
+It does **not** pass at the gate's 1e-6, and that is a property of the
+language rather than of the port. Measured on a Roku Express 4K, Roku OS
+16.0.4, 2026-12-01:
+
+```
+conformance: 25 probe(s): passed at 1e-3, 5 outside 1e-6
+  (worst error 3.051758e-05s) - single-precision reals, not a wrong conversion
+```
+
+BrightScript's reals are 32-bit single precision, whose spacing at t≈300 is
+3.05e-5 — which is exactly the worst error observed, so a value like
+`179.104` is already degraded before the function sees it. The runner
+therefore reports **both** tolerances and the worst error:
+
+- **1e-3** is the assertion that matters on this stack, and it must pass. The
+  mistake these cases exist to catch is a *missing* conversion, which fails
+  by 79 seconds.
+- **1e-6** is the gate's, reported so the gap is a number on the record
+  rather than a widened tolerance nobody mentioned.
+
+Declaring the type matters even so: the port is `Double` throughout, because
+a single-precision one drifts far enough to pick the wrong BIF frame on a
+long programme. The residual 30µs cannot.
 
 A port in another language must reproduce those cases exactly. That is the
 whole point of keeping the conversion in its own module with no knowledge of

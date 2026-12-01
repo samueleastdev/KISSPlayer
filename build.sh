@@ -1248,8 +1248,18 @@ build_roku() {
     # The player, from src/roku, staged into source/ beside the channel's own
     # BrightScript. Shared, never duplicated into the channel.
     cp "$BASE_DIR/src/roku/"*.brs "$build/source/" || return 1
+    # The player's own SceneGraph components go into components/, not
+    # source/: a component's script is resolved relative to where its XML
+    # says it is, and a SceneGraph component's namespace does not include
+    # pkg:/source at all.
+    cp "$BASE_DIR/src/roku/components/"* "$build/components/" || return 1
     # One catalogue, every platform. contracts/demo-layout.
     cp "$PLAT/demo-items.json" "$PLAT/streams.json" "$build/" || return 1
+    # The conformance cases, staged so the device can run them.
+    # ./build.sh conformance checks the JavaScript and the Java ports with
+    # node; BrightScript has no runner on a Mac, so instead of trusting the
+    # port the channel runs the same cases at startup and prints the result.
+    cp "$BASE_DIR/contracts/thumbnail-scrubbing/cases.json" "$build/" || return 1
 
     # The OTNet key, from the one source every target reads. Staged, never
     # committed - platforms/build is gitignored.

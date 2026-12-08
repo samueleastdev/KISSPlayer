@@ -11,6 +11,7 @@ afterwards. Never just change the code.**
 | [demo-layout](demo-layout/SKILL.md) | The demo surface, so the difference you notice is the device and not the app |
 | [subtitles](subtitles/SKILL.md) | Text tracks, and the timing rule that is the inverse of audio and video |
 | [thumbnail-scrubbing](thumbnail-scrubbing/SKILL.md) | Preview frames while scrubbing, and the time base they are indexed by |
+| [client-side-ads](client-side-ads/SKILL.md) | Client-side ad insertion with IMA, and the time-base rule it inverts |
 
 ## Why these exist as prose
 
@@ -42,7 +43,8 @@ answer on one platform while the others stay right:
 |---|---|---|---|
 | Web harness | `mse` | [`platforms/harness`](../platforms/harness) | ES5, no dependencies |
 | Apple TV | `avplayer` | [`platforms/apple`](../platforms/apple) | Swift, AVFoundation |
-| Android | `exoplayer` | — | planned |
+| Android | `exoplayer` | [`platforms/exoplayer`](../platforms/exoplayer) | Java, Media3 |
+| Roku | `roku` | [`platforms/roku`](../platforms/roku) | BrightScript, SceneGraph |
 
 ## What is enforced, and what is on trust
 
@@ -57,6 +59,7 @@ and documents drift.
 | Demo layout | demo-layout | **nothing yet** |
 | Subtitle presence per client | subtitles | `./build.sh parity` (presence only, not timing) |
 | Thumbnail time-base conversion | thumbnail-scrubbing | `./build.sh conformance` — 25 probes |
+| Client-side ad capability per client | client-side-ads | `./build.sh parity` (presence only, not the time base) |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

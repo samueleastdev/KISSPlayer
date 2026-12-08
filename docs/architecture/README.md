@@ -242,6 +242,7 @@ src/
   ts/                      # entry: kiss/ts    (MPEG-TS → fMP4, AVC+AAC only)
   diag/                    # entry: kiss/diag  (stats accumulator, debug overlay)
   ads/                     # entry: kiss/ads   (SCTE-35, DATERANGE, EventStream, EMSG)
+  cai/                     # entry: kiss/cai   (client-side insertion: ad tag, VMAP/VAST, IMA)
   index.ts                 # entry: kiss       (everything, convenience)
 
 test/
@@ -447,6 +448,48 @@ whose absence would hurt least in a v1, and both are large. SSAI is largely
 free once multi-period works (Decision 1), so the ads module is really just
 marker parsing and events — keep it. MPEG-TS is the genuine candidate for
 deferral or delegation.
+
+#### Amendment, 2026-12-08: `ads/` covers server-side insertion only
+
+The sentence above — "SSAI is largely free once multi-period works, so the
+ads module is really just marker parsing and events" — is true and is also
+the whole of what `ads/` was scoped to: SCTE-35, `EXT-X-DATERANGE`,
+`EventStream`, `emsg`. **Client-side insertion was not in scope and is not
+free.**
+
+CAI is a second ad path, not a configuration of the first, and it inverts the
+assumption the rest of the design leans on. Under SSAI the breaks are periods
+in the manifest, so the playhead is stitched time and every indexed sidecar —
+a BIF, a chapter list — needs converting. Under CAI the content manifest is
+untouched, the playhead *is* source time, and the correct conversion is the
+identity. A client that does both has to know which it is holding, and
+choosing wrong fails by the accumulated ad duration rather than at once.
+
+What that means for this layout:
+
+- **It stays out of `core/`, `stream/`, `media/` and `abr/`,** by Decision 1.
+  An ad tag is protocol-adjacent source resolution and the scheduler never
+  learns what an ad is.
+- **It is its own optional entry point, `kiss/cai`,** not a flag on
+  `kiss/ads`. The two modules share an event family and nothing else: one
+  parses markers out of media the player already has, the other fetches
+  VMAP/VAST and plays media the content manifest never mentions.
+- **It is the first module that is a third-party SDK rather than code here.**
+  Client-side insertion in practice means Google IMA, native per platform —
+  which sits against *zero runtime dependencies*. Defensible as an optional,
+  natively linked module on the stacks that have a real SDK; not defensible
+  on `mse`, where IMA is a script fetched from Google at runtime. That stack
+  is a deliberate hold rather than a to-do.
+- **One stack cannot have it at all.** Google ships IMA DAI for Roku and no
+  client-side IMA SDK, and DAI *is* server-side insertion. Client-side ads on
+  Roku are the Roku Advertising Framework, which is separate work.
+
+Recorded as an amendment rather than an edit to the original text, because
+the original was right about SSAI and the mistake would be reading it as a
+claim about ads in general. The rules are in
+[`contracts/client-side-ads`](../../contracts/client-side-ads/SKILL.md) and
+the capabilities are gated as `cai.*` in
+[`parity.json`](../../contracts/client-parity/parity.json).
 
 **What this design does *not* improve on versus Shaka:** nothing about this
 architecture makes decoding, DRM or HDR work better. Those are platform

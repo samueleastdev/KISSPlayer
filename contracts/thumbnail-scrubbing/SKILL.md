@@ -17,6 +17,15 @@ description: >
 > ad break there is no frame to show, and showing none is the correct
 > answer.**
 
+**This whole contract is about SERVER-side insertion.** It holds whenever the
+ads are periods inside the manifest, which is every stream this repo plays
+today. Under **client-side** insertion the content timeline is untouched, the
+playhead already *is* source time, and the correct conversion is the
+identity — applying this one would push every preview later by the ad load.
+Which conversion a title needs is a property of how its ads were inserted,
+not of the client. See
+[client-side-ads](../client-side-ads/SKILL.md).
+
 ## The two time bases
 
 | | Counts | Where it comes from |

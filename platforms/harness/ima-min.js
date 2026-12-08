@@ -63,13 +63,22 @@
    * changes - the container is centred in CSS instead, so whatever the SDK
    * produces appears in the middle of the picture rather than in a corner.
    * Recorded because the wrong hypothesis cost four iterations. */
-  function slotOf(container) {
-    var box = container.getBoundingClientRect();
-    return {
-      width: Math.round(box.width),
-      height: Math.round(box.height),
-      css: Math.round(box.width) + 'x' + Math.round(box.height)
-    };
+  function slotOf(container, video) {
+    /* The VIDEO element's own box, which is what Google's sample passes and
+       what the SDK expects: "get the width and height of the video element
+       using clientWidth/clientHeight before calling adsManager.init()".
+       A separately shaped container was tried here and the SDK still laid the
+       creative out at its own scale inside it - the numbers it was given were
+       verified correct and made no difference - so this follows the
+       documented shape rather than inventing one. */
+    var wpx = (video && video.clientWidth) || 0;
+    var hpx = (video && video.clientHeight) || 0;
+    if (!wpx || !hpx) {
+      var box = container.getBoundingClientRect();
+      wpx = Math.round(box.width);
+      hpx = Math.round(box.height);
+    }
+    return { width: wpx, height: hpx, css: wpx + 'x' + hpx };
   }
 
   /* opts: { video, container, adTag, onLog, onEvent, onPauseContent,
@@ -87,9 +96,23 @@
 
   function run(opts, done) {
     var ima = w.google.ima;
-    var log = opts.onLog || function () {};
+    var report = opts.onLog || function () {};
+    /* Mirrored to the console as well as the status line: the status line
+       shows one message at a time and the interesting numbers scroll past. */
+    var log = function (line) {
+      report(line);
+      if (w.console && w.console.log) w.console.log('[KissIma] ' + line);
+    };
     var emit = opts.onEvent || function () {};
 
+    /* Logged because the SDK CANNOT be initialised in a hidden container -
+       display:none means zero dimensions and whatever it measures here is
+       what it keeps (googleads/videojs-ima#724). One line that settles it,
+       and the line that settled this one: it reported the real player size,
+       which is how the hidden-container theory was ruled out. */
+    var atBuild = opts.container.getBoundingClientRect();
+    log('container at AdDisplayContainer build: ' +
+        Math.round(atBuild.width) + 'x' + Math.round(atBuild.height));
     var display = new ima.AdDisplayContainer(opts.container, opts.video);
     /* MUST be inside the user gesture that got us here. */
     display.initialize();
@@ -157,7 +180,7 @@
              is the stage while its painted picture is letterboxed - and
              handing the SDK the wrong one is what laid the ad out at half
              width with content visible beside it. */
-          var slot = slotOf(opts.container);
+          var slot = slotOf(opts.container, opts.video);
           log('ads: slot ' + slot.css);
           manager.init(slot.width || 1280, slot.height || 720, ima.ViewMode.NORMAL);
           manager.start();
@@ -169,7 +192,7 @@
              sized frame. Re-stating the size a tick later costs nothing. */
           w.setTimeout(function () {
             if (!manager) return;
-            var s2 = slotOf(opts.container);
+            var s2 = slotOf(opts.container, opts.video);
             try { manager.resize(s2.width, s2.height, ima.ViewMode.NORMAL); } catch (e) {}
           }, 0);
 
@@ -178,7 +201,7 @@
           if (w.addEventListener) {
             w.addEventListener('resize', function () {
               if (!manager) return;
-              var s3 = slotOf(opts.container);
+              var s3 = slotOf(opts.container, opts.video);
               try { manager.resize(s3.width, s3.height, ima.ViewMode.NORMAL); } catch (e) {}
             });
           }
@@ -204,7 +227,7 @@
        rendered small against one edge of a correctly sized frame. The frame
        was right and the slot inside it was wrong, which is why forcing the
        injected elements to fill changed nothing. */
-    var reqSlot = slotOf(opts.container);
+    var reqSlot = slotOf(opts.container, opts.video);
     request.linearAdSlotWidth = reqSlot.width || 1280;
     request.linearAdSlotHeight = reqSlot.height || 720;
     /* NEVER LOG THE TAG. Its query string carries cust_params, a correlator

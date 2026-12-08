@@ -139,6 +139,35 @@ production. **Start with the extension; the reason to leave it is a macro
 policy, not a feature gap** — and if that day comes, write the reason here
 before writing the parser.
 
+## Size the ad slot from the video element, and nothing else
+
+Measured the hard way, 2026-12-08. The rule is one line from
+[Google's own guide](https://developers.google.com/interactive-media-ads/docs/sdks/html5/client-side/get-started):
+get the width and height of **the video element** and pass those to
+`adsManager.init()`.
+
+A container shaped by hand - a centred 16:9 box, in this case - makes the SDK
+lay its creative out against dimensions that are not the player's, and the ad
+then draws at a fraction of the frame in one corner. Everything tried to
+correct that from outside made it worse, because the SDK's wrapper is
+absolutely positioned with hard-coded pixels and the creative itself is inside
+a **cross-origin iframe** that no stylesheet here can reach:
+
+- forcing the injected elements to fill: no effect, the frame was already right
+- scaling by `devicePixelRatio`: wrong, the frame already matched the container
+- flex-centring the output: impossible, an absolutely positioned child is out
+  of flow
+
+With the documented shape the numbers line up and the ad fills the slot, with
+honest letterboxing when the window's aspect differs from the creative's.
+
+**The one real gotcha is a hidden container.** The SDK cannot be initialised
+in one - `display: none` means zero dimensions and it keeps whatever it
+measures at construction
+([googleads/videojs-ima#724](https://github.com/googleads/videojs-ima/issues/724)).
+So log the container's size at that moment: it is one line, and it is the line
+that tells you whether the problem is yours or the SDK's.
+
 ## Test tags, which need no account
 
 Google publishes sample ad tags that any client can hit. Verified responding

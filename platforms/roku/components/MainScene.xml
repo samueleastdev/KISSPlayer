@@ -11,17 +11,21 @@
          first frame arrives, and on a television that is indistinguishable
          from a crash - which is exactly how it looked. -->
     <Rectangle id="bg" width="1920" height="1080" color="0x101418FF" />
-    <Label id="status" translation="[80,80]" width="1760" height="200"
+    <Label id="status" translation="[96,80]" width="1728" height="200"
            wrap="true" text="starting…">
       <Font role="font" uri="font:MediumSystemFont" size="36" />
     </Label>
     <!-- Two surfaces: a list of what you can watch, and the player you get
          to by picking one. Only one is visible at a time, and nothing plays
          until a row is chosen. contracts/demo-layout. -->
-    <LabelList id="library" translation="[80,220]" itemSize="[1760,64]"
-               numRows="8" visible="true">
-      <Font role="font" uri="font:MediumSystemFont" size="30" />
-    </LabelList>
+    <!-- A MarkupList, not a LabelList: two lines per row and NO platform
+         focus feedback. The LabelList drew one line and Roku's own white
+         slab across the whole width, which is the same selected state that
+         was reported as horrible on the Apple client. KissRow draws the row.
+         contracts/demo-layout. -->
+    <MarkupList id="library" translation="[96,200]" itemSize="[1728,120]"
+                numRows="6" visible="true" itemComponentName="KissRow"
+                drawFocusFeedback="false" vertFocusAnimationStyle="fixedFocusWrap" />
     <Video id="video" width="1920" height="1080" translation="[0,0]" visible="false" />
     <!-- The player's own controls, over the picture. Roku's Video node draws
          its own trick-play bar, and that bar is a plain one with no notion of
@@ -39,6 +43,12 @@
          the Widevine licence and re-buffers, so firing one per keypress makes
          three taps look like three channel changes. -->
     <Timer id="seekTimer" duration="0.6" repeat="false" />
+    <!-- Takes the chrome away again. Four seconds, and ANY key brings it
+         back - which is the remote's version of the handset's tap, and the
+         reason a television can fade its chrome at all: every key reaches
+         this scene, so nothing it hides is unreachable.
+         contracts/demo-layout. -->
+    <Timer id="chromeTimer" duration="4" repeat="false" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
   <!-- The player, and it MUST be attached here. A SceneGraph component's

@@ -185,7 +185,6 @@
         "demo.thumbnails",
         "demo.chapters",
         "demo.trackMenu",
-        "demo.rendition",
         "audio.discover",
         "audio.select",
         "text.discover",
@@ -208,7 +207,8 @@
         "csai.cuePoints": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
         "csai.pods": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
         "csai.postroll": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
-        "csai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08."
+        "csai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
+        "demo.rendition": "No field names the video rendition. MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once for the stitched title and carries {measuredBitrate: 39634944, streamBitrate: 128000}. measuredBitrate agrees with ECP's own bandwidth report, so it is throughput in bits per second and is shown as such. streamBitrate is 128000 against a 1080p ladder on a 39 Mbit/s link, which makes it the audio rendition's rate or a bits-per-second value - and in NEITHER case the video rendition in kbps, which is what the meta line claimed when it printed '128000 kbps'. Resolution is not in streamInfo at all. Who chose is reported, because that part is knowable."
       }
     }
   }

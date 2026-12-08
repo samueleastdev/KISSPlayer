@@ -41,6 +41,25 @@ sub init()
     m.subIndex = -1
     m.audioIndex = 0
 
+    ' THE VIEWER'S CAPTION SETTING LIVES ABOVE THE APP ON THIS PLATFORM.
+    ' Measured on a Roku Express 4K, Roku OS 16.0.4: with the box set to
+    ' captions On, cues were drawn over the picture while this channel's own
+    ' label said "Subtitles: off" - the platform renders them whatever the
+    ' app thinks, and Roku expects an app to respect the setting rather than
+    ' fight it. So it is read once and honoured: captions On means the first
+    ' track is selected at discovery, and if the viewer then turns them off
+    ' in here the label says that the TV still has them on rather than
+    ' claiming a silence it cannot deliver.
+    dev = CreateObject("roDeviceInfo")
+    m.captionsMode = dev.GetCaptionsMode()
+    m.captionsHonoured = false
+    ' Which language to honour it WITH. The first track in the manifest is an
+    ' arbitrary answer - on this title it is German - so the box's own locale
+    ' decides, and the first track is only the fallback.
+    loc = dev.GetCurrentLocale()
+    m.prefLang = "en"
+    if loc <> invalid and Len(loc) >= 2 then m.prefLang = LCase(Left(loc, 2))
+
     m.menu = m.top.findNode("menu")
     m.menu.observeField("selection", "onMenuPick")
     m.menu.observeField("open", "onMenuOpen")
@@ -71,19 +90,20 @@ sub init()
     m.seekTimer = m.top.findNode("seekTimer")
     m.seekTimer.observeField("fire", "onSeekFire")
 
+    ' The chrome comes down on a timer and any key brings it back.
+    m.chromeTimer = m.top.findNode("chromeTimer")
+    m.chromeTimer.observeField("fire", "onChromeFade")
+
     ' Chapters, from the OTNet metadata sidecar.
     m.meta = CreateObject("roSGNode", "KissMetaTask")
     m.meta.observeField("result", "onChapters")
 
     m.items = loadCatalogue()
-    titles = CreateObject("roArray", m.items.Count(), true)
-    for i = 0 to m.items.Count() - 1
-        titles.Push(m.items[i].title)
-    end for
-    m.library.content = listContent(titles)
+    m.library.content = listContent(m.items)
 
     showLibrary()
     say("status: ready — " + num(m.items.Count()) + " item(s). OTNet first.")
+    say("play: captions mode at the TV is " + m.captionsMode)
     ' The contract's conversion cases, on the device. ./build.sh conformance
     ' cannot run BrightScript, so the port is checked here rather than
     ' trusted - and a failure is printed in the same console column as
@@ -140,11 +160,11 @@ function loadCatalogue() as object
         if it.source = "csai"
             ' skipped
         else if it.source = "otnet"
-            out.Push({ title: it.title, otnet: true, contentId: it.contentId, url: invalid })
+            out.Push({ title: it.title, subtitle: it.subtitle, otnet: true, contentId: it.contentId, url: invalid })
         else
             st = byId[it.streamId]
             if st <> invalid and st.type = "dash"
-                out.Push({ title: it.title, otnet: false, contentId: invalid, url: st.url })
+                out.Push({ title: it.title, subtitle: it.subtitle, otnet: false, contentId: invalid, url: st.url })
             end if
         end if
         end if
@@ -152,11 +172,15 @@ function loadCatalogue() as object
     return out
 end function
 
-function listContent(titles as object) as object
+' Title and what the item is for, which is what a row carries on every other
+' client. `description` is a ContentNode field already, so the row component
+' needs no custom interface to read it.
+function listContent(items as object) as object
     root = CreateObject("roSGNode", "ContentNode")
-    for each t in titles
+    for each it in items
         row = root.CreateChild("ContentNode")
-        row.title = t
+        row.title = it.title
+        if it.subtitle <> invalid then row.description = it.subtitle
     end for
     return root
 end function
@@ -177,6 +201,7 @@ sub showPlayer()
     ' caption competing with the controls' own title, which is the clutter
     ' the demo contract's single layout exists to avoid.
     m.status.visible = false
+    pokeChrome()
     ' Focus goes to the CONTROLS group, not to the scene and not to the
     ' Video node. Three attempts at this, so it is worth stating why:
     '
@@ -188,6 +213,29 @@ sub showPlayer()
     '   - a plain Group consumes NOTHING, so every key bubbles from it up to
     '     this scene's onKeyEvent, which is the one place keys are handled
     m.controls.setFocus(true)
+end sub
+
+' Bring the chrome up and start the clock on it again.
+'
+' A television CAN fade its chrome, which the demo contract first said it
+' could not: the worry was that chrome which vanished would be unreachable
+' with no tap to bring it back. On this stack every key reaches
+' onKeyEvent, so any press raises it - and unlike a tap, a key that raises
+' it also ACTS, because there is no stray-finger problem on a remote.
+sub pokeChrome()
+    m.controls.chrome = true
+    m.chromeTimer.control = "stop"
+    m.chromeTimer.control = "start"
+end sub
+
+sub onChromeFade()
+    ' Never while the track menu is up: the menu is the chrome at that
+    ' moment, and the bar under it going dark mid-choice reads as a crash.
+    if m.menu <> invalid and m.menu.open = true
+        m.chromeTimer.control = "start"
+        return
+    end if
+    m.controls.chrome = false
 end sub
 
 ' Nothing plays until a row is chosen.
@@ -204,11 +252,26 @@ sub onPick()
     m.audioTracks = []
     m.subIndex = -1
     m.audioIndex = 0
+    m.captionsHonoured = false
     m.pendingSeek = -1
     m.controls.subsLabel = ""
 
+    ' THE TITLE IS THE ROW'S, not the mint's. A list saying "KISSPlayer SSAI
+    ' Demo Video" opening a player saying "KISSPlayer Demo Video" reads as
+    ' having played the wrong thing - it was reported as exactly that on the
+    ' ExoPlayer client. The server's own title is evidence and stays in the
+    ' log. contracts/demo-layout.
+    m.controls.titleText = item.title
+    ' And a CATALOGUE item set no title or meta at all, so a clear stream
+    ' played under whatever the last OTNet title happened to be.
+    m.metaPrefix = invalid
+    m.controls.metaText = ""
+    m.controls.adBreaks = []
+
     if item.otnet <> true
         say("status: " + item.title)
+        m.metaPrefix = "clear · no ads"
+        m.controls.metaText = m.metaPrefix + " · rendition chosen by Roku"
         m.content = KissPlayer_content(item.url, item.title, invalid)
         KissPlayer_load(m.video, m.content)
         return
@@ -264,7 +327,6 @@ sub onMint()
 
     ' The controls draw the blocks the stream is really made of, so they get
     ' the breaks and nothing else needs to know how the bar is shaped.
-    m.controls.titleText = title
     ' Held so the bitrate can be folded in when Roku reports it, rather than
     ' replacing what the stream is with what its bitrate is.
     m.metaPrefix = kind + " · " + num(m.breaks.Count()) + " ad break(s)"
@@ -405,6 +467,17 @@ sub onTextTracks()
     m.textTracks = found
     m.menu.textTracks = m.textTracks
 
+    ' The TV's own setting, honoured once per item, in the box's language.
+    if m.subIndex < 0 and m.captionsHonoured = false and m.captionsMode <> "Off"
+        m.captionsHonoured = true
+        m.subIndex = 0
+        for i = 0 to m.textTracks.Count() - 1
+            lang = LCase(m.textTracks[i].language)
+            if Left(lang, 2) = m.prefLang then m.subIndex = i
+        end for
+        say("status: captions are On at the TV, so " + m.textTracks[m.subIndex].language + " is selected")
+    end if
+
     langs = ""
     for each t in m.textTracks
         if langs <> "" then langs = langs + ", "
@@ -419,9 +492,17 @@ sub onTextTracks()
         KissPlayer_selectText(m.video, m.textTracks, m.subIndex)
         m.controls.subsLabel = "Subtitles: " + m.textTracks[m.subIndex].language
     else
-        m.controls.subsLabel = "Subtitles: off"
+        m.controls.subsLabel = subsOffLabel()
     end if
 end sub
+
+' What "off" honestly reads as, which depends on the box and not on us.
+function subsOffLabel() as string
+    if m.captionsMode <> invalid and m.captionsMode <> "Off"
+        return "Subtitles: off here, On at the TV"
+    end if
+    return "Subtitles: off"
+end function
 
 ' Audio renditions, discovered the same way as text tracks and with the same
 ' reload guard: a reload re-announces them empty before the manifest is
@@ -464,6 +545,7 @@ sub openMenu()
     m.menu.audioIndex = m.audioIndex
     m.menu.textIndex = m.subIndex
     m.menu.open = true
+    pokeChrome()
     say("status: tracks menu open")
 end sub
 
@@ -474,6 +556,7 @@ sub onMenuOpen()
         ' Back to the controls group, for the same reason as above - the
         ' scene cannot hold focus itself.
         m.controls.setFocus(true)
+        pokeChrome()
         say("status: tracks menu closed")
     end if
 end sub
@@ -494,7 +577,7 @@ sub onMenuPick()
     m.subIndex = pick.index
     KissPlayer_selectText(m.video, m.textTracks, m.subIndex)
     if m.subIndex < 0
-        m.controls.subsLabel = "Subtitles: off"
+        m.controls.subsLabel = subsOffLabel()
         say("status: subtitles off")
     else
         m.controls.subsLabel = "Subtitles: " + m.textTracks[m.subIndex].language
@@ -604,20 +687,26 @@ sub onScrubDone()
     m.controls.scrubUri = ""
 end sub
 
-' The rendition, and who picked it.
+' The rendition, and who picked it - which on this stack is a smaller answer
+' than the contract asks for, and the number that was there was wrong.
 '
-' The contract asks for resolution, bitrate and who chose - because without
-' that last part a deliberate choice gets judged as bad picture quality. On
-' this stack Roku owns the ABR entirely, so the honest answer is its name and
-' the bitrate it settled on. Resolution is not in streamInfo and is not
-' guessed here.
+' MEASURED on a Roku Express 4K, Roku OS 16.0.4: streamInfo fires ONCE for
+' this title and carries {measuredBitrate: 39634944, streamBitrate: 128000}.
+' measuredBitrate agrees with ECP's own bandwidth report to within a few
+' KB/s, so it is bits per second and it is THROUGHPUT. streamBitrate is
+' 128000 against a 1080p ladder on a 39 Mbit/s link, so it is either the
+' audio rendition's rate or a bits-per-second value - and in NEITHER case is
+' it "the video rendition in kbps", which is what the meta line claimed when
+' it printed "128000 kbps". There is no field here that names the video
+' rendition, so none is shown. parity.json records demo.rendition as a
+' cannot for this client rather than printing a number that is wrong.
 sub onStreamInfo()
     info = m.video.streamInfo
     if info = invalid then return
     bits = ""
-    if info.streamBitrate <> invalid and info.streamBitrate > 0
-        kbps = Int(info.streamBitrate)
-        bits = num(kbps) + " kbps · "
+    if info.measuredBitrate <> invalid and info.measuredBitrate > 0
+        mbps = Int(info.measuredBitrate / 100000.0 + 0.5) / 10.0
+        bits = num(mbps) + " Mbit/s measured · "
     end if
     prefix = ""
     if m.metaPrefix <> invalid then prefix = m.metaPrefix + " · "
@@ -671,6 +760,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
 
     if press and m.video <> invalid and m.video.visible = true and m.content <> invalid
+        ' Any key raises the chrome, including the one that is about to act.
+        pokeChrome()
         if key = "OK" or key = "play"
             KissPlayer_togglePlay(m.video)
             m.controls.playing = (m.video.state <> "playing")

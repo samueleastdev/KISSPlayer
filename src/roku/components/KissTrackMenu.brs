@@ -39,7 +39,10 @@ sub init()
     m.heading.text = "Audio & Subtitles"
     m.current.color = m.TEXT_DIM
     m.hint.color = m.HEAD
-    m.hint.text = "Up / Down  move      OK  select      Back  close"
+    ' Single-spaced, because the generous version ran off the end of the
+    ' label and the last word rendered as "Bac...". The panel's inner column
+    ' is 488px and this is what fits in it at this size.
+    m.hint.text = "Up/Down move   OK select   Back close"
 end sub
 
 ' A language name, not a code.

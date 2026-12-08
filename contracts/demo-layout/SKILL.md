@@ -40,6 +40,23 @@ probe walks, graded by phase and by what it exercises. This one is short and
 curated, ordered by what is most worth showing a person, and led by the OTNet
 SSAI item because that is the hardest thing the player does.
 
+**The copies are build output and must never be edited.** `./build.sh`
+stages the file into `platforms/apple/Shared/Resources/`,
+`platforms/exoplayer/app/src/main/assets/` and the Roku channel; all three
+are untracked. Edit a copy and the change is either thrown away by the next
+build or kept on one machine while the other three clients move on — which
+is what "the clients are not aligned" looks like from the outside, even
+though there has only ever been one list.
+
+```bash
+./build.sh catalogue    # every staged copy, diffed against platforms/
+```
+
+A client is only as aligned as its last build, and that check says which one
+is stale. **It is not a check that the clients show the same rows** — they
+deliberately do not, see below — only that they are all reading the same
+file.
+
 ### Which items a client shows
 
 The catalogue carries **identity and intent only** — what to play, and what it
@@ -130,12 +147,28 @@ turns the screen on its side and the list leaves it as the device is held.
 Measured on a Galaxy A15, 2026-12-08. A television has no sensor and no
 portrait, so the rule does nothing there.
 
-**The chrome fades, and a tap brings it back.** The picture is the thing. A
-bar permanently across the bottom of it is the diagnostic overlay again,
-wearing the player's clothes. On a television it must NOT fade: there is no
-tap, the D-pad is the only way in, and chrome that vanished would be
-unreachable. The two gestures are one gesture — a tap that *raises* the chrome
-must not also dismiss it on release, or the picture is untappable.
+**The chrome fades, and the input idiom brings it back.** The picture is the
+thing. A bar permanently across the bottom of it is the diagnostic overlay
+again, wearing the player's clothes.
+
+What differs between stacks is the gesture that restores it, not whether it
+fades. On a handset a tap raises it and a second tap dismisses it — and
+those are one gesture, so a tap that *raises* the chrome must not also
+dismiss it on release, or the picture is untappable. On a remote **any key**
+raises it, and unlike a tap that key also **acts**: there is no stray-finger
+problem on a D-pad, and a seek press that only woke the bar up reads as a
+dropped keypress.
+
+This rule first said a television must *not* fade its chrome, on the grounds
+that nothing could bring it back. That was a conclusion drawn from one
+client's limitation rather than from the platform: the ExoPlayer controls
+were a `View` that saw no key events, so on a television they genuinely had
+no way back. Where the player's own surface receives the keys — the Roku
+scene does — a television fades like everything else.
+
+**What does not fade is the ad badge.** It says *why* an advert is on
+screen, which is information rather than a control, so it survives the
+chrome going down on every stack.
 
 **Every offset is in density units.** A pixel constant is right on exactly one
 panel. The ExoPlayer client's control block was laid out in raw pixels, which
@@ -163,7 +196,26 @@ thing — and on this repo that exact mismatch was reported as one. The
 server's own title is evidence and belongs in the log.
 
 **A dialog over a film is dark.** The platform's default alert is a white
-sheet, and on every stack it is one argument to change.
+sheet, and on every stack it is one argument to change. The same goes for a
+list's focus state: Roku's `LabelList` draws a white slab across the row
+with the title knocked out of it, which is the same "horrible selected
+state" reported on the Apple client. Turn the platform feedback off
+(`drawFocusFeedback="false"`) and draw the row — a lighter ground and a bar
+down the leading edge reads across a room without the title having to change
+colour to stay legible.
+
+**The scrub frame goes above the TITLE, not merely above the bar.** Put it
+"a little above the bar" and it lands on top of the title and the meta line
+and hides both, at the one moment the viewer is reading them.
+
+**Do not print a number the framework did not give you.** Roku's
+`streamInfo` carries `streamBitrate: 128000` on a 1080p ladder over a
+39 Mbit/s link, which is either the audio rendition or a bits-per-second
+value — and in neither case the video rendition in kbps, which is what the
+meta line claimed when it printed "128000 kbps". Measured on a Roku Express
+4K, 2026-12-08. Show what the framework actually defines (there,
+`measuredBitrate`, which agrees with ECP's own bandwidth report, labelled as
+throughput) and record the rest as a `cannot`.
 
 ## The player layout
 

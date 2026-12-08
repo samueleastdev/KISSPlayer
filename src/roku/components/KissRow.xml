@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  One row of the library list.
+
+  A LabelList was one line per row and Roku's own focus feedback: a white
+  slab across the width of the screen with the title knocked out of it. That
+  is the platform default and it is the same "horrible selected state" that
+  was reported on the Apple client - and a single line cannot carry what
+  contracts/demo-layout asks a list row for, which is the title AND what the
+  item is for. So the list is a MarkupList with its focus feedback turned off
+  and this component drawing each row.
+
+  It lives in src/roku because the list is part of the demo surface the
+  player ships with; ./build.sh roku stages it into components/.
+-->
+<component name="KissRow" extends="Group">
+  <interface>
+    <!-- Set by the MarkupList for every row: the ContentNode, and how
+         focused this row is (0 to 1, animated). -->
+    <field id="itemContent"  type="node"  onChange="onContent" />
+    <field id="focusPercent" type="float" onChange="onFocus" />
+  </interface>
+
+  <children>
+    <Rectangle id="ground" width="1728" height="112" color="0x141A20FF" />
+    <!-- A bar down the leading edge rather than a filled row: the focused
+         row has to be obvious across a room without the title having to
+         change colour to stay legible on it. -->
+    <Rectangle id="edge" width="8" height="112" color="0xE8365DFF" visible="false" />
+    <Label id="title" translation="[36,18]" width="1650" height="44">
+      <Font role="font" uri="font:MediumSystemFont" size="34" />
+    </Label>
+    <!-- What the item is for. The second line every other client's list has
+         and this one did not. -->
+    <Label id="sub" translation="[36,64]" width="1650" height="34">
+      <Font role="font" uri="font:MediumSystemFont" size="26" />
+    </Label>
+  </children>
+
+  <script type="text/brightscript" uri="pkg:/components/KissRow.brs" />
+</component>

@@ -70,6 +70,7 @@ Utilities:
   streams       Re-verify every URL in platforms/streams.json.
   validate-reports  Check committed reports against the probe contract.
   parity        Check every client against contracts/client-parity.
+  catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
 Options:
@@ -808,6 +809,52 @@ if (failed) {
 }
 console.log(`${G}All ${ran} identity case(s) pass.${N}`);
 NODE
+}
+
+# ONE catalogue, and a check that it stayed one.
+#
+# platforms/demo-items.json is the single list every client watches, and
+# every client gets it the same way: this script copies it in at build time.
+# The copies are untracked build output and must never be edited - an edit
+# there is silently thrown away by the next build, or silently kept on one
+# machine while the other three clients move on, which is exactly what "they
+# are not aligned" looks like from the outside.
+#
+# So the copies are checked rather than trusted. A client is only as aligned
+# as its last build, and this says which one is stale.
+check_catalogue() {
+    local src drift=0 built=0
+    echo -e "${YELLOW}The demo catalogue, and who is reading it${NC}"
+    echo ""
+    for src in demo-items.json streams.json; do
+        local copy
+        for copy in "$PLAT/apple/Shared/Resources/$src" \
+                    "$PLAT/exoplayer/app/src/main/assets/$src" \
+                    "$PLAT/build/roku/$src"; do
+            [ -e "$copy" ] || continue
+            built=$((built + 1))
+            local where="${copy#$BASE_DIR/}"
+            if diff -q "$PLAT/$src" "$copy" >/dev/null 2>&1; then
+                echo -e "  ${GREEN}same${NC}  $where"
+            else
+                echo -e "  ${RED}DRIFT${NC} $where"
+                diff "$PLAT/$src" "$copy" | head -8 | sed 's/^/        /'
+                drift=$((drift + 1))
+            fi
+        done
+    done
+    echo ""
+    if [ "$built" -eq 0 ]; then
+        echo -e "${DIM}  Nothing staged yet. Build a client and run this again.${NC}"
+        return 0
+    fi
+    if [ "$drift" -gt 0 ]; then
+        echo -e "${RED}$drift staged copy(s) differ from platforms/demo-items.json.${NC}"
+        echo "  The source is platforms/. Edit it there and rebuild that client;"
+        echo "  never edit the copy, which is build output."
+        return 1
+    fi
+    echo -e "${GREEN}One catalogue, $built staged copy(s), all identical.${NC}"
 }
 
 check_parity() {
@@ -1637,6 +1684,7 @@ case "$TARGET" in
     vega)           build_vega ;;
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
+    catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;
     roku)       build_roku ;;

@@ -39,6 +39,13 @@
     <!-- "Subtitles: es", or "" when the stream carries none. Labelled with
          the current state, never an icon alone. contracts/demo-layout. -->
     <field id="subsLabel" type="string"  onChange="onTick" />
+    <!-- Whether the chrome is up. The picture is the thing and a bar
+         permanently across the bottom of it is a diagnostic overlay wearing
+         the player's clothes, so the channel takes it away on a timer and
+         any key brings it back. The BADGE is deliberately not covered by
+         this: it says why an advert is on screen, which is information
+         rather than a control. contracts/demo-layout. -->
+    <field id="chrome" type="boolean" value="true" onChange="onChrome" />
   </interface>
 
   <children>
@@ -66,10 +73,18 @@
       <Font role="font" uri="font:MediumSystemFont" size="28" />
     </Label>
 
-    <!-- The scrub frame, above the bar and centred on the playhead. Empty
-         uri hides it, which is also what an ad break looks like: there is no
-         source frame inside one and showing none is the correct answer.
-         contracts/thumbnail-scrubbing. -->
+    <!-- The scrub frame, centred on the seek target. Empty uri hides it,
+         which is also what an ad break looks like: there is no source frame
+         inside one and showing none is the correct answer.
+         contracts/thumbnail-scrubbing.
+
+         ABOVE THE TITLE, not just above the bar: at "bar minus 208" it
+         landed on top of the title and the meta line and hid both, which is
+         the one moment the viewer is reading the bar. 320x180 is the BIF's
+         own frame size on this title, so it is drawn at 1:1 rather than
+         scaled up into mush. -->
+    <Rectangle id="scrubPlate" width="328" height="188" color="0x000000E6"
+               visible="false" />
     <Poster id="scrub" width="320" height="180" visible="false" />
 
     <!-- The blocks are created into here when the breaks arrive. -->

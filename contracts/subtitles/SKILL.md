@@ -154,6 +154,26 @@ measurement nobody has made — `text.ownPipeline` stays declared unbuilt in
 [client-parity](../client-parity/parity.json) for that reason, and the row
 above says "drift unmeasured" rather than leaving it blank.
 
+## The viewer's caption setting can live above the app
+
+**Measured on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08.** With the box
+set to captions On, cues were drawn over the picture while the channel's own
+label said `Subtitles: off`. The platform renders captions whatever the app
+believes, and Roku expects an app to *respect* the setting rather than fight
+it — so the label was simply lying about what was on screen.
+
+A client on such a platform reads the setting
+(`roDeviceInfo.GetCaptionsMode()` here) and honours it: captions On selects a
+track at discovery, and **in the box's own language**
+(`GetCurrentLocale()`), not the first track in the manifest — which on the
+demo title is German. If the viewer then turns subtitles off inside the app
+while the platform still has them on, say so (`off here, On at the TV`)
+rather than claiming a silence the app cannot deliver.
+
+None of this applies to `mse`, `avplayer` or `exoplayer`, where the app owns
+the caption surface outright. It is a platform property, so check for one
+before assuming a client's own state is the truth.
+
 ## Enforcement
 
 **Nothing here is gated.** `./build.sh parity` checks that each client claims

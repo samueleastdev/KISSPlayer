@@ -21,6 +21,9 @@ sub init()
     m.BAR_X1 = 1824
     m.BAR_W  = 1728
     m.BAR_Y  = 900
+    ' Where the title sits, so the scrub frame can be put ABOVE it rather
+    ' than over it.
+    m.TITLE_Y = 742
     m.BAR_H  = 16
     ' Gaps are cut from each block's RIGHT edge, never added between blocks,
     ' so every block's left edge stays true to its real position on the
@@ -38,6 +41,12 @@ sub init()
     m.CONTENT = "0xFFFFFF3A"    ' content, unplayed
     m.NOW     = "0xFFFFFF6E"    ' the content block being played
     m.PLAYED  = "0xE8365DFF"    ' the played portion
+    ' An ad block that has been watched. The played fill was ONE colour for
+    ' every block, so the moment the playhead passed a break the block went
+    ' red and became indistinguishable from watched programme - a bar an hour
+    ' into a stitched stream showed no ads at all, which is the one thing it
+    ' exists to show. contracts/demo-layout.
+    m.AD_PLAYED = "0x8A6210FF"
     m.WHITE   = "0xFFFFFFFF"
     m.AMBER   = "0xF2B01EFF"
     m.CHAPTER = "0xFFFFFFCC"   ' chapter marks
@@ -50,7 +59,8 @@ sub init()
     m.state    = m.top.findNode("state")
     m.marks    = m.top.findNode("marks")
     m.head     = m.top.findNode("head")
-    m.scrub    = m.top.findNode("scrub")
+    m.scrub      = m.top.findNode("scrub")
+    m.scrubPlate = m.top.findNode("scrubPlate")
     m.badge    = m.top.findNode("badge")
     m.badgeBg  = m.top.findNode("badgeBg")
     m.badgeTxt = m.top.findNode("badgeText")
@@ -67,6 +77,26 @@ sub init()
     m.blocks = []
     m.markNodes = []
     m.currentAd = -1
+end sub
+
+' The chrome, up or down. Everything except the ad badge, which stays.
+sub onChrome()
+    up = m.top.chrome
+    m.title.visible = up
+    m.meta.visible = up
+    m.timeNow.visible = up
+    m.timeLeft.visible = up
+    m.state.visible = up
+    m.bar.visible = up
+    m.marks.visible = up
+    m.head.visible = up
+    ' A preview belongs to a seek in progress, and a seek cannot be in
+    ' progress with the chrome down - every key that starts one raises it
+    ' first.
+    if not up
+        m.scrub.visible = false
+        m.scrubPlate.visible = false
+    end if
 end sub
 
 ' Chapter marks. `at` arrives in stitched seconds, already converted.
@@ -107,11 +137,13 @@ sub onScrub()
     uri = m.top.scrubUri
     if uri = invalid or uri = ""
         m.scrub.visible = false
+        m.scrubPlate.visible = false
         return
     end if
     m.scrub.uri = uri
     placeScrub()
     m.scrub.visible = true
+    m.scrubPlate.visible = true
 end sub
 
 sub placeScrub()
@@ -124,7 +156,9 @@ sub placeScrub()
     ' inside the overscan safe area rather than half off the panel.
     if x < m.BAR_X0 then x = m.BAR_X0
     if x > m.BAR_X1 - 320 then x = m.BAR_X1 - 320
-    m.scrub.translation = [x, m.BAR_Y - 180 - 28]
+    y = m.TITLE_Y - 16 - 180
+    m.scrub.translation = [x, y]
+    m.scrubPlate.translation = [x - 4, y - 4]
 end sub
 
 sub onLabels()
@@ -207,7 +241,11 @@ sub addBlock(startAt as float, dur as float, isAd as boolean, info as dynamic)
     ' of painting over the gap after it.
     fill = m.bar.CreateChild("Rectangle")
     fill.height = m.BAR_H
-    fill.color = m.PLAYED
+    if isAd
+        fill.color = m.AD_PLAYED
+    else
+        fill.color = m.PLAYED
+    end if
     fill.width = 0
 
     m.blocks.Push({ startAt: startAt, dur: dur, isAd: isAd, info: info, base: base, fill: fill })
@@ -334,8 +372,13 @@ sub updateBadge(playPos as float)
     m.badgeTxt.text = lbl
     ' The background is sized to the text rather than left at a width that
     ' fits the longest string, so a midroll's shorter badge does not trail a
-    ' bar of empty black across the picture.
-    m.badgeBg.width = 48 + Len(lbl) * 16
+    ' bar of empty black across the picture - and THE LABEL IS SIZED WITH IT.
+    ' Only the background grew, so a preroll's longer wording ran past the
+    ' Label's fixed 520px and was ellipsised to "19s left - s...", which is
+    ' the skippable flag cut in half inside a box with room to spare.
+    boxW = 48 + Len(lbl) * 16
+    m.badgeBg.width = boxW
+    m.badgeTxt.width = boxW - 48
     m.badge.visible = true
 end sub
 

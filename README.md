@@ -109,7 +109,7 @@ seven periods, four ad breaks, encrypted, subtitles — not a codec table.
 | **LG webOS** (Chrome 53) | `mse` | DASH | Widevine | yes — all 7 periods | 2026-11-27 | [report](platforms/reports/) |
 | **Samsung Tizen** (2017, Chromium 47) | `mse` | DASH | Widevine | not yet watched through | 2026-11-28 | [report](platforms/reports/) |
 | **Apple TV 4K** (tvOS 27) | `avplayer` | HLS | **FairPlay** | yes — preroll, on its declared boundary | 2026-11-28 | [report](platforms/reports/) |
-| **Roku Express 4K** (Roku OS 16.0.4) | `roku` | DASH | Widevine | yes — preroll, watched on screen | 2026-12-01 | **console only** — see below |
+| **Roku Express 4K** (Roku OS 16.0.4) | `roku` | DASH | Widevine | yes — preroll, seeked through and played on | 2026-12-08 | **console only** — see below |
 | **Amazon Fire TV** (AFTMA08C15) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-29 | [report](platforms/reports/) |
 | **Samsung Galaxy A15** (Android 16) | `exoplayer` | DASH | Widevine | yes — preroll, seeked through and played on | 2026-12-08 | **console only** — no collector reachable |
 | **Android TV** (Nokia Streaming Box 8000) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-28 | [report](platforms/reports/) |
@@ -179,6 +179,12 @@ Three rows are worth reading twice:
   rather than yes. `mse` and `avplayer` take whichever audio the manifest
   lists first, so on a title carrying six languages five are unreachable. A
   gap in two clients, not a platform limit.
+- **Half the clients cannot report the rendition, and one of them used to
+  claim it.** `roku` was ticked for `demo.rendition` and printed
+  "128000 kbps" — a number its framework never defined as the video
+  rendition. It is now a `cannot` with the measurement attached, alongside
+  `exoplayer`, which has no rendition UI at all. A capability is only as
+  true as the last time somebody looked at the screen.
 - **Roku cannot do client-side ads at all**, and that is a platform fact
   rather than a to-do: Google ships IMA **DAI** for Roku — which is
   server-side insertion, the OTNet path it already plays — and no client-side

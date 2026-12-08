@@ -111,11 +111,16 @@ seven periods, four ad breaks, encrypted, subtitles — not a codec table.
 | **Apple TV 4K** (tvOS 27) | `avplayer` | HLS | **FairPlay** | yes — preroll, on its declared boundary | 2026-11-28 | [report](platforms/reports/) |
 | **Roku Express 4K** (Roku OS 16.0.4) | `roku` | DASH | Widevine | yes — preroll, watched on screen | 2026-12-01 | **console only** — see below |
 | **Amazon Fire TV** (AFTMA08C15) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-29 | [report](platforms/reports/) |
+| **Samsung Galaxy A15** (Android 16) | `exoplayer` | DASH | Widevine | yes — preroll, seeked through and played on | 2026-12-08 | **console only** — no collector reachable |
 | **Android TV** (Nokia Streaming Box 8000) | `exoplayer` | DASH | Widevine | not yet watched through | 2026-11-28 | [report](platforms/reports/) |
 | **Chrome 158** (macOS) | `mse` | DASH | Widevine | yes | 2026-11-28 | [report](platforms/reports/) |
 | **Firefox 160** (macOS) | `mse` | DASH | Widevine | yes | 2026-11-28 | [report](platforms/reports/) |
 
-**Roku is the one row without a committed report**, and it is therefore
+**Two rows have no committed report.** The Galaxy A15 ran its probe and built
+a 3418-byte `kiss-probe/2` report, and there was no collector on the LAN to
+send it to, so the evidence is a dated console measurement and nothing more.
+
+**Roku is the other**, and it is therefore
 **not** ticked on [`SUPPORT.md`](platforms/SUPPORT.md). The channel is a demo
 and emits no `kiss-probe/2` report at all — `probe.report` is a declared
 `cannot` for that client — so the evidence is a dated console measurement in
@@ -148,12 +153,16 @@ failing the build.
 | A list, opening into a **full-screen player** | yes | yes | yes | yes |
 | Subtitles: discover / select / render | yes | yes | yes | yes |
 | Own cue pipeline (not the framework's) | yes | yes | **no** | **no** |
-| Audio tracks: discover / select | **no** | **no** | **no** | **yes** |
-| Track menu on screen | **no** | **no** | **no** | **yes** |
+| Audio tracks: discover | **no** | **no** | yes | **yes** |
+| Audio tracks: select | **no** | **no** | wired, unexercised | **yes** |
+| Track menu on screen | **no** | **no** | yes | **yes** |
 | Scrub thumbnails (BIF, source-indexed) | yes | yes | yes | yes |
 | Chapters | yes | yes | yes | yes |
 | Segmented timeline / ad badge / ad events | yes | yes | yes | yes |
 | Exact seeking | **no** | yes | **no** | **no** |
+| Client-side ads (IMA): tag, pods, source time base | yes | yes | yes | **cannot** |
+| Client-side ads: cue points on the bar | yes | yes | **no** | **cannot** |
+| Client-side ads: postroll | yes | yes | unverified | **cannot** |
 
 The first row is the shape of the thing, and it is not a detail: every client
 is **a list of what you can watch and a full-screen player you get to by
@@ -163,9 +172,17 @@ until something is chosen, and closing the player stops it.
 
 Three rows are worth reading twice:
 
-- **Only Roku can change audio language.** The other three take whichever
-  audio the manifest lists first, so on a title carrying six audio languages
-  five are unreachable. A gap in three clients, not a platform limit.
+- **Only Roku has changed audio language on hardware.** `exoplayer` now
+  enumerates the renditions and offers them in a menu, and every title in the
+  demo catalogue it can reach carries one audio track, so the selection path
+  has never actually run — which is why the row says "wired, unexercised"
+  rather than yes. `mse` and `avplayer` take whichever audio the manifest
+  lists first, so on a title carrying six languages five are unreachable. A
+  gap in two clients, not a platform limit.
+- **Roku cannot do client-side ads at all**, and that is a platform fact
+  rather than a to-do: Google ships IMA **DAI** for Roku — which is
+  server-side insertion, the OTNet path it already plays — and no client-side
+  SDK. Client-side ads there are the Roku Advertising Framework.
 - **`mse` and `avplayer` parse and paint cues themselves** because their
   frameworks re-anchor cue times across an SSAI splice — caught on device in
   both cases. `exoplayer` and `roku` delegate to their framework and have

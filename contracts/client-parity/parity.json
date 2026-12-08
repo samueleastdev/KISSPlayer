@@ -147,7 +147,12 @@
         "demo.chapters",
         "text.discover",
         "text.select",
-        "text.render"
+        "text.render",
+        "csai.adTag",
+        "csai.pods",
+        "csai.sourceTimeBase",
+        "audio.discover",
+        "demo.trackMenu"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
@@ -158,14 +163,9 @@
         "playback.audioSession": "Not audited on this stack yet; the Apple client found all three by omission",
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
         "text.ownPipeline": "Uses ExoPlayer's own text pipeline. Whether it re-anchors cue times across an SSAI splice the way mse and avplayer both did is UNMEASURED - nobody has watched cues across a break here",
-        "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
-        "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
-        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
-        "csai.adTag": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "csai.cuePoints": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "csai.pods": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "csai.postroll": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "csai.sourceTimeBase": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads."
+        "csai.cuePoints": "Not drawn. The ad tag resolves and the breaks play, but this client draws NO mark for them on the content bar - it deliberately keeps an empty break list for a client-side title so the segmented timeline cannot draw blocks, and never grew the cue marks that should take their place. The honest picture is missing rather than wrong. contracts/client-side-ads.",
+        "csai.postroll": "UNVERIFIED. media3 signals content completion to IMA itself, so this may already work, and nobody has watched a postroll fire on this stack - the preroll and the 15s midroll were measured on an SM-A156E on 2026-12-08 and the postroll was not. Unmeasured is not implemented.",
+        "audio.select": "WIRED BUT NEVER EXERCISED. selectAudio() is there and the picker opens, and every asset in the demo catalogue this stack can reach carries ONE audio track, so the button correctly hides and the selection path has never run on hardware. It is claimed again when a multi-audio title plays here."
       }
     },
     "roku": {

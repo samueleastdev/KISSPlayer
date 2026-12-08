@@ -40,6 +40,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Required by the IMA SDK, which uses java.time on a minSdk of 24
+        // where it is not in the platform. The build fails with a clear
+        // message naming both media3-exoplayer-ima and interactivemedia if
+        // this is off, so it is not a guess - it is the error's instruction.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     // local-config.json is staged here by ./build.sh exoplayer and holds a
@@ -56,4 +61,12 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
+    // Client-side ad insertion. contracts/client-side-ads says to use the
+    // extension rather than hand-writing a VMAP/VAST stack, and this is it:
+    // ImaAdsLoader into AdsMediaSource, a handful of lines against the
+    // thousand-odd the hand-written version comes to. It pulls the Google
+    // IMA Android SDK transitively, which is the dependency being accepted
+    // deliberately and only on the stacks that have a real SDK.
+    implementation("androidx.media3:media3-exoplayer-ima:1.11.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

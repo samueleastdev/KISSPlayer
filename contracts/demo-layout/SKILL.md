@@ -90,6 +90,81 @@ The player is the thing an end project embeds, so it lives in
 content source; it does not implement playback or draw a second timeline of
 its own.
 
+### It has to be a player somebody would ship
+
+This is the bar, and it is not "the demo proves the device decodes". A
+publisher embedding `src/<stack>/` gets the player and its controls, so both
+are product, not instrumentation. A drawn read-out of the playhead with no
+way to touch it is a **diagnostic overlay**, and shipping one as the player
+is the failure this rule exists to name.
+
+Concretely, on every stack and in the input idiom that stack actually has:
+
+| | |
+|---|---|
+| **Transport** | play/pause and ±10s as things you can *press*, not only keys a remote sends |
+| **Seeking** | drag or scrub the bar to a position and land there. A bar that only reports is not a seek bar |
+| **Scrub preview** | the frame under the finger or cursor, from the BIF, with the time-base conversion in [thumbnail-scrubbing](../thumbnail-scrubbing/SKILL.md) |
+| **Subtitles** | selectable, labelled with the current state |
+| **Audio** | selectable where the stream carries more than one |
+| **Chapters** | listed, and selecting one seeks to it |
+| **Insets** | the real ones. A television's 5% overscan is not a phone's system bars, and a phone in landscape has them down the *side* |
+
+**A touch device needs touch.** A D-pad handler is not a substitute: a phone
+build whose only input is `onKeyDown` has no controls at all, however
+complete the drawing code looks. Measured on a Galaxy A15, 2026-12-08: the
+ExoPlayer client drew a timeline, ad blocks, chapter marks and a clock, and
+responded to nothing — no play/pause, no drag, no preview, no menus — because
+every control it had was a key event a handset never sends.
+
+**And the reverse.** A 10-foot layout on a handset is as wrong as a touch
+layout on a television: the same client put the title at a television's type
+scale and inset, which ran it off the edge of the phone and put the bar under
+the navigation bar.
+
+**Full screen on a handset means landscape.** Hiding the system bars is half
+of it. In portrait a 16:9 programme is a band across the middle of a 20:9
+panel with the controls stranded at the bottom of the screen, nowhere near the
+picture — which is what "it's not full screen either" describes. The player
+turns the screen on its side and the list leaves it as the device is held.
+Measured on a Galaxy A15, 2026-12-08. A television has no sensor and no
+portrait, so the rule does nothing there.
+
+**The chrome fades, and a tap brings it back.** The picture is the thing. A
+bar permanently across the bottom of it is the diagnostic overlay again,
+wearing the player's clothes. On a television it must NOT fade: there is no
+tap, the D-pad is the only way in, and chrome that vanished would be
+unreachable. The two gestures are one gesture — a tap that *raises* the chrome
+must not also dismiss it on release, or the picture is untappable.
+
+**Every offset is in density units.** A pixel constant is right on exactly one
+panel. The ExoPlayer client's control block was laid out in raw pixels, which
+is a 10-foot layout on a television and a sixth of one in the hand: on a
+2.75-density handset its "110px" title gap was 40dp and its "260px" scrub
+frame was 95dp wide — the tiny thumbnail reported on this stack.
+
+**Ad blocks are drawn OVER the played portion, not under it.** Drawn first
+they are painted over as the playhead passes, so a bar an hour into a stitched
+stream shows no ads at all — and which parts of the timeline are adverts is
+the one thing it exists to show. Draw the break again on top of the progress
+fill, in a darker shade where it has already been watched.
+
+**Back must actually go back.** With `targetSdk` 33 and up Android dispatches
+back to an `OnBackInvokedCallback` and **skips `onBackPressed` entirely**, so
+an override of it compiles, reads correctly and is never called. Measured on
+Android 16: back from the player left the app and the list never came back.
+Register the callback while the player is up and unregister it on the list,
+so back on the list still leaves.
+
+**The player shows the title the viewer chose.** The row they tapped, not the
+one the mint returns. A list that says "KISSPlayer SSAI Demo Video" opening a
+player that says "KISSPlayer Demo Video" reads as having played the wrong
+thing — and on this repo that exact mismatch was reported as one. The
+server's own title is evidence and belongs in the log.
+
+**A dialog over a film is dark.** The platform's default alert is a white
+sheet, and on every stack it is one argument to change.
+
 ## The player layout
 
 Five things, in this order down the screen:

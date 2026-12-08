@@ -24,18 +24,24 @@ final class Catalogue {
         final String source;
         final String contentId;
         final String url;
+        /** A client-side-ads item carries an ad tag; the content itself is an
+         *  ordinary stream. contracts/client-side-ads. */
+        final String adTag;
 
         Item(String id, String title, String subtitle, String source,
-             String contentId, String url) {
+             String contentId, String url, String adTag) {
             this.id = id;
             this.title = title;
             this.subtitle = subtitle;
             this.source = source;
             this.contentId = contentId;
             this.url = url;
+            this.adTag = adTag;
         }
 
         boolean isOtnet() { return "otnet".equals(source); }
+
+        boolean isCsai() { return "csai".equals(source); }
     }
 
     /**
@@ -75,23 +81,23 @@ final class Catalogue {
                 if (title == null) continue;
                 String subtitle = it.optString("subtitle", "");
 
-                // Client-side ads are phase 2 on this stack, via media3's
-                // exoplayer_ima extension. Until then the item is not
-                // offered: playing its content with no ads and calling it an
-                // ad demo is worse than not listing it.
+                // A client-side-ads item resolves its CONTENT through the
+                // mint exactly like a server-stitched one - the difference is
+                // that the mint returns an asset with no breaks and the
+                // player inserts them. So availability is the same question.
                 // contracts/client-side-ads.
-                if ("csai".equals(source)) continue;
-                if ("otnet".equals(source)) {
+                if ("csai".equals(source) || "otnet".equals(source)) {
                     if (!otnetConfigured) continue;
                     out.add(new Item(it.optString("id"), title, subtitle, source,
-                            it.optString("contentId", null), null));
+                            it.optString("contentId", null), null,
+                            it.optString("adTag", null)));
                     continue;
                 }
                 JSONObject s = streams == null
                         ? null : streams.optJSONObject(it.optString("streamId", ""));
                 if (s == null || !"dash".equals(s.optString("type"))) continue;
                 out.add(new Item(it.optString("id"), title, subtitle, source,
-                        null, s.optString("url")));
+                        null, s.optString("url"), null));
             }
         } catch (Exception ignored) {
             // No catalogue is a short list, not a crash.

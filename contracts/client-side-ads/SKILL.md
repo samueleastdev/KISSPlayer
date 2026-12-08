@@ -109,6 +109,18 @@ Verified against Google's own platform list, 2026-12-08:
 | `mse` (browsers, TVs) | yes, HTML5 | a **remote script** from `imasdk.googleapis.com` |
 | `roku` | **no** | IMA ships **DAI only** for Roku, which is SSAI. Client-side ads on Roku are the **Roku Advertising Framework** |
 
+**Measured, not just listed.** `avplayer` on an Apple TV 4K, `mse` in Chrome
+and `exoplayer` on a Galaxy A15 (Android 16) have each played the preroll and
+the 15s midroll from the sample VMAP below, 2026-12-08. The postroll has not
+been watched fire anywhere but `avplayer` and `mse`, and is recorded as
+unverified on `exoplayer` rather than assumed from the extension's docs.
+
+**Both counters, on every client.** media3 gives them on one object:
+`getAdPodInfo().getAdPosition()` of `getTotalAds()` is the ad within the pod,
+and `getPodIndex()` is the break within the programme — **0-based, and -1 for
+a postroll**, which is IMA saying "after the end" rather than a missing value.
+A client that logs only the first cannot say which break it is in.
+
 **Roku is a `cannot`, not a to-do.** Google does not ship a client-side IMA
 SDK for it; the DAI SDK it does ship is server-side insertion, which is the
 OTNet path this repo already has. RAF is separate work, and Roku requires RAF

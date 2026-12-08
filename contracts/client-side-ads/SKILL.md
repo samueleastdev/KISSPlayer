@@ -72,6 +72,22 @@ picture for a stitched stream and the wrong one here.
 - **Never log an ad tag's query string.** It carries `cust_params`, a
   `correlator` and, in production, identifiers. The same rule as a licence URL
   in [CLAUDE.md](../../CLAUDE.md#non-negotiables).
+- **Hold the picture dark until content actually starts.** A video framework
+  renders the first frame of an attached item *while paused*, so a client that
+  loads content and waits for a preroll shows a frame of the programme, then
+  the advert, then the programme again. Measured on an Apple TV 4K,
+  2026-12-08. It is not cosmetic: that is a frame of content delivered before
+  the ad that paid for it. Hide the surface rather than detaching it, so
+  nothing re-buffers when it returns — and **restore it if the ad tag fails**,
+  or a dead ad server leaves a black screen over a stream that plays
+  perfectly well.
+- **Do not start content before the ads are requested.** The SDK decides when
+  content begins — after a preroll, or at once when the tag has none — and it
+  tracks cue points against the content playhead it was given. A player that
+  autoplays races past the first midroll: measured, content resumed at 10s and
+  the 15s cue point never fired. Every client therefore needs a way to load
+  without playing, which is a change to the player's own API rather than
+  something the ad module can do for it.
 - **Ad media is separate media.** It has its own codecs, and a device that
   plays the content ladder may refuse the ad creative. An ad that cannot
   decode must not take the content down with it.

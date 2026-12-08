@@ -40,7 +40,13 @@ public struct KissPlayerView: View {
             Color.black.ignoresSafeArea()
 
             if let player = kiss.player {
-                VideoSurface(player: player).ignoresSafeArea()
+                VideoSurface(player: player)
+                    .ignoresSafeArea()
+                    // Hidden, not detached, until content actually starts -
+                    // see KissPlayer.contentVisible. A paused AVPlayer still
+                    // draws its first frame, so without this a preroll was
+                    // preceded by a frame of the programme.
+                    .opacity(kiss.contentVisible ? 1 : 0)
             }
 
             VStack {

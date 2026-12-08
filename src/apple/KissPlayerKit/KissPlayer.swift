@@ -60,6 +60,19 @@ public final class KissPlayer: ObservableObject {
         }
     }
 
+    /// Whether the video surface should be showing content.
+    ///
+    /// False from the moment client-side ads are armed until content actually
+    /// starts. AVPlayer RENDERS THE FIRST FRAME OF AN ATTACHED ITEM EVEN
+    /// WHILE PAUSED, so with a preroll pending the viewer saw a frame of the
+    /// programme, then an advert, then the programme again - which is both
+    /// untidy and, for a real publisher, a frame of content delivered before
+    /// the ad that paid for it.
+    ///
+    /// Opacity rather than removing the surface: the layer stays attached, so
+    /// nothing re-buffers when it comes back.
+    @Published public var contentVisible = true
+
     /// Whether `load` should start playing by itself. False only for
     /// client-side ads, where the SDK owns that decision.
     private var shouldAutoplay = true
@@ -101,6 +114,7 @@ public final class KissPlayer: ObservableObject {
         }
         manager.onResumeContent = { [weak self] in
             self?.onLog?("ads: content resumed")
+            self?.contentVisible = true
             self?.play()
         }
         manager.onEvent = { [weak self] event in
@@ -109,14 +123,21 @@ public final class KissPlayer: ObservableObject {
                 switch event {
                 case .loaded(let cues):       self.cuePoints = cues
                 case .breakStarted:           self.isPlayingAd = true
-                case .breakEnded, .allAdsCompleted, .failed:
+                case .breakEnded, .allAdsCompleted:
                                               self.isPlayingAd = false
+                // A tag that yields nothing must not leave a dark screen over
+                // a stream that plays perfectly well.
+                case .failed:
+                                              self.isPlayingAd = false
+                                              self.contentVisible = true
                 default:                      break
                 }
             }
         }
         ads = manager
         pendingAdTag = tag
+        // Dark until the SDK says content starts, or says it cannot.
+        contentVisible = false
     }
 
     /// Called by the view once it has somewhere to render. Idempotent: the
@@ -443,6 +464,7 @@ public final class KissPlayer: ObservableObject {
         adBreaks = []
         cuePoints = []
         isPlayingAd = false
+        contentVisible = true
         #if canImport(GoogleInteractiveMediaAds)
         ads?.stop()
         ads = nil

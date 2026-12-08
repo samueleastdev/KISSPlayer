@@ -17,12 +17,8 @@
   overflow: hidden;
 }
 
-/* style.css sizes the probe's video with an element selector --
-   `video { width:100%; max-width:860px; height:320px; border:2px }` -- which
-   is right for a stat panel and wrong for a viewing surface. An id selector
-   does not override properties it never mentions, so max-width, height and
-   border have to be named explicitly or the demo plays in an 860px box in
-   the corner of a 1080p screen. */
+/* The viewing surface fills the stage; the probe's video styles are scoped
+   to its own player-wrap so they cannot affect SDK-injected ad videos. */
 #v {
   display: block;
   position: absolute;

@@ -130,7 +130,16 @@ function loadCatalogue() as object
 
     for each it in doc.items
         if it.title <> invalid
-        if it.source = "otnet"
+        ' A client-side-ads item is NOT offered here. Google ships no
+        ' client-side IMA SDK for Roku - only IMA DAI, which is server-side
+        ' insertion and is the OTNet path above - so this stack would play the
+        ' content with no ads at all and call it an ad demo.
+        ' contracts/client-side-ads. It was already absent by luck, because
+        ' this title's content stream is HLS and the filter below drops HLS;
+        ' luck is not a filter.
+        if it.source = "cai"
+            ' skipped
+        else if it.source = "otnet"
             out.Push({ title: it.title, otnet: true, contentId: it.contentId, url: invalid })
         else
             st = byId[it.streamId]

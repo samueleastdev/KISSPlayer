@@ -10,7 +10,6 @@ import SwiftUI
 /// OTNet SSAI titles because they are the hardest thing the player does.
 struct MediaLibraryView: View {
     @ObservedObject var model: DemoModel
-    @State private var fullScreen = false
 
     var body: some View {
         NavigationStack {
@@ -28,8 +27,10 @@ struct MediaLibraryView: View {
                     // contract says a client shows only what it can play.
                     ForEach(model.items) { item in
                         DemoItemRow(item: item, playing: model.playingID == item.id) {
+                            // play() raises the player itself, so a row tap
+                            // and the -kissPlay harness flag take the same
+                            // path. See DemoModel.presentPlayer.
                             model.play(item)
-                            fullScreen = true
                         }
                     }
                 }
@@ -49,15 +50,14 @@ struct MediaLibraryView: View {
         // one", and parity.json claimed avplayer had it while tvOS compiled
         // it out. fullScreenCover is available on tvOS; there was never a
         // platform reason for the guard.
-        .fullScreenCover(isPresented: $fullScreen) {
+        .fullScreenCover(isPresented: $model.presentPlayer) {
             KissPlayerView(player: model.kiss,
                            title: model.currentTitle,
                            onDone: {
                                // Closing the player stops it. Leaving it
                                // running means audio from behind a list with
                                // nothing on screen to pause it.
-                               model.stop()
-                               fullScreen = false
+                               model.dismissPlayer()
                            })
         }
     }

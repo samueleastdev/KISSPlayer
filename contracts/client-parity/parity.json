@@ -93,7 +93,6 @@
         "demo.layout",
         "demo.segmentedTimeline",
         "demo.adBadge",
-        "demo.adEvents",
         "demo.controls",
         "source.otnet",
         "drm.playback",
@@ -110,7 +109,12 @@
         "demo.fullScreenPlayer",
         "demo.thumbnails",
         "demo.chapters",
-        "text.ownPipeline"
+        "text.ownPipeline",
+        "cai.adTag",
+        "cai.cuePoints",
+        "cai.pods",
+        "cai.postroll",
+        "cai.sourceTimeBase"
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
@@ -118,11 +122,7 @@
         "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
         "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
         "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
-        "cai.adTag": "Planned, not built. Phase 1 of the client-side ads work is avplayer, because the IMA tvOS SDK is proven and this is the most complete client. contracts/client-side-ads.",
-        "cai.cuePoints": "Planned, not built. Phase 1 of the client-side ads work is avplayer, because the IMA tvOS SDK is proven and this is the most complete client. contracts/client-side-ads.",
-        "cai.pods": "Planned, not built. Phase 1 of the client-side ads work is avplayer, because the IMA tvOS SDK is proven and this is the most complete client. contracts/client-side-ads.",
-        "cai.postroll": "Planned, not built. Phase 1 of the client-side ads work is avplayer, because the IMA tvOS SDK is proven and this is the most complete client. contracts/client-side-ads.",
-        "cai.sourceTimeBase": "Planned, not built. Phase 1 of the client-side ads work is avplayer, because the IMA tvOS SDK is proven and this is the most complete client. contracts/client-side-ads."
+        "demo.adEvents": "Draws the ad badge but emits NOTHING at a server-stitched ad boundary - the Roku and the web harness both log break start and end and this one does not, so the claim was about a badge rather than events. The CLIENT-side path does emit a real event family (KissAdEvent: break start/end, ad start/end with pod counters, progress, failure, all-ads-completed), which is what showed up the gap on the server-stitched side."
       }
     },
     "exoplayer": {

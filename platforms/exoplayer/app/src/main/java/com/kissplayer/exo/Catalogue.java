@@ -75,6 +75,12 @@ final class Catalogue {
                 if (title == null) continue;
                 String subtitle = it.optString("subtitle", "");
 
+                // Client-side ads are phase 2 on this stack, via media3's
+                // exoplayer_ima extension. Until then the item is not
+                // offered: playing its content with no ads and calling it an
+                // ad demo is worse than not listing it.
+                // contracts/client-side-ads.
+                if ("cai".equals(source)) continue;
                 if ("otnet".equals(source)) {
                     if (!otnetConfigured) continue;
                     out.add(new Item(it.optString("id"), title, subtitle, source,

@@ -17,7 +17,18 @@ struct ScrubBar: View {
 
     let duration: Double
     let position: Double
+    /// Server-stitched breaks: SPANS inside the content timeline, drawn as
+    /// blocks because the programme really is that long.
     let breaks: [TimeBase.Break]
+    /// Client-side breaks: POSITIONS on the content timeline, not spans.
+    /// Drawn as marks rather than blocks because they are not part of the
+    /// duration - a 30s ad at 15s on a 662s programme does not make the
+    /// programme 692s long. contracts/client-side-ads. `-1` is IMA's postroll,
+    /// whose position is "the end" rather than a number.
+    ///
+    /// The two are never both populated. Sitting next to each other here is
+    /// the point: one bar, two insertion modes, two honest pictures.
+    var cuePoints: [Double] = []
     let chapters: [KissPlayer.Chapter]
     let onScrub: (Double) -> Void
     let onCommit: (Double) -> Void
@@ -62,6 +73,18 @@ struct ScrubBar: View {
                     .fill(.white.opacity(0.9))
                     .frame(width: max(0, w * min(position, span) / span), height: 6)
                     .allowsHitTesting(false)
+
+                // Cue marks sit UNDER the chapter ticks and over the track,
+                // amber like the stitched ad blocks so "amber means an ad"
+                // holds whichever insertion mode a title uses.
+                ForEach(Array(cuePoints.enumerated()), id: \.offset) { _, cue in
+                    let at = cue < 0 ? span : min(cue, span)
+                    Capsule()
+                        .fill(Color(red: 0.95, green: 0.69, blue: 0.12))
+                        .frame(width: 6, height: 18)
+                        .offset(x: max(0, w * at / span - 3))
+                        .allowsHitTesting(false)
+                }
 
                 ForEach(chapters) { chapter in
                     Rectangle()

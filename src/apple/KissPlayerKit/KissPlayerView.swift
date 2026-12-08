@@ -57,6 +57,18 @@ public struct KissPlayerView: View {
             }
             .allowsHitTesting(false)
 
+            #if canImport(GoogleInteractiveMediaAds)
+            // Where IMA draws. It must be on screen and the size of the
+            // video, and it must sit ABOVE the video surface and BELOW the
+            // controls: an ad renders into it, and a transport drawn
+            // underneath an ad is a transport nobody can see.
+            AdContainer { container, viewController in
+                kiss.startPendingAds(container: container,
+                                     viewController: viewController)
+            }
+            .allowsHitTesting(kiss.isPlayingAd)
+            #endif
+
             if controlsVisible { controls }
         }
         #if os(iOS)
@@ -172,6 +184,7 @@ public struct KissPlayerView: View {
             ScrubBar(duration: kiss.duration,
                      position: shown,
                      breaks: kiss.adBreaks,
+                     cuePoints: kiss.cuePoints,
                      chapters: kiss.chapters,
                      onScrub: { scrubbing = $0; keepVisible() },
                      onCommit: { target in
@@ -409,3 +422,41 @@ struct VideoSurface: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 }
+
+#if canImport(GoogleInteractiveMediaAds)
+/// A plain UIView for IMA to render into, plus the view controller it needs.
+///
+/// SwiftUI has neither to offer, which is the whole reason this exists: the
+/// SDK's IMAAdDisplayContainer takes a UIView and a UIViewController, and a
+/// SwiftUI view is not either. The callback fires once the view is in a window
+/// and therefore actually has a controller - asking earlier returns nil and
+/// the ad request silently never happens.
+struct AdContainer: UIViewControllerRepresentable {
+    let onReady: (UIView, UIViewController) -> Void
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        // Not user-interactive by default: while no ad is playing this is an
+        // invisible sheet over the video, and it must not eat remote presses
+        // meant for the transport.
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        guard controller.view.window != nil, !context.coordinator.started else { return }
+        context.coordinator.started = true
+        onReady(controller.view, controller)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        /// One request per presentation. Without this, every SwiftUI update
+        /// while the view is on screen asks IMA for ads again, and the viewer
+        /// gets a preroll per redraw.
+        var started = false
+    }
+}
+#endif

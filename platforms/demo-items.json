@@ -36,6 +36,21 @@
       "contentId": "6a70656a40f957eb6b2e16ed"
     },
     {
+      "id": "cai-vmap",
+      "title": "Client-side ads, from an ad server",
+      "subtitle": "The other half of advertising. The content is untouched and the player fetches the ads itself.",
+      "source": "cai",
+      "streamId": "hls-vod-fmp4",
+      "adTag": "https://pubads.g.doubleclick.net/gampad/ads?sz=640x480&iu=/124319096/external/ad_rule_samples&ciu_szs=300x250&ad_rule=1&impl=s&gdfp_req=1&env=vp&output=vmap&unviewed_position_start=1&cust_params=deployment%3Ddevsite%26sample_ar%3Dpremidpost&cmsid=496&vid=short_onecue&correlator=",
+      "showcases": [
+        "cai",
+        "vmap",
+        "cue-points",
+        "ad-events"
+      ],
+      "note": "The OPPOSITE of the OTNet items above, and the contrast is the point: there the ads are periods inside the manifest and the playhead is stitched time, so a BIF needs converting; here the content manifest is untouched, the playhead IS source time, and the right conversion is the identity. A client that does both has to know which it is holding - contracts/client-side-ads. Google's own sample tag, which needs no account; the correlator is left empty and the client makes it fresh per request."
+    },
+    {
       "id": "dash-ads-xlink",
       "title": "Ad break resolved at load",
       "subtitle": "Content, ad, content. The middle period arrives as a remote xlink when the manifest loads.",

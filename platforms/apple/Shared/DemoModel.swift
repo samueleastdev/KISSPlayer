@@ -36,6 +36,10 @@ final class DemoModel: ObservableObject {
         /// Server-resolved items carry a content id; the mint turns it into a
         /// URL and decides the protocol.
         let contentId: String?
+        /// A CLIENT-side-inserted item carries an ad tag instead: the content
+        /// URL is an ordinary stream and the ads are fetched separately.
+        /// contracts/client-side-ads.
+        let adTag: String?
     }
 
     /// The player. Not an AVPlayer the app configures itself -- that was the
@@ -44,6 +48,24 @@ final class DemoModel: ObservableObject {
     let kiss = KissPlayer()
     @Published var items: [Item] = []
     @Published var adBreaks: [OTNetSession.AdBreak] = []
+
+    /// Where the client-side breaks sit on the CONTENT timeline. Separate
+    /// from `adBreaks` on purpose: these are positions, not spans, and they
+    /// are NOT part of the content duration. Drawing them as blocks would
+    /// make the bar longer than the programme and move every chapter mark
+    /// and thumbnail after them. contracts/client-side-ads.
+    @Published var cuePoints: [Double] = []
+
+    /// Whether the full-screen player should be on screen.
+    ///
+    /// Owned HERE rather than by the list's local state, because the harness
+    /// flag starts playback without anybody tapping a row - and with local
+    /// state the player was never presented, so a client-side-ads run sat
+    /// paused forever with no container for the SDK to render into. It used
+    /// to look like it worked only because content auto-played, audibly,
+    /// behind the list.
+    @Published var presentPlayer = false
+    @Published var adStatus: String = ""
     @Published var currentTitle: String?
     @Published var playingID: String?
 
@@ -131,7 +153,8 @@ final class DemoModel: ObservableObject {
                             subtitle: (item["subtitle"] as? String) ?? "",
                             showcases: (item["showcases"] as? [String]) ?? [],
                             source: source, url: nil,
-                            contentId: item["contentId"] as? String)
+                            contentId: item["contentId"] as? String,
+                            adTag: nil)
             }
             guard let sid = item["streamId"] as? String,
                   let entry = catalogue[sid],
@@ -141,7 +164,8 @@ final class DemoModel: ObservableObject {
             return Item(id: id, title: title,
                         subtitle: (item["subtitle"] as? String) ?? "",
                         showcases: (item["showcases"] as? [String]) ?? [],
-                        source: source, url: url, contentId: nil)
+                        source: source, url: url, contentId: nil,
+                        adTag: item["adTag"] as? String)
         }
 
         status = items.isEmpty
@@ -171,6 +195,7 @@ final class DemoModel: ObservableObject {
     func play(_ item: Item) {
         stop()
         playingID = item.id
+        presentPlayer = true
         if item.source == "otnet" {
             status = "minting OTNet session…"
             OTNet.resolve(contentId: item.contentId, protocol: "hls") { [weak self] result in
@@ -189,11 +214,42 @@ final class DemoModel: ObservableObject {
                     }
                 }
             }
+        } else if item.source == "cai", let url = item.url, let tag = item.adTag {
+            startClientSideAds(url, adTag: tag, title: item.title)
         } else if let url = item.url {
             startPlain(url, title: item.title)
         } else {
             status = "\(item.title): no url"
         }
+    }
+
+    /// Client-side insertion: play the content untouched and let IMA put ads
+    /// over the top.
+    ///
+    /// `adBreaks` IS DELIBERATELY LEFT EMPTY. The whole correctness argument
+    /// of contracts/client-side-ads rests on it: with no breaks, the shared
+    /// TimeBase conversion is the identity by construction, so the BIF and
+    /// the chapter list are right without anybody remembering a rule. The
+    /// break positions travel separately, as cue points, which is also the
+    /// only shape the bar can draw them in honestly.
+    private func startClientSideAds(_ url: URL, adTag: String, title: String) {
+        adBreaks = []
+        cuePoints = []
+        adStatus = ""
+        status = title
+        // LOADED PAUSED. IMA starts the content, after the preroll or
+        // immediately if the tag has none. See KissPlayer.load(autoplay:).
+        attach(url: url, drm: nil, title: title, autoplay: false)
+        #if canImport(GoogleInteractiveMediaAds)
+        // The player owns the ads, for the same reason it owns playback:
+        // contracts say playback decisions live in src/<stack> and the app is
+        // UI over it. The request waits for the view to supply a container.
+        kiss.enableAds(tag: adTag)
+        adStatus = "client-side ads armed"
+        #else
+        adStatus = "built without the IMA SDK, so this plays without ads"
+        Beacon.log("demo: " + adStatus)
+        #endif
     }
 
     private func startOTNet(_ session: OTNetSession) {
@@ -243,7 +299,8 @@ final class DemoModel: ObservableObject {
                         drm: KissPlayer.DRM?,
                         title: String?,
                         thumbnails: URL? = nil,
-                        breaks: [TimeBase.Break] = []) {
+                        breaks: [TimeBase.Break] = [],
+                        autoplay: Bool = true) {
         kiss.onLog = { [weak self] line in
             Task { @MainActor in self?.status = line }
         }
@@ -263,7 +320,8 @@ final class DemoModel: ObservableObject {
                        + "unchanged and now describe a shorter timeline")
         }
         currentTitle = title
-        kiss.load(url: url, drm: drm, thumbnails: thumbnails, breaks: breaks)
+        kiss.load(url: url, drm: drm, thumbnails: thumbnails, breaks: breaks,
+                  autoplay: autoplay)
         status = title ?? "playing"
 
         instrument()
@@ -334,6 +392,11 @@ final class DemoModel: ObservableObject {
                    + "from \(String(format: "%.1f", now))s to "
                    + "\(String(format: "%.1f", target))s")
         kiss.skip(by: delta)
+    }
+
+    func dismissPlayer() {
+        presentPlayer = false
+        stop()
     }
 
     func stop() {

@@ -34,6 +34,28 @@ settings:
     # web build: a probe with a dependency measures the dependency too.
     SWIFT_STRICT_CONCURRENCY: minimal
 
+# Google IMA, for client-side ad insertion. contracts/client-side-ads.
+#
+# THIS IS THE FIRST THIRD-PARTY DEPENDENCY IN THE REPOSITORY, and it is a
+# considered exception rather than a drift: client-side insertion in practice
+# means IMA, there is no standards-track alternative, and the proposal's
+# zero-runtime-dependencies rule is about the PLAYER core. This is linked into
+# the demo app on the stacks that have a real SDK, and the ad code is behind
+# `#if canImport(GoogleInteractiveMediaAds)` so the player still builds
+# without it.
+#
+# Pinned to a major version: the SDK is on a fast release train and an
+# unpinned ad SDK is a build that breaks on somebody else's schedule.
+# The SPM product is GoogleInteractiveMediaAdsTvOS; the MODULE it vends, and
+# therefore the name you import, is GoogleInteractiveMediaAds. The package is
+# a binaryTarget pointing at a zip on imasdk.googleapis.com pinned by
+# checksum, so resolving it downloads a Google binary - worth stating plainly
+# given the dependency rule above.
+packages:
+  GoogleInteractiveMediaAdsTvOS:
+    url: https://github.com/googleads/swift-package-manager-google-interactive-media-ads-tvos
+    majorVersion: 4.18.1
+
 targets:
   # Apple TV. Shared/ is every Swift file; tvOS/ is what only this platform
   # needs. Same split on the iOS target below, so which file belongs to which
@@ -49,6 +71,8 @@ targets:
         excludes:
           - "**/.DS_Store"
       - path: tvOS
+    dependencies:
+      - package: GoogleInteractiveMediaAdsTvOS
     # streams.json is copied in by build.sh from platforms/streams.json rather
     # than duplicated here, so both harnesses test the same catalogue and
     # neither can drift.

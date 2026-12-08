@@ -550,6 +550,12 @@
     if (!demo || !demo.items) return out;
     for (i = 0; i < demo.items.length; i++) {
       var it = demo.items[i];
+      /* Client-side ads are a deliberate hold on this stack: the HTML5 IMA
+         SDK is a script fetched from imasdk.googleapis.com at runtime, which
+         breaks zero runtime dependencies outright, and is unverified on the
+         Chrome 38-53 engines here. Not offered rather than offered without
+         ads. contracts/client-side-ads. */
+      if (it.source === 'cai') { continue; }
       if (it.source === 'otnet') {
         /* No protocol decision here: the mint makes it and we read it back.
            Only availability is ours to judge. */

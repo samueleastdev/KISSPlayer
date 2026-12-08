@@ -1,4 +1,7 @@
 import AVFoundation
+#if canImport(UIKit)
+import UIKit
+#endif
 import Foundation
 
 /// KissPlayer, AVPlayer stack.
@@ -57,6 +60,86 @@ public final class KissPlayer: ObservableObject {
         }
     }
 
+    /// Whether `load` should start playing by itself. False only for
+    /// client-side ads, where the SDK owns that decision.
+    private var shouldAutoplay = true
+
+    #if canImport(GoogleInteractiveMediaAds)
+    private var endObserver: NSObjectProtocol?
+    #endif
+
+    /// Where client-side ad breaks sit on the CONTENT timeline. Positions,
+    /// not spans, and NOT part of the duration - the bar draws them as cue
+    /// marks. Empty for a server-stitched title, where the breaks are periods
+    /// and live in `adBreaks` instead. The two are never both populated:
+    /// contracts/client-side-ads.
+    @Published public var cuePoints: [Double] = []
+
+    /// Set while an ad is on screen, from the SDK rather than from a
+    /// manifest. The transport reads it so seeking cannot run during a break.
+    @Published public var isPlayingAd = false
+
+    #if canImport(GoogleInteractiveMediaAds)
+    /// Client-side ads, when a title has an ad tag. Created lazily so a
+    /// stitched title never constructs an ads loader it will not use.
+    public private(set) var ads: KissAds?
+    /// Held until the view can supply a container and a view controller,
+    /// because IMA renders into a real UIView and SwiftUI has neither to
+    /// give until the player is on screen.
+    private var pendingAdTag: String?
+
+    /// Arm client-side ads for the title now loading. The request itself
+    /// happens when the view hands over a container.
+    public func enableAds(tag: String) {
+        guard let player else { return }
+        let manager = KissAds()
+        manager.attach(player: player)
+        manager.onLog = { [weak self] line in self?.onLog?(line) }
+        manager.onPauseContent = { [weak self] in
+            self?.onLog?("ads: content paused for an ad")
+            self?.pause()
+        }
+        manager.onResumeContent = { [weak self] in
+            self?.onLog?("ads: content resumed")
+            self?.play()
+        }
+        manager.onEvent = { [weak self] event in
+            Task { @MainActor in
+                guard let self else { return }
+                switch event {
+                case .loaded(let cues):       self.cuePoints = cues
+                case .breakStarted:           self.isPlayingAd = true
+                case .breakEnded, .allAdsCompleted, .failed:
+                                              self.isPlayingAd = false
+                default:                      break
+                }
+            }
+        }
+        ads = manager
+        pendingAdTag = tag
+    }
+
+    /// Called by the view once it has somewhere to render. Idempotent: the
+    /// tag is cleared so a re-appearing view does not request twice and get
+    /// two prerolls.
+    /// The content reached its end.
+    ///
+    /// IMA WILL NOT PLAY A POSTROLL UNTIL IT IS TOLD THIS. Nothing errors if
+    /// the call is missing - the programme simply ends and the last break
+    /// never happens - which is why contracts/client-side-ads states it as a
+    /// rule rather than leaving it to the SDK's documentation.
+    private func notifyContentComplete() {
+        ads?.contentComplete()
+        onLog?("ads: content complete, postroll may follow")
+    }
+
+    public func startPendingAds(container: UIView, viewController: UIViewController) {
+        guard let tag = pendingAdTag, let ads else { return }
+        pendingAdTag = nil
+        ads.requestAds(adTag: tag, container: container, viewController: viewController)
+    }
+    #endif
+
     /// The ad breaks this stream was stitched with. The player needs them for
     /// the thumbnail time-base conversion; a host that has none passes none
     /// and gets straight source-time lookups, which is the unstitched case.
@@ -81,11 +164,22 @@ public final class KissPlayer: ObservableObject {
 
     /// Load a stream. `drm` nil plays it clear. `thumbnails` is a BIF keyed
     /// by source time; `breaks` is what converts the playhead into it.
+    /// `autoplay: false` loads the content and leaves it paused.
+    ///
+    /// Required for client-side ads and only for them. IMA decides when
+    /// content starts - after a preroll, or immediately when the tag has
+    /// none - and it tracks cue points against the content playhead it was
+    /// given. Starting content before the ads are even requested means the
+    /// preroll plays over content that is already running and the playhead
+    /// races past the first midroll, which is exactly what it did: measured
+    /// 2026-12-08, content resumed at 10s and the 15s cue point never fired.
     public func load(url: URL,
                      drm: DRM? = nil,
                      thumbnails bif: URL? = nil,
-                     breaks: [TimeBase.Break] = []) {
+                     breaks: [TimeBase.Break] = [],
+                     autoplay: Bool = true) {
         stop()
+        shouldAutoplay = autoplay
         adBreaks = breaks
         if let bif { loadThumbnails(bif) }
         let asset = AVURLAsset(url: url)
@@ -155,11 +249,11 @@ public final class KissPlayer: ObservableObject {
         p.appliesMediaSelectionCriteriaAutomatically = false
 
         player = p
-        isPlaying = true
+        isPlaying = shouldAutoplay
         observe(p)
         deselectNativeSubtitles(item)
         loadChapters(item)
-        p.play()
+        if shouldAutoplay { p.play() }
     }
 
     // MARK: - The audio session
@@ -302,6 +396,23 @@ public final class KissPlayer: ObservableObject {
     // MARK: - Observation
 
     private func observe(_ p: AVPlayer) {
+        #if canImport(GoogleInteractiveMediaAds)
+        // The content reaching its end is what releases a postroll. Observed
+        // on the item rather than inferred from the playhead, because a
+        // playhead comparison against duration is exactly the sort of
+        // almost-right test that fires early on one device and never on
+        // another.
+        if let item = p.currentItem {
+            endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.notifyContentComplete() }
+            }
+        }
+        #endif
+
         timeObserver = p.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 4), queue: .main
         ) { [weak self] t in
@@ -330,6 +441,17 @@ public final class KissPlayer: ObservableObject {
         activeCue = ""
         thumbnails = nil
         adBreaks = []
+        cuePoints = []
+        isPlayingAd = false
+        #if canImport(GoogleInteractiveMediaAds)
+        ads?.stop()
+        ads = nil
+        pendingAdTag = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        #endif
         chapters = []
         position = 0
         duration = 0

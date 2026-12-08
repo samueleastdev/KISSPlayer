@@ -158,10 +158,26 @@ a **cross-origin iframe** that no stylesheet here can reach:
 - flex-centring the output: impossible, an absolutely positioned child is out
   of flow
 
-With the documented shape the numbers line up and the ad fills the slot, with
-honest letterboxing when the window's aspect differs from the creative's.
+Matching these dimensions does not by itself prove that the ad picture fills
+the slot. The harness previously had a global `video` rule in `style.css`
+with `max-width: 860px`, a fixed height and a border. That rule could also
+affect a video inserted by the SDK in the page, even when its wrapper and
+iframe measured correctly. It is now scoped to the probe's `#player-wrap`.
+Check the actual ad video and its computed styles where accessible; a video
+inside a cross-origin iframe cannot be inspected or styled by the page.
+The effect of this change on the reported sizing issue still needs a live ad
+playback check.
 
-**The one real gotcha is a hidden container.** The SDK cannot be initialised
+**Check your own global CSS before blaming the SDK.** The ad plays in a
+`<video>` the SDK creates, so any element-level rule in the page applies to
+it. A `video { max-width: 860px }` meant for a stat panel capped every
+client-side ad at 860px inside a correctly sized frame, and looked exactly
+like the SDK refusing to scale — including a plausible wrong answer, since
+the VAST happened to offer an 854x480 rendition. `width: 100%` on the ad
+container does not fix it, because width does not override max-width. Scope
+the rule to the element that needs it rather than overriding it per consumer.
+
+**The other real gotcha is a hidden container.** The SDK cannot be initialised
 in one - `display: none` means zero dimensions and it keeps whatever it
 measures at construction
 ([googleads/videojs-ima#724](https://github.com/googleads/videojs-ima/issues/724)).

@@ -71,7 +71,14 @@ h2:first-child { margin-top: 0; }
    screen" never look the same. A bare <video> with no source collapses to
    about 150px and reads as a gap. */
 #player-wrap { margin: 0 0 20px; }
-video {
+/* SCOPED, and it must stay scoped. As a bare `video` selector this capped
+   EVERY video element on the page at 860px - including the ones the IMA SDK
+   injects into the ad container, which is why a client-side ad rendered in an
+   860px box inside a correctly sized frame no matter what the frame was told.
+   `width: 100%` on the consumer does not help: it does not override
+   max-width. A global element selector in a page that hosts third-party
+   media is a trap, and this is the second time it has been one. */
+#player-wrap video {
   width: 100%; max-width: 860px;
   height: 320px;
   background: #000;

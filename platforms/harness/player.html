@@ -68,6 +68,13 @@
   <!-- Ad badge. Sits over the picture because that is where a viewer looks,
        and it is the visible half of the ad-event requirement: the player
        knows it is inside a break and says so. -->
+  <!-- Where IMA renders. Over the video, under the controls: an ad plays in
+       here, and a transport drawn beneath an ad is one nobody can see.
+       pointer-events are off until an ad is actually up, so this invisible
+       sheet never eats clicks meant for the bar.
+       contracts/client-side-ads. -->
+  <div id="ad-container"></div>
+
   <div id="ad-badge" hidden>
     <span id="ad-label">Ad</span>
     <span id="ad-count"></span>
@@ -90,10 +97,15 @@
       <div id="bar" data-nav tabindex="0" role="slider" aria-label="Seek">
         <div id="chunks"></div>
         <div id="chapter-marks"></div>
+        <!-- Cue marks get their OWN layer. Sharing #chapter-marks meant the
+             chapter sidecar, which arrives later and rebuilds that host,
+             silently wiped the client-side ad marks. -->
+        <div id="cue-marks"></div>
         <div id="knob"></div>
       </div>
       <div id="times"><span id="t-now">0:00</span><span id="t-dur">0:00</span></div>
     </div>
+    <div id="chapter-list" class="list" hidden></div>
     <div id="buttons">
       <button id="btn-play" data-nav>Play</button>
       <button id="btn-back" data-nav>&laquo; 10s</button>
@@ -102,7 +114,6 @@
       <button id="btn-chapters" data-nav hidden>Chapters</button>
       <button id="btn-done" data-nav>Done</button>
     </div>
-    <div id="chapter-list" class="list" hidden></div>
     <div id="rendition"></div>
     <div id="demo-status">pick a stream</div>
   </div>
@@ -120,6 +131,10 @@
 <script src="dash-min.js"></script>
 <script src="drm-min.js"></script>
 <script src="otnet.js"></script>
+<!-- The IMA wrapper. It does NOT pull ima3.js at load time - that happens on
+     demand, when a client-side-ads item is picked, so a stack that never
+     picks one never fetches a script from Google. -->
+<script src="ima-min.js"></script>
 <script src="player.js"></script>
 </body>
 </html>

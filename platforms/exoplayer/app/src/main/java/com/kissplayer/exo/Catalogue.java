@@ -80,7 +80,7 @@ final class Catalogue {
                 // offered: playing its content with no ads and calling it an
                 // ad demo is worse than not listing it.
                 // contracts/client-side-ads.
-                if ("cai".equals(source)) continue;
+                if ("csai".equals(source)) continue;
                 if ("otnet".equals(source)) {
                     if (!otnetConfigured) continue;
                     out.add(new Item(it.optString("id"), title, subtitle, source,

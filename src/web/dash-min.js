@@ -814,6 +814,19 @@
         stat.firstFrameMs = Date.now() - t0;
         log('first frame ready at ' + stat.firstFrameMs + 'ms, readyState=' + video.readyState);
         onStat(stat);
+        /* autoplay:false loads and stops on the first frame.
+         *
+         * Required for CLIENT-SIDE ads and only for them. The ad SDK decides
+         * when content starts - after a preroll, or at once when the tag has
+         * none - and it tracks cue points against the content playhead it
+         * was given. Starting content here means the preroll plays over a
+         * programme already running and the playhead races past the first
+         * midroll: measured on an Apple TV, content resumed at 10s and the
+         * 15s cue point never fired. contracts/client-side-ads. */
+        if (opts.autoplay === false) {
+          log('loaded and held on the first frame; the ad SDK starts content');
+          return;
+        }
         try {
           var p = video.play();
           // play() returns undefined before Chrome 50 (Tizen 3.0 is 47), so

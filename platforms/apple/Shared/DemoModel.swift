@@ -147,14 +147,18 @@ final class DemoModel: ObservableObject {
             else { return nil }
 
             let source = (item["source"] as? String) ?? "catalogue"
-            if source == "otnet" {
+            // A CSAI item resolves its CONTENT through the mint exactly like
+            // an SSAI one. The difference is that the mint returns an asset
+            // with no ad breaks and the player inserts them itself, so
+            // availability is the same question: is OTNet configured.
+            if source == "otnet" || source == "csai" {
                 guard OTNetConfig.load() != nil else { return nil }
                 return Item(id: id, title: title,
                             subtitle: (item["subtitle"] as? String) ?? "",
                             showcases: (item["showcases"] as? [String]) ?? [],
                             source: source, url: nil,
                             contentId: item["contentId"] as? String,
-                            adTag: nil)
+                            adTag: item["adTag"] as? String)
             }
             guard let sid = item["streamId"] as? String,
                   let entry = catalogue[sid],
@@ -214,8 +218,33 @@ final class DemoModel: ObservableObject {
                     }
                 }
             }
-        } else if item.source == "cai", let url = item.url, let tag = item.adTag {
-            startClientSideAds(url, adTag: tag, title: item.title)
+        } else if item.source == "csai", let tag = item.adTag {
+            status = "minting clean content for client-side ads…"
+            OTNet.resolve(contentId: item.contentId, protocol: "hls") { [weak self] result in
+                Task { @MainActor in
+                    switch result {
+                    case .failure(let e):
+                        self?.status = "mint failed: \(e.localizedDescription)"
+                    case .success(let session):
+                        guard session.proto == "hls" else {
+                            self?.status = "the mint chose \(session.proto), which "
+                                + "AVFoundation cannot open"
+                            return
+                        }
+                        // If a CSAI asset ever comes back stitched, say so.
+                        // Drawing blocks AND cue points would be two pictures
+                        // of one timeline. contracts/client-side-ads.
+                        if !session.adBreaks.isEmpty {
+                            Beacon.log("demo: WARNING this CSAI asset returned "
+                                       + "\(session.adBreaks.count) stitched break(s); its ads "
+                                       + "are supposed to be client-side only")
+                        }
+                        self?.startClientSideAds(session.url, adTag: tag,
+                                                 title: session.title ?? item.title,
+                                                 thumbnails: session.bifURL)
+                    }
+                }
+            }
         } else if let url = item.url {
             startPlain(url, title: item.title)
         } else {
@@ -232,14 +261,21 @@ final class DemoModel: ObservableObject {
     /// the chapter list are right without anybody remembering a rule. The
     /// break positions travel separately, as cue points, which is also the
     /// only shape the bar can draw them in honestly.
-    private func startClientSideAds(_ url: URL, adTag: String, title: String) {
+    private func startClientSideAds(_ url: URL, adTag: String, title: String,
+                                    thumbnails: URL? = nil) {
         adBreaks = []
         cuePoints = []
         adStatus = ""
         status = title
+        // NO BREAKS PASSED, which is the correctness argument rather than an
+        // omission: with an empty list the shared conversion is the identity,
+        // so this asset's BIF and chapters are indexed by the same clock as
+        // its playhead - true, because the mint returned it unstitched.
+        //
         // LOADED PAUSED. IMA starts the content, after the preroll or
         // immediately if the tag has none. See KissPlayer.load(autoplay:).
-        attach(url: url, drm: nil, title: title, autoplay: false)
+        attach(url: url, drm: nil, title: title, thumbnails: thumbnails,
+               autoplay: false)
         #if canImport(GoogleInteractiveMediaAds)
         // The player owns the ads, for the same reason it owns playback:
         // contracts say playback decisions live in src/<stack> and the app is

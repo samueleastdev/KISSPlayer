@@ -2,10 +2,19 @@
    Sized for a 1080p television read from across a room: nothing under 18px,
    focus always visible, no hover-only affordances. */
 
+/* FULL BLEED, controls over the picture.
+   contracts/demo-layout asks every client for "a list, and a full-screen
+   player you get to by picking one", and full-bleed video is part of that.
+   This used to cap the video at 62vh with the controls stacked underneath,
+   which on a desktop left most of the page empty and on a television put the
+   picture in a letterbox inside a letterbox. The Apple TV and the Roku both
+   overlay their controls on a full-screen picture; this now matches them, so
+   the difference you notice is the device and not the app. */
 #stage {
-  position: relative;
-  width: 100%;
+  position: fixed;
+  inset: 0;
   background: #000;
+  overflow: hidden;
 }
 
 /* style.css sizes the probe's video with an element selector --
@@ -16,19 +25,98 @@
    the corner of a 1080p screen. */
 #v {
   display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   max-width: none;
-  height: auto;
-  max-height: 62vh;
+  height: 100%;
+  max-height: none;
   border: 0;
   background: #000;
+  /* contain, not cover: a demo exists to show the picture the device
+     actually decoded, and cropping it to fill the frame hides the aspect
+     ratio, which is one of the things being judged. */
+  object-fit: contain;
 }
+
+/* A client-side break: a mark, amber like a stitched ad block so "amber
+   means an ad" holds whichever insertion mode a title uses. */
+#cue-marks { position: absolute; inset: 0; pointer-events: none; }
+.cue {
+  position: absolute;
+  top: -4px;
+  width: 6px;
+  height: 26px;
+  margin-left: -3px;
+  border-radius: 3px;
+  background: #f2b01e;
+  pointer-events: none;
+}
+
+/* IMA's own video and overlay live in here. */
+/* A CENTRED 16:9 BOX, not the whole stage.
+   The stage is whatever shape the window is - 2.07:1 on a wide desktop - and
+   the content video is letterboxed inside it. Handing the SDK the whole stage
+   made it lay the creative out at slot width against the left edge with its
+   own UI spanning the full frame, which is two different rectangles on one
+   screen. Sizing the container to where the PICTURE actually is puts the ad
+   where the programme was, which is also what a viewer expects. */
+#ad-container {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: auto;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-width: 100%;
+  max-height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* The SDK's wrapper is `position: absolute` with HARD-CODED pixel
+   dimensions, and the creative itself is laid out inside a CROSS-ORIGIN
+   iframe. Forcing the wrapper and the frame to fill is everything that can
+   be done from outside; how large the creative draws within that frame is
+   IMA's own business and is not reachable from this stylesheet. Flex
+   centring was tried and cannot work - an absolutely positioned child is out
+   of flow. KNOWN COSMETIC ISSUE, recorded rather than chased further: on a
+   wide window the creative can sit smaller than the frame. The ads PLAY,
+   which is what the demo is for. */
+#ad-container > div,
+#ad-container iframe {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+body.ad-playing #ad-container { pointer-events: auto; }
+
+/* THE SDK SIZES ITS OWN VIDEO and it does not ask the page. Left alone it
+   laid the ad out at its natural size against the left edge, with the content
+   still visible beside it - two videos on screen at once. The injected
+   elements are forced to fill the container; !important because the SDK sets
+   its own inline width and height. */
+#ad-container > div,
+#ad-container video,
+#ad-container iframe {
+  width: 100% !important;
+  height: 100% !important;
+  left: 0 !important;
+  top: 0 !important;
+}
+
+/* And the content is hidden while an ad is up, for the same reason as the
+   Apple client: a frame of the programme beside or behind the advert is a
+   frame delivered before the ad that paid for it. Hidden, not detached, so
+   nothing re-buffers. contracts/client-side-ads. */
+body.ad-playing #v { opacity: 0; }
 
 /* ---- ad badge ---- */
 #ad-badge {
   position: absolute;
-  top: 18px;
-  left: 18px;
+  top: 5%;
+  left: 5%;
   background: rgba(190, 120, 0, 0.92);
   color: #fff;
   font-size: 20px;
@@ -41,9 +129,29 @@
 #ad-badge span:last-child { margin-right: 0; font-weight: normal; opacity: 0.9; }
 
 /* ---- controls ---- */
-#controls { padding: 14px 18px 22px; }
+/* Over the picture, bottom-anchored, on a gradient so white text stays
+   readable over a bright frame. The 5% side inset is the overscan margin the
+   Fire TV and the Roku use (96 x 54 at 1080p) - a television crops the edges
+   of what it is sent. */
+#controls {
+  /* Above the ad container: an ad renders in that container, and a transport
+     drawn underneath an ad is one nobody can reach. */
+  z-index: 3;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 80px 5% 2.6%;
+  background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,.82) 55%);
+  pointer-events: auto;
+}
 
-#bar-wrap { margin-bottom: 12px; }
+/* Positioned, so the scrub frame can be anchored to THE BAR rather than to
+   whichever ancestor happens to be positioned. It used to hang off #stage by
+   a fixed `bottom`, which silently moved the moment #controls became
+   positioned for the full-bleed layout and dropped the preview on top of the
+   status lines. A preview of the bar belongs to the bar. */
+#bar-wrap { position: relative; margin-bottom: 12px; }
 
 #bar {
   position: relative;
@@ -113,7 +221,8 @@
   margin-top: 6px;
 }
 
-#buttons { margin-bottom: 14px; }
+#buttons {
+  position: relative; margin-bottom: 14px; }
 #buttons button,
 #buttons a {
   font-size: 20px;
@@ -171,7 +280,8 @@
 }
 
 @media (max-width: 700px) {
-  #v { max-height: 40vh; }
+  /* A phone genuinely is a phone-sized screen. */
+  #scrub-frame { width: 200px; height: 113px; }
   #buttons button, #buttons a { font-size: 17px; padding: 9px 12px; }
 }
 
@@ -190,10 +300,17 @@
    Hidden inside an ad break, because an ad has no frame in the BIF. */
 #scrub-frame {
   position: absolute;
-  bottom: 46px;
-  width: 160px;
-  height: 90px;
-  object-fit: cover;
+  /* Directly above the bar, whatever the controls do below it. */
+  bottom: calc(100% + 12px);
+  /* 320x180, which is what the Roku client draws. 160x90 is a phone-sized
+     thumbnail and was unreadable from across a room - the whole point of a
+     scrub preview is recognising the frame you are seeking to.
+     contracts/demo-layout. */
+  width: 320px;
+  height: 180px;
+  /* contain, not cover, for the same reason as the video itself: a cropped
+     preview is not the frame the device would decode. */
+  object-fit: contain;
   border: 1px solid rgba(255, 255, 255, .4);
   border-radius: 4px;
   background: #000;
@@ -229,5 +346,30 @@ body.playing #library { display: none; }
 body:not(.playing) #stage { display: none; }
 
 /* Chapters, listed under the controls when asked for. */
-#chapter-list { margin-top: 12px; max-height: 190px; overflow-y: auto; }
-#chapter-list button { display: block; width: 100%; text-align: left; }
+/* A PANEL, not an inline block.
+   Inline inside bottom-anchored controls it was clipped to 190px - three of
+   this title's nine chapters - and ran underneath the rendition and status
+   lines, which reads as a control that does nothing. It now opens upward
+   over the picture with its own ground, scrolls, and never collides with
+   what is printed below the buttons. */
+/* In normal flow, ABOVE the button row - the controls are anchored to the
+   bottom of the stage, so adding this grows the block upward over the
+   picture rather than pushing anything off screen. Absolute positioning was
+   tried first and floated it above the gradient, where #stage's overflow
+   clipped it entirely. */
+#chapter-list {
+  max-height: 34vh;
+  overflow-y: auto;
+  padding: 10px;
+  background: rgba(10, 13, 17, .95);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+#chapter-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin: 0 0 6px;
+}
+#chapter-list button:last-child { margin-bottom: 0; }

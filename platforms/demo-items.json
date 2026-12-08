@@ -5,8 +5,8 @@
   "items": [
     {
       "id": "otnet-demo",
-      "title": "KISSPlayer Demo Video",
-      "subtitle": "The lead demo title. Server-stitched ads, with subtitle renditions.",
+      "title": "KISSPlayer SSAI Demo Video",
+      "subtitle": "Server-side ad insertion. The ads are periods inside the manifest.",
       "source": "otnet",
       "requiresLocalConfig": "otnet.apiKey",
       "contentId": "6b09bd23fdada30afaa83121",
@@ -36,19 +36,20 @@
       "contentId": "6a70656a40f957eb6b2e16ed"
     },
     {
-      "id": "cai-vmap",
-      "title": "Client-side ads, from an ad server",
-      "subtitle": "The other half of advertising. The content is untouched and the player fetches the ads itself.",
-      "source": "cai",
-      "streamId": "hls-vod-fmp4",
+      "id": "csai-demo",
+      "title": "KISSPlayer CSAI Demo Video",
+      "subtitle": "Client-side ad insertion. Clean content from the mint, ads fetched by the player.",
+      "source": "csai",
+      "requiresLocalConfig": "otnet.apiKey",
+      "contentId": "6b18160cf3da29e45393d7b5",
       "adTag": "https://pubads.g.doubleclick.net/gampad/ads?sz=640x480&iu=/124319096/external/ad_rule_samples&ciu_szs=300x250&ad_rule=1&impl=s&gdfp_req=1&env=vp&output=vmap&unviewed_position_start=1&cust_params=deployment%3Ddevsite%26sample_ar%3Dpremidpost&cmsid=496&vid=short_onecue&correlator=",
       "showcases": [
-        "cai",
+        "csai",
         "vmap",
         "cue-points",
         "ad-events"
       ],
-      "note": "The OPPOSITE of the OTNet items above, and the contrast is the point: there the ads are periods inside the manifest and the playhead is stitched time, so a BIF needs converting; here the content manifest is untouched, the playhead IS source time, and the right conversion is the identity. A client that does both has to know which it is holding - contracts/client-side-ads. Google's own sample tag, which needs no account; the correlator is left empty and the client makes it fresh per request."
+      "note": "The SAME PAIR as the SSAI item above, and the contrast is the whole point. The mint returns this asset with ZERO ad breaks - it is 'Test Vod No Ads' - so the content timeline is untouched, the playhead IS source time, and the right conversion for its BIF and chapters is the IDENTITY. The SSAI item's playhead is stitched time and needs converting. Same player, same screen, opposite rules: contracts/client-side-ads. The ad tag is Google's own sample, which needs no account; the correlator is left empty and the client makes a fresh one per request."
     },
     {
       "id": "dash-ads-xlink",

@@ -12,6 +12,12 @@ description: >
 
 # Client-side ad insertion
 
+**The terms.** **SSAI** is server-side ad insertion, which Google sells as
+**DAI**; **CSAI** is client-side. "CAI" is not the industry word and this
+contract used it at first — renamed while only one client claimed the
+capabilities, because a wrong term in a capability name is expensive to
+correct once four clients and a gate depend on it.
+
 > **Under SSAI the ads are inside the content timeline and every indexed
 > sidecar needs converting. Under CAI the content timeline is untouched, the
 > ads live beside it, and the conversion is the identity. They are not two
@@ -116,21 +122,22 @@ attempted is the honest state.
 
 ## On ExoPlayer, use the extension
 
-media3 ships `ImaAdsLoader`, and it is the chosen route. For contrast, the
-Plex player hand-wrote this layer — a VMAP parser, a VAST parser, ad pods,
-icons, trackers and macro substitution, roughly 1,900 lines across 17 files —
-against the extension's handful. That is worth knowing because it tells you
-what the extension gives away rather than what it costs:
+media3 ships `ImaAdsLoader`, and it is the chosen route: it is a handful of
+lines against the thousand-odd a hand-written VMAP parser, VAST parser, ad
+pods, icons and tracker layer comes to.
 
-- control over **VAST macro substitution**. That client deliberately withholds
-  some macros, with sentinel values for "unsupported" and "refusing to
-  support", which is a privacy decision an SDK will not make for you
+What matters is knowing what the extension gives **away** rather than what it
+costs, because that is the only reason to leave it:
+
+- control over **VAST macro substitution**. A player with a privacy position
+  may need to withhold specific macros rather than let an SDK fill them in,
+  and no SDK will make that decision for you
 - control over which **trackers** fire and when
 
-Neither matters for a demo whose job is to show the device. Both would matter
-in production with a privacy position. **Start with the extension; the reason
-to leave it is a macro policy, not a feature gap** — and if that day comes,
-write the reason here before writing the parser.
+Neither matters for a demo whose job is to show the device. Both matter in
+production. **Start with the extension; the reason to leave it is a macro
+policy, not a feature gap** — and if that day comes, write the reason here
+before writing the parser.
 
 ## Test tags, which need no account
 
@@ -167,7 +174,7 @@ never logged.
 
 | Check | Enforces | Command |
 |---|---|---|
-| Capability coverage per client | the table above, as `cai.*` | `./build.sh parity` |
+| Capability coverage per client | the table above, as `csai.*` | `./build.sh parity` |
 | Which conversion a title needs | **nothing yet** | — |
 
 That second row is the gap worth closing first. The arithmetic is already

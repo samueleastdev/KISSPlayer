@@ -137,7 +137,7 @@ function loadCatalogue() as object
         ' contracts/client-side-ads. It was already absent by luck, because
         ' this title's content stream is HLS and the filter below drops HLS;
         ' luck is not a filter.
-        if it.source = "cai"
+        if it.source = "csai"
             ' skipped
         else if it.source = "otnet"
             out.Push({ title: it.title, otnet: true, contentId: it.contentId, url: invalid })

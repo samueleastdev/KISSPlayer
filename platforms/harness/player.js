@@ -24,6 +24,10 @@
   var autoplayNoted = false;
   var chunks = [], chunkEls = [];
   var currentAd = null;
+  /* Client-side breaks: POSITIONS on the content timeline, not spans. Never
+     populated at the same time as adBreaks - one bar, two insertion modes,
+     two honest pictures. contracts/client-side-ads. */
+  var cuePoints = [], ima = null;
 
   function $(id) { return d.getElementById(id); }
   function esc(s) {
@@ -85,6 +89,23 @@
 
   /* DOM built once per stream, then only widths are touched each tick. On a
      2016 engine rebuilding this markup four times a second is visible. */
+  /* Cue marks, for client-side breaks. Marks and not blocks: a 30s ad at 15s
+     on a 119s programme does not make the programme 149s long, and drawing it
+     as a block would move every chapter mark and thumbnail after it. -1 is
+     IMA's postroll, whose position is "the end" rather than a number. */
+  function renderCuePoints() {
+    var host = $('cue-marks');
+    if (!host) return;
+    host.innerHTML = '';
+    for (var i = 0; i < cuePoints.length; i++) {
+      var at = cuePoints[i] < 0 ? duration : cuePoints[i];
+      var el = d.createElement('div');
+      el.className = 'cue';
+      el.style.left = pct(at) + '%';
+      host.appendChild(el);
+    }
+  }
+
   function renderChunks() {
     chunks = buildChunks();
     chunkEls = [];
@@ -443,6 +464,75 @@
     });
   }
 
+  /* Client-side ad insertion.
+   *
+   * Clean content from the mint, ads from an ad server, and the two kept
+   * apart: `adBreaks` stays EMPTY so the shared conversion is the identity
+   * and this asset's BIF and chapters are read with the same clock as its
+   * playhead - which is true, because the mint returned it unstitched. The
+   * break positions are drawn as CUE POINTS instead, because they are
+   * positions and not spans. contracts/client-side-ads. */
+  function playCsai(item) {
+    stop();
+    status('minting clean content for client-side ads…');
+    w.KissOtnet.resolve({ contentId: item.contentId }, function (err, r) {
+      if (err) { status('mint failed: ' + err); return; }
+      if (!CAN_PLAY[r.protocol]) {
+        status('the mint chose ' + r.protocol + ', which this stack cannot play');
+        return;
+      }
+      /* If a client-side title ever comes back stitched, say so rather than
+         drawing blocks AND cue points - two pictures of one timeline. */
+      if (r.adBreaks && r.adBreaks.length) {
+        report('play: WARNING this CSAI asset returned ' + r.adBreaks.length +
+               ' stitched break(s); its ads are supposed to be client-side only');
+      }
+      adBreaks = [];
+      cuePoints = [];
+      renderChunks();
+      loadSidecars(r);
+      showPlayer();
+
+      /* Held paused. IMA decides when content starts - after a preroll, or at
+         once when the tag has none - and it tracks cue points against the
+         content playhead it was given. Starting content first means the
+         preroll plays over a programme already running and the playhead races
+         past the first midroll. Measured on Apple TV, same bug, same fix. */
+      startDash({ url: r.url, drm: null, autoplay: false },
+                (r.title || 'CSAI') + ' — client-side ads');
+
+      w.KissIma.start({
+        video: video,
+        container: $('ad-container'),
+        adTag: item.adTag,
+        onLog: function (line) { report(line); },
+        onPauseContent: function () {
+          d.body.className += ' ad-playing';
+          try { video.pause(); } catch (e) {}
+        },
+        onResumeContent: function () {
+          d.body.className = d.body.className.replace(/\s*ad-playing/g, '');
+          try { video.play(); } catch (e) {}
+        },
+        onEvent: function (ev) {
+          if (ev.type === 'loaded') { cuePoints = ev.cuePoints || []; renderCuePoints(); }
+          if (ev.type === 'failed') {
+            d.body.className = d.body.className.replace(/\s*ad-playing/g, '');
+          }
+        }
+      }, function (err, session) {
+        if (err) {
+          /* The honest outcome: no ads, and the reason, rather than a demo
+             that looks broken. The programme still plays. */
+          status('client-side ads unavailable — ' + err + '. Playing the content without them.');
+          try { video.play(); } catch (e) {}
+          return;
+        }
+        ima = session;
+      });
+    });
+  }
+
   function playCatalogue(s) {
     stop();
     if (s.type !== 'dash') {
@@ -550,12 +640,17 @@
     if (!demo || !demo.items) return out;
     for (i = 0; i < demo.items.length; i++) {
       var it = demo.items[i];
-      /* Client-side ads are a deliberate hold on this stack: the HTML5 IMA
-         SDK is a script fetched from imasdk.googleapis.com at runtime, which
-         breaks zero runtime dependencies outright, and is unverified on the
-         Chrome 38-53 engines here. Not offered rather than offered without
-         ads. contracts/client-side-ads. */
-      if (it.source === 'cai') { continue; }
+      /* Client-side ads resolve their CONTENT through the mint exactly like
+         a server-stitched item - the difference is the mint returns an asset
+         with no breaks and the player inserts them. So availability is the
+         same question. ima3.js is fetched only when one of these is picked,
+         and if it cannot be fetched the item says so and plays the content.
+         contracts/client-side-ads. */
+      if (it.source === 'csai') {
+        if (!(w.KissOtnet && w.KissOtnet.configured())) continue;
+        out.push({ item: it, stream: null });
+        continue;
+      }
       if (it.source === 'otnet') {
         /* No protocol decision here: the mint makes it and we read it back.
            Only availability is ours to judge. */
@@ -595,7 +690,8 @@
           var idx = btn.getAttribute('data-i');
           if (idx === null) return;
           var entry = entries[+idx];
-          if (entry.item.source === 'otnet') playOtnet(entry.item);
+          if (entry.item.source === 'csai') playCsai(entry.item);
+          else if (entry.item.source === 'otnet') playOtnet(entry.item);
           else playCatalogue(entry.stream);
         };
       })(btns[i]);
@@ -710,7 +806,8 @@
     for (i = 0; i < entries.length; i++) {
       if (entries[i].item.id !== want) continue;
       status('autostart: ' + want);
-      if (entries[i].item.source === 'otnet') playOtnet(entries[i].item);
+      if (entries[i].item.source === 'csai') playCsai(entries[i].item);
+      else if (entries[i].item.source === 'otnet') playOtnet(entries[i].item);
       else playCatalogue(entries[i].stream);
       return;
     }

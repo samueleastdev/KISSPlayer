@@ -32,11 +32,11 @@
     "audio.discover": "Discover audio renditions and their languages",
     "audio.select": "Let the viewer choose an audio language, and have the choice survive an ad break",
     "demo.trackMenu": "An on-screen way to see and choose audio and subtitle tracks, showing what is selected and what else exists",
-    "cai.adTag": "Accept an ad tag url alongside the content and resolve it: VMAP break positions, then the VAST behind each break",
-    "cai.cuePoints": "Draw client-side breaks as cue points on the content bar, never as blocks - they are not part of the content duration",
-    "cai.pods": "Report ad-within-pod and break-within-programme as the two separate counters they are",
-    "cai.postroll": "Signal content completion so a postroll actually fires",
-    "cai.sourceTimeBase": "Use the IDENTITY conversion for indexed sidecars on a client-side-inserted title, and the stitched conversion on a server-side one"
+    "csai.adTag": "Accept an ad tag url alongside the content and resolve it: VMAP break positions, then the VAST behind each break",
+    "csai.cuePoints": "Draw client-side breaks as cue points on the content bar, never as blocks - they are not part of the content duration",
+    "csai.pods": "Report ad-within-pod and break-within-programme as the two separate counters they are",
+    "csai.postroll": "Signal content completion so a postroll actually fires",
+    "csai.sourceTimeBase": "Use the IDENTITY conversion for indexed sidecars on a client-side-inserted title, and the stitched conversion on a server-side one"
   },
   "clients": {
     "mse": {
@@ -65,7 +65,12 @@
         "demo.chapters",
         "text.ownPipeline",
         "demo.list",
-        "demo.fullScreenPlayer"
+        "demo.fullScreenPlayer",
+        "csai.adTag",
+        "csai.cuePoints",
+        "csai.pods",
+        "csai.postroll",
+        "csai.sourceTimeBase"
       ],
       "cannot": {
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
@@ -74,12 +79,7 @@
         "playback.stableSelection": "Not audited on this stack yet; the Apple client found all three by omission",
         "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
         "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
-        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
-        "cai.adTag": "Deliberately not attempted. The HTML5 IMA SDK is a script loaded from imasdk.googleapis.com at runtime, which breaks the zero-runtime-dependencies non-negotiable outright, and its support on the Chrome 38-53 engines this client targets is unverified. A hold with a reason, not a gap.",
-        "cai.cuePoints": "Deliberately not attempted. The HTML5 IMA SDK is a script loaded from imasdk.googleapis.com at runtime, which breaks the zero-runtime-dependencies non-negotiable outright, and its support on the Chrome 38-53 engines this client targets is unverified. A hold with a reason, not a gap.",
-        "cai.pods": "Deliberately not attempted. The HTML5 IMA SDK is a script loaded from imasdk.googleapis.com at runtime, which breaks the zero-runtime-dependencies non-negotiable outright, and its support on the Chrome 38-53 engines this client targets is unverified. A hold with a reason, not a gap.",
-        "cai.postroll": "Deliberately not attempted. The HTML5 IMA SDK is a script loaded from imasdk.googleapis.com at runtime, which breaks the zero-runtime-dependencies non-negotiable outright, and its support on the Chrome 38-53 engines this client targets is unverified. A hold with a reason, not a gap.",
-        "cai.sourceTimeBase": "Deliberately not attempted. The HTML5 IMA SDK is a script loaded from imasdk.googleapis.com at runtime, which breaks the zero-runtime-dependencies non-negotiable outright, and its support on the Chrome 38-53 engines this client targets is unverified. A hold with a reason, not a gap."
+        "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state."
       }
     },
     "avplayer": {
@@ -110,11 +110,11 @@
         "demo.thumbnails",
         "demo.chapters",
         "text.ownPipeline",
-        "cai.adTag",
-        "cai.cuePoints",
-        "cai.pods",
-        "cai.postroll",
-        "cai.sourceTimeBase"
+        "csai.adTag",
+        "csai.cuePoints",
+        "csai.pods",
+        "csai.postroll",
+        "csai.sourceTimeBase"
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
@@ -161,11 +161,11 @@
         "audio.discover": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
         "audio.select": "Not implemented. The stitched demo title carries six audio languages and nothing in this client exposes them, so a viewer cannot change language at all. Claiming it would claim behaviour nobody wrote. Discovered on Roku on 2026-12-01, which is where the capability came from.",
         "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
-        "cai.adTag": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "cai.cuePoints": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "cai.pods": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "cai.postroll": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
-        "cai.sourceTimeBase": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads."
+        "csai.adTag": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
+        "csai.cuePoints": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
+        "csai.pods": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
+        "csai.postroll": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads.",
+        "csai.sourceTimeBase": "Planned, not built. Phase 2, via media3's exoplayer_ima extension (ImaAdsLoader into AdsMediaSource) rather than a hand-written VAST stack. contracts/client-side-ads."
       }
     },
     "roku": {
@@ -204,11 +204,11 @@
         "playback.audioSession": "No such concept on this stack. Roku owns audio focus for the channel; there is no session category to declare and nothing to get wrong.",
         "playback.stableSelection": "Audio and subtitle selection is re-applied after a RELOAD, which is what a seek is here, and that much is implemented. Whether it survives a DISCONTINUITY mid-playback is unmeasured - nobody has changed language and then watched through an ad break on this device.",
         "text.ownPipeline": "Uses Roku's own text pipeline. That is the right default here - the server emits cues already at stitched-playhead time, so a framework applying no shift is correct by doing nothing - but whether it re-anchors cue times across an SSAI splice is UNMEASURED, and mse and avplayer both caught their framework doing exactly that.",
-        "cai.adTag": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
-        "cai.cuePoints": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
-        "cai.pods": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
-        "cai.postroll": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
-        "cai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08."
+        "csai.adTag": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
+        "csai.cuePoints": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
+        "csai.pods": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
+        "csai.postroll": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
+        "csai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08."
       }
     }
   }

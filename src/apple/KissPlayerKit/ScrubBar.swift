@@ -8,6 +8,12 @@ import SwiftUI
 /// expected, and a viewer who cannot see it thinks the player is broken --
 /// which is the reason contracts/demo-layout asks every client to draw them.
 struct ScrubBar: View {
+    #if !os(iOS)
+    @State private var isFocused = false
+    @State private var pending: Double?
+    @State private var commitWork: DispatchWorkItem?
+    #endif
+
 
     let duration: Double
     let position: Double
@@ -79,9 +85,75 @@ struct ScrubBar: View {
                     .onChanged { g in onScrub(time(at: g.location.x, width: w)) }
                     .onEnded { g in onCommit(time(at: g.location.x, width: w)) }
             )
+            #else
+            // A DRAG GESTURE IS THE ONLY INPUT THIS BAR HAD, and it is
+            // compiled out here - so on a television the bar could not be
+            // focused, could not be scrubbed, and therefore never produced a
+            // BIF preview, because the preview only renders while scrubbing.
+            //
+            // The remote equivalent: focus the bar, left/right move a pending
+            // target in 10s steps and publish it (which is what shows the
+            // thumbnail), and Select commits the seek. Menu/Back leaves it
+            // where it was. Matching the 10s step the transport buttons and
+            // every other client use.
+            .focusable(true) { focused in
+                isFocused = focused
+                // Losing focus commits what was pending rather than throwing
+                // it away: having moved the playhead and watched the preview
+                // follow it, nothing happening is the surprising outcome.
+                if !focused { commit() }
+            }
+            .onMoveCommand { direction in
+                switch direction {
+                case .left:  nudge(-10)
+                case .right: nudge(10)
+                default:     break
+                }
+            }
+            // Select, by both handlers that can carry it. A Button would be
+            // the obvious choice and is the wrong one: with a Button focused,
+            // left and right move focus to the next control instead of
+            // scrubbing. Which of tap and long-press fires for Select on a
+            // bare focusable view varies, commit() is idempotent, and the
+            // cost of registering both is nothing.
+            .onTapGesture { commit() }
+            .onLongPressGesture(minimumDuration: 0) { commit() }
+            .scaleEffect(y: isFocused ? 1.6 : 1.0, anchor: .center)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
             #endif
         }
     }
+
+    #if !os(iOS)
+    /// Where a run of presses is heading, or nil when not scrubbing. The same
+    /// shape as the Roku client: the bar and the preview move on the
+    /// keypress, and the stream is only seeked when the viewer confirms.
+    private func nudge(_ delta: Double) {
+        guard duration > 0 else { return }
+        let base = pending ?? position
+        let target = min(max(0, base + delta), duration)
+        pending = target
+        onScrub(target)
+
+        // Commit shortly after the presses stop, exactly as the Roku client
+        // does. Select confirms immediately, but a seek that only ever
+        // happens on Select is a seek that silently does nothing the moment
+        // that one key is unreliable - which is how this shipped the first
+        // time. Two ways to land the same seek, and the slow one always works.
+        commitWork?.cancel()
+        let work = DispatchWorkItem { commit() }
+        commitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    private func commit() {
+        commitWork?.cancel()
+        commitWork = nil
+        guard let target = pending else { return }
+        pending = nil
+        onCommit(target)
+    }
+    #endif
 
     private func time(at x: Double, width: Double) -> Double {
         guard width > 0, duration > 0 else { return 0 }

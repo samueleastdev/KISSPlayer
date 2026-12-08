@@ -41,7 +41,14 @@ struct MediaLibraryView: View {
             // Tabs re-appear; the catalogue only needs reading once.
             if model.items.isEmpty { model.load() }
         }
-        #if os(iOS)
+        // NOT guarded to iOS. It was, and the effect on the Apple TV was that
+        // picking a row ran model.play(item), set fullScreen = true, and then
+        // presented nothing at all - a list with no player behind it, which
+        // looks exactly like a dead remote. contracts/demo-layout asks every
+        // client for "a list, and a full-screen player you get to by picking
+        // one", and parity.json claimed avplayer had it while tvOS compiled
+        // it out. fullScreenCover is available on tvOS; there was never a
+        // platform reason for the guard.
         .fullScreenCover(isPresented: $fullScreen) {
             KissPlayerView(player: model.kiss,
                            title: model.currentTitle,
@@ -53,7 +60,6 @@ struct MediaLibraryView: View {
                                fullScreen = false
                            })
         }
-        #endif
     }
 }
 

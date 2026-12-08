@@ -18,9 +18,20 @@ public enum TimeBase {
     public struct Break {
         public let at: Double
         public let dur: Double
-        public init(at: Double, dur: Double) {
+        /// Presentation only. `kind` is the mint's own "preroll" / "midroll" /
+        /// "postroll" and `skippable` its own flag; the ARITHMETIC IN THIS FILE
+        /// IGNORES BOTH, and the conformance cases in
+        /// contracts/thumbnail-scrubbing never set them. They are carried here
+        /// so the ad badge can use the contract's wording - "Ad · before 1 of 4
+        /// 65s left · skippable" - rather than inferring a type from a
+        /// position, which would be inventing data the mint already supplies.
+        public let kind: String?
+        public let skippable: Bool?
+        public init(at: Double, dur: Double, kind: String? = nil, skippable: Bool? = nil) {
             self.at = at
             self.dur = dur
+            self.kind = kind
+            self.skippable = skippable
         }
     }
 

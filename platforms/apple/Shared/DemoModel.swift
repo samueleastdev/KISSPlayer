@@ -81,7 +81,8 @@ final class DemoModel: ObservableObject {
     var paused: Bool { !kiss.isPlaying }
 
     private var timeBreaks: [TimeBase.Break] {
-        adBreaks.map { .init(at: $0.startTime, dur: $0.duration) }
+        adBreaks.map { .init(at: $0.startTime, dur: $0.duration,
+                             kind: $0.type, skippable: $0.skippable) }
     }
 
 
@@ -207,7 +208,10 @@ final class DemoModel: ObservableObject {
            let licence = session.licenceURL(base: OTNetConfig.load()?.base ?? "https://otnet.io") {
             drm = KissPlayer.DRM(certificateURL: certURL, licenceURL: licence)
         }
-        let breaks = session.adBreaks.map { TimeBase.Break(at: $0.startTime, dur: $0.duration) }
+        let breaks = session.adBreaks.map {
+            TimeBase.Break(at: $0.startTime, dur: $0.duration,
+                           kind: $0.type, skippable: $0.skippable)
+        }
         attach(url: session.url, drm: drm, title: session.title,
                thumbnails: session.bifURL, breaks: breaks)
 

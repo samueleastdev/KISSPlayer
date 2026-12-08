@@ -63,11 +63,33 @@ public struct KissPlayerView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggleControls() }
         .statusBarHidden(!controlsVisible)
+        #else
+        // The Siri Remote. The transport buttons below are ordinary
+        // focusable SwiftUI Buttons, so the D-pad navigates them natively;
+        // these two are the hardware keys that have no button to land on.
+        .onPlayPauseCommand { kiss.togglePlay() }
+        .onExitCommand { onDone?() }
         #endif
         .onAppear { scheduleHide() }
     }
 
     // MARK: - Controls
+
+    /// A television crops the edges of what it is sent, so nothing is drawn in
+    /// the outer 5% - 96 x 54 points at 1080p. The same inset the Fire TV and
+    /// the Roku use, so the three look like one app on three devices
+    /// (contracts/demo-layout), and the reason the clock used to be clipped in
+    /// half at the left edge while the title sat in the corner.
+    ///
+    /// On iOS the system safe area is already correct and this would be a
+    /// large wasted border, so it stays at the default padding there.
+    #if os(iOS)
+    private let safeX: CGFloat = 16
+    private let safeY: CGFloat = 16
+    #else
+    private let safeX: CGFloat = 96
+    private let safeY: CGFloat = 54
+    #endif
 
     private var controls: some View {
         VStack(spacing: 0) {
@@ -81,23 +103,57 @@ public struct KissPlayerView: View {
                 transport
             }
         }
+        // tvOS ALREADY insets content to its title-safe area, so the explicit
+        // 96 x 54 above was being ADDED to Apple's and the controls sat a long
+        // way off the bottom of the picture. Ignoring the safe area here means
+        // the inset is measured from the real panel edge, which is both what
+        // the comment on safeX/safeY claims and the same geometry the Fire TV
+        // and the Roku use. On iOS the system inset is the correct one and is
+        // left alone.
+        #if !os(iOS)
+        .ignoresSafeArea()
+        #endif
         .transition(.opacity)
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                if let title { Text(title).font(.headline) }
+                if let title {
+                    #if os(iOS)
+                    Text(title).font(.headline)
+                    #else
+                    Text(title).font(.title2.weight(.semibold))
+                    #endif
+                }
                 if let ad = currentAd {
+                    #if os(iOS)
                     Text(adLabel(ad)).font(.caption).foregroundStyle(.yellow)
+                    #else
+                    // Amber, and on a plate: over a bright ad creative, yellow
+                    // text alone was unreadable.
+                    Text(adLabel(ad))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color(red: 0.95, green: 0.69, blue: 0.12))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(.black.opacity(0.65), in: Capsule())
+                    #endif
                 }
             }
             Spacer()
+            // On tvOS the Menu button already closes the player
+            // (.onExitCommand), so a Done button is a focus stop that steals
+            // the D-pad from the transport for no gain.
+            #if os(iOS)
             if let onDone {
                 Button("Done", action: onDone).buttonStyle(.bordered)
             }
+            #endif
         }
-        .padding()
+        .padding(.horizontal, safeX)
+        .padding(.top, safeY)
+        .padding(.bottom, 24)
         .background(LinearGradient(colors: [.black.opacity(0.7), .clear],
                                    startPoint: .top, endPoint: .bottom))
         .foregroundStyle(.white)
@@ -149,8 +205,12 @@ public struct KissPlayerView: View {
             }
             .foregroundStyle(.white)
         }
-        .padding(.horizontal)
-        .padding(.bottom, 24)
+        .padding(.horizontal, safeX)
+        .padding(.bottom, safeY)
+        // confirmationDialog does not exist on tvOS, so the two controls had
+        // no presentation there at all: the buttons were on screen and opened
+        // nothing. A sheet is available on both, but iOS keeps the dialog it
+        // already shipped with rather than being churned for symmetry.
         #if os(iOS)
         .confirmationDialog("Subtitles", isPresented: $showSubtitles, titleVisibility: .visible) {
             Button("Off") { kiss.selectSubtitle(nil) }
@@ -163,14 +223,54 @@ public struct KissPlayerView: View {
                 Button("\(clock(chapter.start))  \(chapter.title)") { kiss.seek(to: chapter.start) }
             }
         }
+        #else
+        .sheet(isPresented: $showSubtitles) {
+            trackSheet(title: "Subtitles") {
+                // "Off is a state, not the absence of one." contracts/subtitles
+                Button("Off") { kiss.selectSubtitle(nil); showSubtitles = false }
+                ForEach(kiss.subtitleTracks) { track in
+                    Button(track.label) { kiss.selectSubtitle(track); showSubtitles = false }
+                }
+            }
+        }
+        .sheet(isPresented: $showChapters) {
+            trackSheet(title: "Chapters") {
+                ForEach(kiss.chapters) { chapter in
+                    Button("\(clock(chapter.start))  \(chapter.title)") {
+                        kiss.seek(to: chapter.start)
+                        showChapters = false
+                    }
+                }
+            }
+        }
         #endif
     }
 
+    #if !os(iOS)
+    /// A focusable list for the Siri Remote. tvOS has no confirmationDialog
+    /// and no pointer, so the options are rows in a sheet rather than an
+    /// action sheet, and the sheet says what it is for - a list of languages
+    /// with no heading is indistinguishable from a list of chapters.
+    @ViewBuilder
+    private func trackSheet<Content: View>(title: String,
+                                           @ViewBuilder rows: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Text(title).font(.title2).foregroundStyle(.secondary)
+            ScrollView { VStack(alignment: .leading, spacing: 12) { rows() } }
+        }
+        .padding(60)
+    }
+    #endif
+
     private func button(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        #if os(iOS)
+        return Button(action: action) {
             Image(systemName: symbol).font(.title2)
         }
         .buttonStyle(.plain)
+        #else
+        return TransportButton(symbol: symbol, action: action)
+        #endif
     }
 
     // MARK: - Derived
@@ -188,9 +288,27 @@ public struct KissPlayerView: View {
         TimeBase.adAt(kiss.position, breaks: kiss.adBreaks).map { kiss.adBreaks[$0] }
     }
 
+    /// The badge's wording is the CONTRACT'S, identical on every client:
+    ///
+    ///     Ad · before   1 of 4   65s left · skippable
+    ///
+    /// `before` / `after` for preroll and postroll, nothing for a midroll.
+    /// It used to read "Ad · 65s left" - no position in the break sequence,
+    /// no skippability - while the Roku said the full thing, which is exactly
+    /// the per-platform drift contracts/demo-layout exists to stop.
     private func adLabel(_ ad: TimeBase.Break) -> String {
+        var out = "Ad"
+        if ad.kind == "preroll" { out += " · before" }
+        if ad.kind == "postroll" { out += " · after" }
+
+        if let index = TimeBase.adAt(kiss.position, breaks: kiss.adBreaks) {
+            out += "   \(index + 1) of \(kiss.adBreaks.count)"
+        }
+
         let left = max(0, Int((ad.at + ad.dur - kiss.position).rounded(.up)))
-        return "Ad · \(left)s left"
+        out += "   \(left)s left"
+        if ad.skippable == true { out += " · skippable" }
+        return out
     }
 
     private func clock(_ s: Double) -> String {
@@ -213,6 +331,22 @@ public struct KissPlayerView: View {
     /// Controls disappear on their own, but never while a finger is on the
     /// bar and never while paused -- a viewer who paused is looking at them.
     private func scheduleHide() {
+        // ON A TELEVISION THE CONTROLS DO NOT HIDE.
+        //
+        // Auto-hide is a touch idiom: you tap the picture to get it back. On
+        // tvOS the only caller of toggleControls() was that tap gesture, and
+        // it is compiled out - so the controls hid themselves 3.5s into
+        // playback and NOTHING could ever bring them back. No progress bar,
+        // no scrub preview, no subtitle or chapter button, for the rest of
+        // the programme.
+        //
+        // The fix is not a reveal gesture, it is matching the other two TV
+        // clients: the Fire TV and the Roku both keep their controls on
+        // screen for the life of the player, and contracts/demo-layout
+        // exists so the difference you notice is the device and not the app.
+        #if !os(iOS)
+        return
+        #else
         hideWork?.cancel()
         let work = DispatchWorkItem {
             guard scrubbing == nil, kiss.isPlaying else { return }
@@ -220,11 +354,42 @@ public struct KissPlayerView: View {
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
+        #endif
     }
 }
 
 /// AVPlayerLayer as a SwiftUI view. `VideoPlayer` brings its own transport
 /// bar, which would sit underneath this one.
+#if os(tvOS)
+/// A transport control for a television.
+///
+/// `.buttonStyle(.plain)` is NOT enough on tvOS: the system still draws its
+/// own focus plate behind the glyph, which on a dark translucent control bar
+/// is a large pale lozenge sitting over the picture. focusEffectDisabled()
+/// removes it, and focus is then shown the way the scrub bar shows it - the
+/// focused control brightens and grows, everything else stays dimmed - so
+/// there is exactly one focus idiom on this screen.
+private struct TransportButton: View {
+    let symbol: String
+    let action: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .foregroundStyle(focused ? .white : .white.opacity(0.55))
+                .scaleEffect(focused ? 1.25 : 1.0)
+                .animation(.easeOut(duration: 0.15), value: focused)
+                .frame(width: 54, height: 54)
+        }
+        .buttonStyle(.plain)
+        .focused($focused)
+        .focusEffectDisabled()
+    }
+}
+#endif
+
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
 

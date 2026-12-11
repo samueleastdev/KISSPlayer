@@ -76,9 +76,12 @@
   <div id="ad-container"></div>
 
   <div id="ad-badge" hidden>
-    <span id="ad-label">Ad</span>
-    <span id="ad-count"></span>
-    <span id="ad-remain"></span>
+    <!-- ONE span. The badge used to be assembled from three, which is how
+         its wording drifted from the other clients' - there was no single
+         string to compare. src/web/adbadge.js builds it now, from the same
+         cases every other client is checked against.
+         contracts/demo-layout. -->
+    <span id="ad-text">Ad</span>
   </div>
 
   <div id="controls">
@@ -125,6 +128,7 @@
 <script src="nav.js"></script>
 <script src="probe.js"></script>
 <script src="timebase.js"></script>
+<script src="adbadge.js"></script>
 <script src="thumbnails.js"></script>
 <script src="chapters.js"></script>
 <script src="text-min.js"></script>

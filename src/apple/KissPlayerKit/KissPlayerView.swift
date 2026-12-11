@@ -144,13 +144,13 @@ public struct KissPlayerView: View {
                     Text(title).font(.title2.weight(.semibold))
                     #endif
                 }
-                if let ad = currentAd {
+                if let badge = adBadge {
                     #if os(iOS)
-                    Text(adLabel(ad)).font(.caption).foregroundStyle(.yellow)
+                    Text(badge).font(.caption).foregroundStyle(.yellow)
                     #else
                     // Amber, and on a plate: over a bright ad creative, yellow
                     // text alone was unreadable.
-                    Text(adLabel(ad))
+                    Text(badge)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(Color(red: 0.95, green: 0.69, blue: 0.12))
                         .padding(.horizontal, 16)
@@ -303,31 +303,35 @@ public struct KissPlayerView: View {
     private var previewImage: UIImage? { nil }
     #endif
 
-    private var currentAd: TimeBase.Break? {
+    /// The break the PLAYHEAD is inside, on a server-stitched title. Named
+    /// for its source, because there are two and the other one is
+    /// `kiss.sdkAd`: a client-side title has no breaks on this timeline at
+    /// all, so this is permanently nil for it and a badge built only from
+    /// here never appears. contracts/demo-layout.
+    private var stitchedAd: TimeBase.Break? {
         TimeBase.adAt(kiss.position, breaks: kiss.adBreaks).map { kiss.adBreaks[$0] }
     }
 
-    /// The badge's wording is the CONTRACT'S, identical on every client:
+    /// The badge's wording is the CONTRACT'S, identical on every client, and
+    /// built by the shared `AdBadge` so it cannot drift from them:
     ///
-    ///     Ad · before   1 of 4   65s left · skippable
+    ///     Ad 1:19 · before · break 1 of 4
     ///
-    /// `before` / `after` for preroll and postroll, nothing for a midroll.
-    /// It used to read "Ad · 65s left" - no position in the break sequence,
-    /// no skippability - while the Roku said the full thing, which is exactly
-    /// the per-platform drift contracts/demo-layout exists to stop.
-    private func adLabel(_ ad: TimeBase.Break) -> String {
-        var out = "Ad"
-        if ad.kind == "preroll" { out += " · before" }
-        if ad.kind == "postroll" { out += " · after" }
-
-        if let index = TimeBase.adAt(kiss.position, breaks: kiss.adBreaks) {
-            out += "   \(index + 1) of \(kiss.adBreaks.count)"
-        }
-
-        let left = max(0, Int((ad.at + ad.dur - kiss.position).rounded(.up)))
-        out += "   \(left)s left"
-        if ad.skippable == true { out += " · skippable" }
-        return out
+    /// THE SDK WINS when it has something to say. That is the client-side
+    /// case, where the content timeline knows nothing about the advert on
+    /// screen; everything else comes from the stitch.
+    private var adBadge: String? {
+        if let sdk = kiss.sdkAd { return AdBadge.label(sdk) }
+        guard let index = TimeBase.adAt(kiss.position, breaks: kiss.adBreaks),
+              let ad = stitchedAd else { return nil }
+        return AdBadge.label(AdBadge.State(
+            kind: ad.kind,
+            remaining: ad.at + ad.dur - kiss.position,
+            // A stitched break is one ad as far as this client can tell, so
+            // there is no pod counter to show.
+            podIndex: 1, podCount: 1,
+            breakIndex: index + 1, breakCount: kiss.adBreaks.count,
+            skippable: ad.skippable == true))
     }
 
     private func clock(_ s: Double) -> String {

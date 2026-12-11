@@ -109,6 +109,10 @@ sub init()
     ' trusted - and a failure is printed in the same console column as
     ' everything else. contracts/thumbnail-scrubbing.
     say(KissTimeBase_conformance())
+    ' And the badge's wording, for the same reason: node and a JDK gate the
+    ' JavaScript and Java ports on a developer's machine, and BrightScript
+    ' has no runner there. contracts/demo-layout.
+    say(KissAdBadge_conformance())
 
     ' If the harness flag arrived before init(), act on it now.
     if m.top.autoPlay >= 0 then onAutoPlay()

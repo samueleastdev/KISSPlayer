@@ -92,6 +92,17 @@ public final class KissPlayer: ObservableObject {
     /// manifest. The transport reads it so seeking cannot run during a break.
     @Published public var isPlayingAd = false
 
+    /// The ad on screen right now, for the badge. Client-side ads have no
+    /// breaks on the content timeline -- the mint returns this asset with
+    /// none -- so TimeBase.adAt finds nothing and the SSAI badge never
+    /// appears. These come from the ad SDK instead, which is the only thing
+    /// that knows. Nil between breaks.
+    ///
+    /// It is published as the badge's own state so the view does no
+    /// arithmetic: `AdBadge.label` turns it into the one line every client
+    /// prints. contracts/demo-layout.
+    @Published public var sdkAd: AdBadge.State?
+
     #if canImport(GoogleInteractiveMediaAds)
     /// Client-side ads, when a title has an ad tag. Created lazily so a
     /// stitched title never constructs an ads loader it will not use.
@@ -123,12 +134,28 @@ public final class KissPlayer: ObservableObject {
                 switch event {
                 case .loaded(let cues):       self.cuePoints = cues
                 case .breakStarted:           self.isPlayingAd = true
+                case .adStarted(let i, let n, let bi, let bc, let kind, let dur, let skip):
+                    self.sdkAd = AdBadge.State(kind: kind, remaining: dur,
+                                               podIndex: i, podCount: n,
+                                               breakIndex: bi, breakCount: bc,
+                                               skippable: skip)
+                case .progress(let remaining):
+                    if let ad = self.sdkAd {
+                        self.sdkAd = AdBadge.State(kind: ad.kind, remaining: remaining,
+                                                   podIndex: ad.podIndex, podCount: ad.podCount,
+                                                   breakIndex: ad.breakIndex,
+                                                   breakCount: ad.breakCount,
+                                                   skippable: ad.skippable)
+                    }
+                case .adEnded:                self.sdkAd = nil
                 case .breakEnded, .allAdsCompleted:
                                               self.isPlayingAd = false
+                                              self.sdkAd = nil
                 // A tag that yields nothing must not leave a dark screen over
                 // a stream that plays perfectly well.
                 case .failed:
                                               self.isPlayingAd = false
+                                              self.sdkAd = nil
                                               self.contentVisible = true
                 default:                      break
                 }

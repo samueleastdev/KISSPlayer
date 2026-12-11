@@ -194,7 +194,22 @@
     return hit ? { index: hit.index, brk: adBreaks[hit.index] } : null;
   }
 
+  /* THE BADGE HAS TWO SOURCES AND THEY MUST NOT SHADOW EACH OTHER.
+     A server-stitched title derives it from the break list on the content
+     timeline; a client-side one has NO breaks there - the mint returns the
+     asset clear - so only the ad SDK knows. `sdkAd` is set by the IMA
+     events and, while it is set, it wins. contracts/demo-layout. */
+  var sdkAd = null;
+
+  function showBadge(state) {
+    $('ad-text').textContent = KissAdBadge.label(state);
+    $('ad-badge').hidden = false;
+  }
+
   function drawAdBadge(t) {
+    /* Client-side ads: the SDK is the only thing that knows. */
+    if (sdkAd) { showBadge(sdkAd); return; }
+
     var hit = adAt(t);
     var badge = $('ad-badge');
     if (!hit) {
@@ -211,13 +226,17 @@
              ' at ' + Math.round(hit.brk.startTime) + 's for ' + Math.round(hit.brk.duration) + 's' +
              (hit.brk.skippable ? ' (skippable)' : ''));
       currentAd = hit;
-      $('ad-label').textContent = hit.brk.type === 'preroll' ? 'Ad \u00b7 before' :
-                                  hit.brk.type === 'postroll' ? 'Ad \u00b7 after' : 'Ad';
-      $('ad-count').textContent = (hit.index + 1) + ' of ' + adBreaks.length;
     }
-    var left = Math.ceil(hit.brk.startTime + hit.brk.duration - t);
-    $('ad-remain').textContent = left + 's left' + (hit.brk.skippable ? ' \u00b7 skippable' : '');
-    badge.hidden = false;
+    showBadge({
+      kind: hit.brk.type,
+      remaining: hit.brk.startTime + hit.brk.duration - t,
+      /* A stitched break is one ad as far as this client can tell, so there
+         is no pod counter to show. */
+      podIndex: 1, podCount: 1,
+      breakIndex: hit.index + 1,
+      breakCount: adBreaks.length,
+      skippable: !!hit.brk.skippable
+    });
   }
 
   function tick() {
@@ -369,7 +388,7 @@
   function stop() {
     if (dispose) { try { dispose(); } catch (e) {} dispose = null; }
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
-    adBreaks = []; duration = 0; currentAd = null;
+    adBreaks = []; duration = 0; currentAd = null; sdkAd = null;
     thumbs = null; chapters = [];
     renderChapterMarks(); renderChapterList(); hideScrubFrame();
     textTracks = null; subLangs = []; subIndex = -1; rendition = null;
@@ -489,6 +508,7 @@
       }
       adBreaks = [];
       cuePoints = [];
+      sdkAd = null;
       renderChunks();
       loadSidecars(r);
       showPlayer();
@@ -516,7 +536,30 @@
         },
         onEvent: function (ev) {
           if (ev.type === 'loaded') { cuePoints = ev.cuePoints || []; renderCuePoints(); }
+          /* The badge, for a title whose breaks are not on the content
+             timeline at all. Without this the client-side item was the one
+             demo row that played an advert and said nothing about it. */
+          if (ev.type === 'adStarted') {
+            sdkAd = {
+              kind: ev.kind,
+              remaining: ev.duration,
+              podIndex: ev.index, podCount: ev.count,
+              breakIndex: ev.breakIndex, breakCount: ev.breakCount,
+              skippable: ev.skippable
+            };
+            drawAdBadge(0);
+          }
+          if (ev.type === 'adProgress' && sdkAd) {
+            sdkAd.remaining = ev.remaining;
+            drawAdBadge(0);
+          }
+          if (ev.type === 'adEnded' || ev.type === 'allAdsCompleted') {
+            sdkAd = null;
+            $('ad-badge').hidden = true;
+          }
           if (ev.type === 'failed') {
+            sdkAd = null;
+            $('ad-badge').hidden = true;
             d.body.className = d.body.className.replace(/\s*ad-playing/g, '');
           }
         }

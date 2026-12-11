@@ -104,4 +104,8 @@
   </children>
 
   <script type="text/brightscript" uri="pkg:/components/KissControls.brs" />
+  <!-- The badge's wording. A component's namespace does not include
+       pkg:/source, so the shared port has to be attached here too - the same
+       rule that MainScene.xml documents for KissPlayer.brs. -->
+  <script type="text/brightscript" uri="pkg:/source/KissAdBadge.brs" />
 </component>

@@ -342,9 +342,13 @@ end sub
 ' The badge, over the picture, only while inside a break.
 '
 ' Wording is the contract's and is identical on every client:
-'   Ad · before   1 of 4   53s left · skippable
-' `before` and `after` for preroll and postroll, nothing for a midroll. The
-' countdown is real, from the break's own duration.
+'   Ad 1:19 · before · break 1 of 4
+' built by KissAdBadge_label, which is the shared port. The countdown is
+' real, from the break's own duration.
+'
+' Roku has no client-side ads at all - Google ships IMA DAI for it and no
+' client-side SDK, contracts/client-side-ads - so there is only ever one
+' source for this badge here, unlike the other three clients.
 sub updateBadge(playPos as float)
     breaks = sortedBreaks(m.top.adBreaks)
     hit = -1
@@ -359,15 +363,18 @@ sub updateBadge(playPos as float)
     end if
 
     b = breaks[hit]
-    lbl = "Ad"
-    if b.type = "preroll" then lbl = lbl + " · before"
-    if b.type = "postroll" then lbl = lbl + " · after"
-    lbl = lbl + "   " + num(hit + 1) + " of " + num(breaks.Count())
-
-    secsLeft = Int(b.startTime + b.duration - playPos + 0.999)
-    if secsLeft < 0 then secsLeft = 0
-    lbl = lbl + "   " + num(secsLeft) + "s left"
-    if b.skippable = true then lbl = lbl + " · skippable"
+    ' The wording is the SHARED one, built by the port every other client
+    ' also uses. It was assembled here by hand, which is how four clients
+    ' ended up saying four slightly different things. contracts/demo-layout.
+    lbl = KissAdBadge_label({
+        kind: b.type,
+        remaining: b.startTime + b.duration - playPos,
+        podIndex: 1,
+        podCount: 1,
+        breakIndex: hit + 1,
+        breakCount: breaks.Count(),
+        skippable: (b.skippable = true)
+    })
 
     m.badgeTxt.text = lbl
     ' The background is sized to the text rather than left at a width that

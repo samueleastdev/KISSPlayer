@@ -126,6 +126,27 @@ public final class KissPlayer {
             public void onIsPlayingChanged(boolean isPlaying) {
                 log("play: isPlaying " + isPlaying);
             }
+
+            /**
+             * How many breaks the tag resolved to.
+             *
+             * media3 does not hand the IMA cue point list through, but it
+             * puts the same information in the timeline: one ad GROUP per
+             * break. Reading it here means the badge can say "break 2 of 3"
+             * instead of "break 2", without this file reaching into the SDK
+             * behind the extension.
+             */
+            @Override
+            public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
+                if (timeline.getPeriodCount() == 0) return;
+                androidx.media3.common.Timeline.Period p =
+                        timeline.getPeriod(0, new androidx.media3.common.Timeline.Period());
+                int groups = p.getAdGroupCount();
+                if (groups > 0 && groups != cueCount) {
+                    cueCount = groups;
+                    log("ads: " + groups + " break(s) on the timeline");
+                }
+            }
         });
     }
 
@@ -176,22 +197,33 @@ public final class KissPlayer {
                                 // index in the programme is a different
                                 // number, and a client that logs only the
                                 // first cannot say which break it is in.
-                                // podIndex is 0-based and -1 for a postroll,
-                                // which is IMA's way of saying "after the
-                                // end" rather than a missing value.
-                                com.google.ads.interactivemedia.v3.api.AdPodInfo pod =
-                                        event.getAd().getAdPodInfo();
-                                int breakNo = pod.getPodIndex();
-                                log("ads: break " + (breakNo < 0 ? "postroll"
-                                                : String.valueOf(breakNo + 1))
-                                        + ", ad " + pod.getAdPosition()
-                                        + " of " + pod.getTotalAds()
-                                        + ", " + Math.round(event.getAd().getDuration()) + "s"
-                                        + (event.getAd().isSkippable() ? ", skippable" : ""));
+                                onAdStarted(event.getAd());
                             }
+                            break;
+                        case COMPLETED:
+                        case SKIPPED:
+                            publishAd(null);
                             break;
                         case ALL_ADS_COMPLETED:
                             log("ads: all ads completed");
+                            publishAd(null);
+                            break;
+                        case LOG:
+                            // IMA reports a creative that would not play as a
+                            // LOG event rather than an error, and then simply
+                            // resumes content - so a break that yielded
+                            // nothing looks identical to one that never
+                            // existed. MEASURED on a Fire TV (AFTMA08C15),
+                            // 2026-12-11: {errorCode=402, VAST media file
+                            // loading reached a timeout of 8 seconds}, eight
+                            // seconds of black, no STARTED and no badge. The
+                            // same build played the same tag on a handset.
+                            // A break yielding no ad is normal
+                            // (contracts/client-side-ads) - being unable to
+                            // tell is not.
+                            if (event.getAdData() != null) {
+                                log("ads: " + event.getAdData());
+                            }
                             break;
                         default:
                             break;
@@ -200,8 +232,10 @@ public final class KissPlayer {
                 // An ad that cannot play must not take the content down with
                 // it, which is the extension's default - it logs and carries
                 // on. Said out loud so a missing ad is explained.
-                .setAdErrorListener(error ->
-                        log("ads: ERROR " + error.getError().getMessage()))
+                .setAdErrorListener(error -> {
+                    log("ads: ERROR " + error.getError().getMessage());
+                    publishAd(null);
+                })
                 .build();
 
         DefaultMediaSourceFactory factory = new DefaultMediaSourceFactory(http)
@@ -221,6 +255,65 @@ public final class KissPlayer {
         player.setPlayWhenReady(true);
         startHeartbeat();
     }
+
+    /**
+     * The badge's state for a CLIENT-SIDE ad, or null when none is playing.
+     *
+     * A client-side title has no breaks on the content timeline - the mint
+     * returns the asset clear - so the SSAI badge, which is derived from
+     * that list, can never fire for it. The SDK is the only thing that
+     * knows. contracts/demo-layout.
+     */
+    private AdBadge.State sdkAd;
+
+    private void publishAd(AdBadge.State s) { sdkAd = s; }
+
+    /**
+     * The badge's state right now, with a LIVE countdown, or null when no
+     * client-side ad is on screen.
+     *
+     * The countdown comes from the PLAYER, not from an SDK event. While an
+     * inserted ad plays, ExoPlayer's own clock is the ad's - `getDuration`
+     * and `getCurrentPosition` describe the creative, not the programme -
+     * so the number is already there and correct. The Android IMA AdEvent
+     * has no progress payload to read instead; reaching for one cost a
+     * compile error and this is the better answer anyway, because it cannot
+     * disagree with what is actually being decoded.
+     */
+    public AdBadge.State adBadgeState() {
+        if (sdkAd == null) return null;
+        if (player == null || !player.isPlayingAd()) return sdkAd;
+        long dur = player.getDuration();
+        if (dur <= 0) return sdkAd;
+        double left = Math.max(0, (dur - player.getCurrentPosition()) / 1000.0);
+        return new AdBadge.State(sdkAd.kind, left, sdkAd.podIndex, sdkAd.podCount,
+                                 sdkAd.breakIndex, sdkAd.breakCount, sdkAd.skippable);
+    }
+
+    /**
+     * Where a pod sits in the programme, from its scheduled OFFSET rather
+     * than its index: the SDKs disagree about whether a pod index is
+     * zero-based and an offset does not. 0 is a preroll, a negative offset
+     * is a postroll - "the end" is not a number - and anything else is a
+     * midroll.
+     */
+    private void onAdStarted(com.google.ads.interactivemedia.v3.api.Ad ad) {
+        com.google.ads.interactivemedia.v3.api.AdPodInfo pod = ad.getAdPodInfo();
+        double offset = pod.getTimeOffset();
+        String kind = offset == 0 ? "preroll" : (offset < 0 ? "postroll" : "midroll");
+        int breakIndex = pod.getPodIndex() + 1;
+        if (offset < 0 && cueCount > 0) breakIndex = cueCount;
+        log("ads: break " + breakIndex + " of " + cueCount
+                + ", ad " + pod.getAdPosition() + " of " + pod.getTotalAds()
+                + ", " + Math.round(ad.getDuration()) + "s"
+                + (ad.isSkippable() ? ", skippable" : ""));
+        publishAd(new AdBadge.State(kind, ad.getDuration(),
+                pod.getAdPosition(), pod.getTotalAds(),
+                breakIndex, cueCount, ad.isSkippable()));
+    }
+
+    /** How many breaks the tag resolved to, so the badge can say "of 3". */
+    private int cueCount;
 
     /** True while an ad period is playing. The transport reads it so seeking
      *  cannot run through a break. */

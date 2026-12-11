@@ -355,6 +355,11 @@ public class MainActivity extends Activity {
                     controls.setProgress(kiss.player().getCurrentPosition() / 1000.0,
                             Math.max(0, kiss.player().getDuration()) / 1000.0,
                             kiss.player().isPlaying());
+                    // The badge for a CLIENT-SIDE ad, which the content
+                    // timeline knows nothing about. Null on every other
+                    // title, where the badge comes from the break list
+                    // instead. contracts/demo-layout.
+                    controls.setSdkAd(kiss.adBadgeState());
                     // Tracks arrive after the manifest is parsed, not at load,
                     // so the buttons are reassessed on the same tick that
                     // drives the bar rather than once and wrongly.
@@ -642,7 +647,12 @@ public class MainActivity extends Activity {
         // licence endpoint and renders the surface; it does not build a
         // MediaSource or decide how a stitch is keyed.
         breaks = new java.util.ArrayList<>();
-        for (OTNet.AdBreak b : s.adBreaks) breaks.add(new TimeBase.Break(b.startTime, b.duration));
+        // The break's TYPE comes along, because the badge says "before" and
+        // "after" and inferring that from a position would be inventing data
+        // the mint already supplies. contracts/demo-layout.
+        for (OTNet.AdBreak b : s.adBreaks) {
+            breaks.add(new TimeBase.Break(b.startTime, b.duration, b.type, false));
+        }
         controls.setTitle(titleOf(s),
                 (s.encrypted ? "DRM" : "clear") + "  ·  " + s.adBreaks.size() + " ad breaks");
         controls.setBreaks(breaks);

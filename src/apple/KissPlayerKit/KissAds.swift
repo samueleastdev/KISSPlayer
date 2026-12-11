@@ -39,9 +39,15 @@ public enum KissAdEvent: Equatable {
     case breakStarted
     case breakEnded
     /// `index` and `count` are the ad's position WITHIN THE POD, which is not
-    /// the same number as which break this is. Both are needed and the
-    /// contract is explicit that conflating them is wrong.
-    case adStarted(index: Int, count: Int, duration: Double, skippable: Bool)
+    /// the same number as which break this is - hence `breakIndex` and
+    /// `breakCount` alongside them. Both pairs are needed and the contract
+    /// is explicit that conflating them is wrong.
+    ///
+    /// `kind` is preroll / midroll / postroll, worked out from the pod's
+    /// scheduled offset rather than its index: the SDKs disagree about
+    /// whether a pod index is zero-based and an offset does not.
+    case adStarted(index: Int, count: Int, breakIndex: Int, breakCount: Int,
+                   kind: String, duration: Double, skippable: Bool)
     case adEnded
     case progress(remaining: Double)
     /// An ad failing is not playback failing. The content must continue.
@@ -68,6 +74,10 @@ public final class KissAds: NSObject {
     /// True while an ad is on screen. The transport consults this: seeking
     /// during a break is the thing a host is supposed to be able to block.
     public private(set) var isPlayingAd = false
+
+    /// The cue points the tag resolved to, kept so an ad can say WHICH break
+    /// it is in. Content-timeline positions; -1 is the postroll.
+    private var cuePoints: [Double] = []
 
     public override init() { super.init() }
 
@@ -133,6 +143,7 @@ extension KissAds: IMAAdsLoaderDelegate {
         // whose position is "the end" rather than a number, and the bar has
         // to draw that at the right-hand edge rather than at zero.
         let cues = (manager?.adCuePoints as? [Double]) ?? []
+        cuePoints = cues
         onLog?("ads: \(cues.count) cue point(s): "
                + cues.map { $0 < 0 ? "end" : String(Int($0)) + "s" }.joined(separator: ", "))
         onEvent?(.loaded(cuePoints: cues))
@@ -144,6 +155,21 @@ extension KissAds: IMAAdsLoaderDelegate {
         // A tag that yields nothing is normal, not fatal. The content plays.
         onEvent?(.failed(message))
         onResumeContent?()
+    }
+}
+
+extension KissAds {
+    /// Where a pod sits in the programme, from its scheduled offset rather
+    /// than from its index: the SDKs disagree about whether a pod index is
+    /// zero-based and an offset does not. 0 is a preroll, a negative offset
+    /// is a postroll - "the end" is not a number - and anything else is a
+    /// midroll whose break number is its place in the cue point list.
+    fileprivate func place(of pod: IMAAdPodInfo) -> (index: Int, kind: String) {
+        let offset = pod.timeOffset
+        let kind = offset == 0 ? "preroll" : (offset < 0 ? "postroll" : "midroll")
+        if let at = cuePoints.firstIndex(of: offset) { return (at + 1, kind) }
+        if kind == "postroll" && !cuePoints.isEmpty { return (cuePoints.count, kind) }
+        return (pod.podIndex + 1, kind)
     }
 }
 
@@ -164,10 +190,13 @@ extension KissAds: IMAAdsManagerDelegate {
             if let ad = event.ad {
                 let position = ad.adPodInfo.adPosition
                 let total = ad.adPodInfo.totalAds
-                onLog?("ads: ad \(position) of \(total), "
+                let place = self.place(of: ad.adPodInfo)
+                onLog?("ads: break \(place.index), ad \(position) of \(total), "
                        + "\(Int(ad.duration))s"
                        + (ad.isSkippable ? ", skippable" : ""))
                 onEvent?(.adStarted(index: position, count: total,
+                                    breakIndex: place.index, breakCount: cuePoints.count,
+                                    kind: place.kind,
                                     duration: ad.duration, skippable: ad.isSkippable))
             }
         case .COMPLETE, .SKIPPED:

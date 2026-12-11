@@ -62,4 +62,8 @@
        reason as the player above. Thumbnails are indexed by SOURCE time and
        the playhead is in stitched time. contracts/thumbnail-scrubbing. -->
   <script type="text/brightscript" uri="pkg:/source/KissTimeBase.brs" />
+  <!-- The badge's wording, shared with the other three clients and checked
+       against the contract's cases at start-up. Attached here as well as in
+       KissControls because this scene runs the check. -->
+  <script type="text/brightscript" uri="pkg:/source/KissAdBadge.brs" />
 </component>

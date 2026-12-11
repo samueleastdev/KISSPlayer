@@ -732,6 +732,51 @@ NODE
         echo -e "${YELLOW}  no JDK; the Java port is unchecked on this machine.${NC}"
     fi
 
+    # The ad badge's WORDING, which four clients draw and which drifted
+    # before anybody noticed. Same shape of gate as the time base above: the
+    # cases are data, the JavaScript is the reference, and the Java port is
+    # checked rather than trusted.
+    echo
+    echo -e "${DIM}contracts/demo-layout: the ad badge's wording.${NC}"
+    CASES="$BASE_DIR/contracts/demo-layout/badge-cases.json" \
+    IMPL="$BASE_DIR/src/web/adbadge.js" node - <<'NODE' || return 1
+const fs = require('fs');
+const cases = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8')).cases;
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', N = '\x1b[0m';
+let failed = 0;
+for (const c of cases) {
+  const got = impl.label(c.state);
+  if (got !== c.expect) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       got  ${got}`);
+    console.log(`       want ${c.expect}`);
+  }
+}
+if (failed) {
+  console.log(`${R}${failed} of ${cases.length} case(s) failed.${N}`);
+  process.exit(1);
+}
+console.log(`  ${G}ok  ${N}the JavaScript reference, ${cases.length} case(s)`);
+NODE
+
+    if [ -n "$jdk" ] && [ -x "$jdk/bin/javac" ]; then
+        local bout="$BUILD/badge-java"
+        mkdir -p "$bout"
+        if "$jdk/bin/javac" -encoding UTF-8 -d "$bout" \
+                "$BASE_DIR/src/exoplayer/com/kissplayer/player/AdBadge.java" \
+                "$BASE_DIR/contracts/demo-layout/AdBadgeCases.java" 2>/dev/null; then
+            "$jdk/bin/java" -Dfile.encoding=UTF-8 -cp "$bout" AdBadgeCases \
+                "$BASE_DIR/contracts/demo-layout/badge-cases.json" || return 1
+        else
+            echo -e "${RED}  the Java badge port does not compile.${NC}"
+            return 1
+        fi
+    else
+        echo -e "${YELLOW}  no JDK; the Java badge port is unchecked on this machine.${NC}"
+    fi
+
     CASES="$BASE_DIR/contracts/playback-negotiation/key-identity-cases.json" \
     IMPL="$BASE_DIR/src/web/drm-min.js" node - <<'NODE'
 const fs = require('fs');
@@ -1307,6 +1352,10 @@ build_roku() {
     # node; BrightScript has no runner on a Mac, so instead of trusting the
     # port the channel runs the same cases at startup and prints the result.
     cp "$BASE_DIR/contracts/thumbnail-scrubbing/cases.json" "$build/" || return 1
+    # And the badge's wording, for the same reason: node and a JDK check the
+    # JavaScript and Java ports, and BrightScript has no runner on a Mac, so
+    # the channel checks itself at start-up. contracts/demo-layout.
+    cp "$BASE_DIR/contracts/demo-layout/badge-cases.json" "$build/" || return 1
 
     # The OTNet key, from the one source every target reads. Staged, never
     # committed - platforms/build is gitignored.

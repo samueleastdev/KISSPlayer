@@ -115,8 +115,7 @@ body.ad-playing #v { opacity: 0; }
   border-radius: 4px;
   letter-spacing: 0.04em;
 }
-#ad-badge span { margin-right: 10px; }
-#ad-badge span:last-child { margin-right: 0; font-weight: normal; opacity: 0.9; }
+#ad-badge span { white-space: nowrap; }
 
 /* ---- controls ---- */
 /* Over the picture, bottom-anchored, on a gradient so white text stays

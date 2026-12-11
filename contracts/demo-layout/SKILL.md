@@ -271,14 +271,49 @@ Rules:
 
 ### The ad badge
 
-Over the picture, top left, only while inside a break:
+Over the picture, top left, only while an advert is on screen:
 
 ```
-Ad · before   1 of 4   53s left · skippable
+Ad 1:19 · before · break 1 of 4
+Ad 0:53 · break 2 of 4
+Ad 0:12 · 2 of 3 in break 2 of 3 · skippable
 ```
 
-`before` / `after` for preroll and postroll, nothing for midrolls. The
-countdown is real, from the break's own duration.
+One line, segments joined by ` · `, in this order and no other:
+
+| Segment | When | Form |
+|---|---|---|
+| `Ad <clock>` | always | **mm:ss**, counting down, rounded **up** |
+| `before` / `after` | preroll / postroll only | nothing for a midroll |
+| break position | whenever the break index is known | `break B of C`, or `N of M in break B of C` when the pod holds more than one ad, or `break B` when the total is unknown |
+| `skippable` | the ad says so | — |
+
+**The countdown is mm:ss, not `53s left`.** It used to be the latter;
+`Ad 1:19` is what a viewer reads on a television without parsing a sentence,
+and it is the shape every large service uses. Changing it was a contract
+change precisely because four clients draw it and the words have to match.
+
+**Both counters, always.**
+[client-side-ads](../client-side-ads/SKILL.md) is explicit that "2 of 3"
+inside a pod is not the same number as which break this is. A badge that
+prints one of them and calls it the position is wrong in the case the
+contract exists to cover, so the pod counter is spelled `N of M in break B`
+— the preposition is what stops the two numbers reading as one.
+
+**A client-side title gets its badge from the SDK and nowhere else.** The
+SSAI badge is derived from the break list on the content timeline, and a
+CSAI title deliberately has none — the mint returns the asset clear. That
+path can therefore **never** produce a badge for it, and a client that only
+has it shows no badge at all on its client-side item, which is what
+happened here. The two sources need distinguishable names in the code, or
+one quietly shadows the other.
+
+**The gate.** [`badge-cases.json`](badge-cases.json) holds the wording as
+data, and `./build.sh conformance` runs it against the JavaScript and the
+Java reference. A port in another language must reproduce it case for case;
+the Roku port checks itself on the device at channel start, for the same
+reason its time base does. This exists because "update the badge" had
+previously meant "update one client".
 
 The badge is the visible half of something larger: a player driving SSAI must
 **emit events** at every boundary — break start and end, ad start and end,

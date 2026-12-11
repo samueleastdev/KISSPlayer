@@ -318,16 +318,37 @@ public final class KissControlsView extends View {
         }
     }
 
-    /** The ad badge, only while inside a break, and drawn even when the chrome
-     *  is down. */
+    /**
+     * What the AD SDK says is on screen, for a client-side title.
+     *
+     * THERE ARE TWO SOURCES AND THEY MUST NOT SHADOW EACH OTHER. A
+     * server-stitched title derives the badge from the break list on the
+     * content timeline, below; a client-side one has NO breaks there - the
+     * mint returns the asset clear - so only the SDK knows. While this is
+     * set it wins. contracts/demo-layout.
+     */
+    private AdBadge.State sdkAd;
+
+    public void setSdkAd(AdBadge.State s) { sdkAd = s; postInvalidateOnAnimation(); }
+
+    /** The ad badge, only while an advert is on screen, and drawn even when
+     *  the chrome is down. */
     private void drawBadge(Canvas c, float left, float d, float span) {
-        int ad = TimeBase.adAt(position, breaks);
-        if (ad < 0) return;
-        List<TimeBase.Break> sorted = new ArrayList<>(breaks);
-        java.util.Collections.sort(sorted, (a, b) -> Double.compare(a.at, b.at));
-        TimeBase.Break b = sorted.get(ad);
-        int leftS = (int) Math.ceil(b.at + b.dur - position);
-        String label = "Ad  " + (ad + 1) + " of " + sorted.size() + "  " + leftS + "s left";
+        String label;
+        if (sdkAd != null) {
+            label = AdBadge.label(sdkAd);
+        } else {
+            int ad = TimeBase.adAt(position, breaks);
+            if (ad < 0) return;
+            List<TimeBase.Break> sorted = new ArrayList<>(breaks);
+            java.util.Collections.sort(sorted, (a, b) -> Double.compare(a.at, b.at));
+            TimeBase.Break b = sorted.get(ad);
+            label = AdBadge.label(new AdBadge.State(
+                    b.kind, b.at + b.dur - position,
+                    // A stitched break is one ad as far as this client can
+                    // tell, so there is no pod counter to show.
+                    1, 1, ad + 1, sorted.size(), b.skippable));
+        }
         Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
         badge.setColor(0xCC000000);
         float tw = text.measureText(label);

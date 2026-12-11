@@ -105,6 +105,23 @@
     };
     var emit = opts.onEvent || function () {};
 
+  /* Where a pod sits in the programme, from its scheduled offset rather than
+     from its index - the SDKs disagree about whether a pod index is 0-based,
+     and the offset is unambiguous. 0 is a preroll, a negative offset is a
+     postroll ("the end" is not a number), and anything else is a midroll
+     whose break number is its place in the cue point list. */
+  function placeOf(pod, cues) {
+    var offset = pod.getTimeOffset ? pod.getTimeOffset() : -2;
+    var kind = offset === 0 ? 'preroll' : (offset < 0 ? 'postroll' : 'midroll');
+    var breakIndex = 0, i;
+    for (i = 0; i < cues.length; i++) {
+      if (cues[i] === offset) { breakIndex = i + 1; break; }
+    }
+    if (!breakIndex && kind === 'postroll') breakIndex = cues.length;
+    if (!breakIndex && pod.getPodIndex) breakIndex = pod.getPodIndex() + 1;
+    return { kind: kind, breakIndex: breakIndex };
+  }
+
     /* Logged because the SDK CANNOT be initialised in a hidden container -
        display:none means zero dimensions and whatever it measures here is
        what it keeps (googleads/videojs-ima#724). One line that settles it,
@@ -147,16 +164,30 @@
           var ad = ev.getAd();
           if (!ad) return;
           var pod = ad.getAdPodInfo();
-          log('ads: ad ' + pod.getAdPosition() + ' of ' + pod.getTotalAds() +
+          var where = placeOf(pod, cues);
+          log('ads: break ' + where.breakIndex + ', ad ' + pod.getAdPosition() +
+              ' of ' + pod.getTotalAds() +
               ', ' + Math.round(ad.getDuration()) + 's' +
               (ad.isSkippable && ad.isSkippable() ? ', skippable' : ''));
           emit({
             type: 'adStarted',
             index: pod.getAdPosition(),
             count: pod.getTotalAds(),
+            /* WHICH BREAK, which is a different number from the two above.
+               contracts/client-side-ads. */
+            breakIndex: where.breakIndex,
+            breakCount: cues.length,
+            kind: where.kind,
             duration: ad.getDuration(),
             skippable: !!(ad.isSkippable && ad.isSkippable())
           });
+        });
+        /* The countdown. Without this the badge would show the ad's full
+           duration for the whole ad, which is a clock that does not move. */
+        manager.addEventListener(ima.AdEvent.Type.AD_PROGRESS, function (ev) {
+          var d = ev.getAdData ? ev.getAdData() : null;
+          if (!d) return;
+          emit({ type: 'adProgress', remaining: Math.max(0, d.duration - d.currentTime) });
         });
         manager.addEventListener(ima.AdEvent.Type.COMPLETE, function () {
           emit({ type: 'adEnded' });

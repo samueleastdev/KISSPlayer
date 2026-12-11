@@ -23,7 +23,28 @@ public final class TimeBase {
     public static final class Break {
         public final double at;
         public final double dur;
-        public Break(double at, double dur) { this.at = at; this.dur = dur; }
+        /**
+         * Presentation only. `kind` is the mint's own "preroll" / "midroll" /
+         * "postroll" and `skippable` its own flag; THE ARITHMETIC IN THIS
+         * FILE IGNORES BOTH, and the conformance cases in
+         * contracts/thumbnail-scrubbing never set them. They are carried
+         * here so the ad badge can use the contract's wording - "Ad 1:19 ·
+         * before · break 1 of 4" - rather than inferring a type from a
+         * position, which would be inventing data the mint already supplies.
+         * The Swift port carries them for the same reason; this one did not,
+         * so the Fire TV badge could not say "before" or "after" at all.
+         */
+        public final String kind;
+        public final boolean skippable;
+
+        public Break(double at, double dur) { this(at, dur, null, false); }
+
+        public Break(double at, double dur, String kind, boolean skippable) {
+            this.at = at;
+            this.dur = dur;
+            this.kind = kind;
+            this.skippable = skippable;
+        }
     }
 
     /**

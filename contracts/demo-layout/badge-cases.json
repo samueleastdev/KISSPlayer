@@ -1,0 +1,56 @@
+{
+  "note": "The ad badge's wording, as data. contracts/demo-layout defines the segments; this pins them so four clients cannot drift. Every field of `state` is what a client already knows at the moment it draws: `kind` is preroll/midroll/postroll or null when the stream does not say, `remaining` is seconds left in THIS AD, `podIndex`/`podCount` are the ad's position within its pod, and `breakIndex`/`breakCount` are which break of the programme. 0 or null means not known. ./build.sh conformance runs these against src/web/adbadge.js and the Java port; the Roku port checks itself on the device.",
+  "schema": "kiss-badge/1",
+  "cases": [
+    {
+      "name": "SSAI preroll, the OTNet demo title at 0s",
+      "state": { "kind": "preroll", "remaining": 79, "podIndex": 1, "podCount": 1, "breakIndex": 1, "breakCount": 4, "skippable": false },
+      "expect": "Ad 1:19 · before · break 1 of 4"
+    },
+    {
+      "name": "SSAI midroll, part way through",
+      "state": { "kind": "midroll", "remaining": 53, "podIndex": 1, "podCount": 1, "breakIndex": 2, "breakCount": 4, "skippable": false },
+      "expect": "Ad 0:53 · break 2 of 4"
+    },
+    {
+      "name": "SSAI postroll",
+      "state": { "kind": "postroll", "remaining": 9, "podIndex": 1, "podCount": 1, "breakIndex": 4, "breakCount": 4, "skippable": false },
+      "expect": "Ad 0:09 · after · break 4 of 4"
+    },
+    {
+      "name": "CSAI pod: both counters, and they are different numbers",
+      "state": { "kind": "midroll", "remaining": 12, "podIndex": 2, "podCount": 3, "breakIndex": 2, "breakCount": 3, "skippable": true },
+      "expect": "Ad 0:12 · 2 of 3 in break 2 of 3 · skippable"
+    },
+    {
+      "name": "CSAI preroll, one ad in the pod",
+      "state": { "kind": "preroll", "remaining": 10, "podIndex": 1, "podCount": 1, "breakIndex": 1, "breakCount": 3, "skippable": false },
+      "expect": "Ad 0:10 · before · break 1 of 3"
+    },
+    {
+      "name": "The break total is not known, so it is not invented",
+      "state": { "kind": "midroll", "remaining": 30, "podIndex": 1, "podCount": 1, "breakIndex": 2, "breakCount": 0, "skippable": false },
+      "expect": "Ad 0:30 · break 2"
+    },
+    {
+      "name": "Nothing known but the clock, which is still worth saying",
+      "state": { "kind": null, "remaining": 6, "podIndex": 0, "podCount": 0, "breakIndex": 0, "breakCount": 0, "skippable": false },
+      "expect": "Ad 0:06"
+    },
+    {
+      "name": "Rounded UP, so the badge never reads 0:00 over a playing ad",
+      "state": { "kind": "midroll", "remaining": 0.2, "podIndex": 1, "podCount": 1, "breakIndex": 1, "breakCount": 2, "skippable": false },
+      "expect": "Ad 0:01 · break 1 of 2"
+    },
+    {
+      "name": "Negative remaining is clamped, not printed",
+      "state": { "kind": "midroll", "remaining": -3, "podIndex": 1, "podCount": 1, "breakIndex": 1, "breakCount": 2, "skippable": false },
+      "expect": "Ad 0:00 · break 1 of 2"
+    },
+    {
+      "name": "Past an hour the clock grows a field, which an ad never will",
+      "state": { "kind": null, "remaining": 3725, "podIndex": 0, "podCount": 0, "breakIndex": 0, "breakCount": 0, "skippable": false },
+      "expect": "Ad 1:02:05"
+    }
+  ]
+}

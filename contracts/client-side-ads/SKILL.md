@@ -104,10 +104,19 @@ Verified against Google's own platform list, 2026-12-08:
 
 | Stack | Client-side IMA | Route |
 |---|---|---|
-| `avplayer` (iOS, tvOS) | **yes** | `GoogleAds-IMA-tvOS-SDK`, `GoogleAds-IMA-iOS-SDK` |
+| `avplayer` (iOS, tvOS) | **tvOS only, today** | `GoogleAds-IMA-tvOS-SDK` is wired; the iOS target links **no** IMA package, so a client-side title plays there with no ads at all and says so |
 | `exoplayer` (Android, Fire TV) | **yes** | media3 `exoplayer_ima` — `ImaAdsLoader` into `AdsMediaSource` |
 | `mse` (browsers, TVs) | yes, HTML5 | a **remote script** from `imasdk.googleapis.com` |
 | `roku` | **no** | IMA ships **DAI only** for Roku, which is SSAI. Client-side ads on Roku are the **Roku Advertising Framework** |
+
+**One client, two answers.** `avplayer` covers iOS and tvOS and only the
+tvOS target links the SDK (`platforms/apple/project.yml`), so the same
+capability row is true on an Apple TV and false on an iPhone. Measured on
+System82 (iPhone 15 Pro Max), 2026-12-11: the client-side item logged
+`built without the IMA SDK, so this plays without ads` and played the clean
+asset. The honest behaviour is already there - it says so rather than
+pretending - but a reader of the table below should know that
+`GoogleAds-IMA-iOS-SDK` is a package nobody has added yet.
 
 **Measured, not just listed.** `avplayer` on an Apple TV 4K, `mse` in Chrome
 and `exoplayer` on a Galaxy A15 (Android 16) have each played the preroll and

@@ -184,6 +184,18 @@
         renderConf(tests, true);
         $('run-conf').disabled = false;
         status('Conformance finished.');
+      },
+      /* The capacity result is a DEVICE FACT, true until the firmware
+         changes, and it used to be printed and forgotten. Folded into the
+         stored profile here so the next programme on this set starts below
+         the cliff instead of walking off it. contracts/device-profile. */
+      function (observation) {
+        var plat = w.KissDeviceStore.platform(state.caps);
+        var p = w.KissProfile.learn(w.KissDeviceStore.load(), observation, plat);
+        w.KissDeviceStore.save(p);
+        report('device: learned ' + observation.kind + ' at ' +
+               Math.round(observation.bytes / 1024) + ' KiB; profile now has ' +
+               p.observations + ' observation(s)');
       }
     );
   };

@@ -1063,6 +1063,7 @@
            Explicit options still win, because the probe sets them
            deliberately to reproduce a specific buffer state. */
         var segSeconds = 0;        /* filled in once a period's segments exist */
+        var streamBitrate = 0;     /* of the rendition actually being played */
         var isLive = !!mpd.live;
 
         function targets() {
@@ -1072,8 +1073,13 @@
             live: isLive,
             /* An explicit option still wins, for the probe. Otherwise the
                cap comes from what this device has already done to us. */
+            /* The learned ceiling is in BYTES, so it only becomes a number
+               of seconds once this stream's bitrate is known - a cap measured
+               against a 200kbps fixture is worth two seconds on a 6Mbps
+               programme. contracts/device-profile. */
             deviceAheadCap: opts.deviceAheadCap ||
-              w.KissProfile.facts(profile, platform).deviceAheadCap || 0
+              w.KissProfile.facts(profile, platform,
+                                  { bitrateBps: streamBitrate }).deviceAheadCap || 0
           });
         }
         function aheadTarget() {
@@ -1419,7 +1425,7 @@
             /* Soft evidence: this set held this much without complaining.
                contracts/device-profile will not turn it into a cap, and will
                not let it argue with a failure. */
-            observe({ kind: 'held', seconds: bufferedSeconds() });
+            observe({ kind: 'held', seconds: bufferedSeconds(), bitrateBps: streamBitrate });
             pi++;
             nextPeriod();
           }
@@ -1443,9 +1449,13 @@
                    instead of walking off it again. */
                 if (/quota/i.test(ae)) {
                   var died = bufferedSeconds();
-                  log('device: QuotaExceeded at ' + died.toFixed(1) + 's buffered; ' +
-                      'recorded against this device');
-                  observe({ kind: 'quota', seconds: died });
+                  log('device: QuotaExceeded at ' + died.toFixed(1) + 's buffered' +
+                      (streamBitrate ? ' @ ' + Math.round(streamBitrate / 1000) + 'kbps' : '') +
+                      '; recorded against this device');
+                  /* Seconds AND the bitrate they were measured at, so this
+                     becomes a byte ceiling that still means something on a
+                     different programme. */
+                  observe({ kind: 'quota', seconds: died, bitrateBps: streamBitrate });
                 }
                 endPeriod(); return;
               }
@@ -1485,6 +1495,12 @@
                  the one that races playback first. */
               if (ctx[n].segs[0] && ctx[n].segs[0].dur > segSeconds) {
                 segSeconds = ctx[n].segs[0].dur;
+              }
+              /* Summed across tracks: the buffer holds all of them, so the
+                 ceiling is reached by their combined weight rather than by
+                 video alone. */
+              if (ctx[n].rep && ctx[n].rep.bandwidth > 0) {
+                streamBitrate += ctx[n].rep.bandwidth;
               }
             }
 

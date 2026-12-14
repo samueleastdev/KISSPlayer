@@ -1326,7 +1326,7 @@ let failed = 0;
 for (const c of doc.cases) {
   let p = c.profile;
   for (const o of c.observations) p = impl.learn(p, o, plat);
-  const got = impl.facts(p, plat);
+  const got = impl.facts(p, plat, c.context || {});
   const bad = Object.keys(c.facts).filter(k => got[k] !== c.facts[k]);
   if (bad.length) {
     failed++;
@@ -1380,6 +1380,27 @@ function sweep() {
       if (ab.deviceAheadCap >= smallest) {
         bad.push(`cap ${ab.deviceAheadCap} is not below the observed failure at ${smallest}s`);
       }
+
+      // 6. BYTES MUST RE-SCALE AND SECONDS MUST NOT. The same failure, read
+      //    against a stream twice the bitrate, must yield half the seconds -
+      //    that is the entire reason the ceiling is stored in bytes. A
+      //    seconds-only observation has nothing to re-scale and must say so
+      //    rather than pretending.
+      const byteProfile = impl.learn(null, { kind: 'quota', seconds: a, bitrateBps: 200000 }, plat);
+      const lo = impl.facts(byteProfile, plat, { bitrateBps: 1000000 }).deviceAheadCap;
+      const hi = impl.facts(byteProfile, plat, { bitrateBps: 2000000 }).deviceAheadCap;
+      if (Math.abs(lo / 2 - hi) > 1e-6) {
+        bad.push(`doubling the bitrate did not halve the cap (${lo} -> ${hi}, failure at ${a}s)`);
+      }
+      const secProfile = impl.learn(null, { kind: 'quota', seconds: a }, plat);
+      const s1 = impl.facts(secProfile, plat, { bitrateBps: 1000000 });
+      const s2 = impl.facts(secProfile, plat, { bitrateBps: 8000000 });
+      if (s1.deviceAheadCap !== s2.deviceAheadCap) {
+        bad.push(`a seconds-only cap changed with bitrate (${s1.deviceAheadCap} vs ${s2.deviceAheadCap})`);
+      }
+      if (s1.confidence !== 'measured-seconds') {
+        bad.push(`a seconds-only cap reported confidence '${s1.confidence}', hiding that it is bitrate-bound`);
+      }
     }
   }
   return bad;
@@ -1391,7 +1412,8 @@ if (problems.length) {
   for (const p of problems.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
   if (problems.length > 6) console.log(`       ${D}and ${problems.length - 6} more${N}`);
 } else {
-  console.log(`  ${G}ok${N}   invariants hold across 49 observation pairs: purity, monotonicity both ways, commutativity, and the cap always below the cliff`);
+  console.log(`  ${G}ok${N}   invariants hold across 49 observation pairs: purity, monotonicity both ways,`);
+  console.log(`       ${D}commutativity, the cap always below the cliff, and bytes re-scaling with bitrate while seconds do not${N}`);
 }
 
 console.log();
@@ -1399,7 +1421,7 @@ if (failed) {
   console.log(`${R}${failed} device-profile failure(s).${N}`);
   process.exit(1);
 }
-console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 5 invariants.${N}`);
+console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 6 invariants.${N}`);
 NODE
 }
 

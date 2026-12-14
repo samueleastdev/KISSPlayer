@@ -1,104 +1,304 @@
 {
-  "note": "What a device has taught us, folded one observation at a time. Each case starts from `profile` (null for a device never seen), applies `observations` in order, and expects `facts`. Pure: no storage, no clock. The asymmetry between a failure and a success is the whole contract and most cases exist to pin it down. contracts/device-profile/SKILL.md is the prose.",
-  "schema": "kiss-device-profile/1",
-  "platform": { "name": "webOS", "version": "4.0", "model": "LG" },
+  "note": "What a device has taught us, folded one observation at a time. Each case starts from `profile` (null for a device never seen), applies `observations` in order, and expects `facts` computed in `context`. Pure: no storage, no clock. TWO THINGS ARE THE CONTRACT: the asymmetry between a failure and a success, and that a buffer ceiling is BYTES rather than seconds - a seconds figure measured at one bitrate is meaningless at another, and the harness measures at 200kbps while programmes run at thirty times that. contracts/device-profile/SKILL.md is the prose.",
+  "schema": "kiss-device-profile/2",
+  "platform": {
+    "name": "webOS",
+    "version": "4.0",
+    "model": "LG"
+  },
   "cases": [
     {
       "name": "a device nobody has tested has no cap",
       "why": "Unknown is not unlimited. contracts/buffer treats 0 as 'not measured' and applies its own preference, which is the right default for a set nobody has run.",
       "profile": null,
       "observations": [],
-      "facts": { "deviceAheadCap": 0, "confidence": "none" }
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "none"
+      }
     },
     {
       "name": "holding 40s without complaint is not a cap",
       "why": "'It did not break this time' is the weakest claim in streaming. Inventing a cap from a success is exactly the overconfidence the learning amendment warns about.",
       "profile": null,
-      "observations": [ { "kind": "held", "seconds": 40 } ],
-      "facts": { "deviceAheadCap": 0, "confidence": "held" }
+      "observations": [
+        {
+          "kind": "held",
+          "seconds": 40
+        }
+      ],
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "held"
+      }
     },
     {
       "name": "a quota failure is the real cap, and we sit well below it",
       "why": "The depth at which append threw is the depth at which the set was ALREADY in trouble, and bitrate varies through a programme so the same second count is more bytes later.",
       "profile": null,
-      "observations": [ { "kind": "quota", "seconds": 35 } ],
-      "facts": { "deviceAheadCap": 21, "confidence": "measured" }
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 35
+        }
+      ],
+      "facts": {
+        "deviceAheadCap": 21,
+        "confidence": "measured-seconds"
+      }
     },
     {
       "name": "a later success cannot raise a measured cap",
       "why": "That it once managed more proves nothing about now - the earlier run may have been a quieter scene at a lower bitrate. A stale success must not argue with a fresh failure.",
       "profile": null,
       "observations": [
-        { "kind": "quota", "seconds": 35 },
-        { "kind": "held", "seconds": 60 }
+        {
+          "kind": "quota",
+          "seconds": 35
+        },
+        {
+          "kind": "held",
+          "seconds": 60
+        }
       ],
-      "facts": { "deviceAheadCap": 21, "confidence": "measured" }
+      "facts": {
+        "deviceAheadCap": 21,
+        "confidence": "measured-seconds"
+      }
     },
     {
       "name": "failures only ever lower",
       "why": "Taking the smallest failure ever seen is the only safe fold. A set that died at 20s once will die at 20s again on the wrong scene.",
       "profile": null,
       "observations": [
-        { "kind": "quota", "seconds": 35 },
-        { "kind": "quota", "seconds": 20 }
+        {
+          "kind": "quota",
+          "seconds": 35
+        },
+        {
+          "kind": "quota",
+          "seconds": 20
+        }
       ],
-      "facts": { "deviceAheadCap": 12, "confidence": "measured" }
+      "facts": {
+        "deviceAheadCap": 12,
+        "confidence": "measured-seconds"
+      }
     },
     {
       "name": "the order of two failures does not matter",
       "why": "The fold must be commutative or two devices with the same history disagree depending on which run happened first.",
       "profile": null,
       "observations": [
-        { "kind": "quota", "seconds": 20 },
-        { "kind": "quota", "seconds": 35 }
+        {
+          "kind": "quota",
+          "seconds": 20
+        },
+        {
+          "kind": "quota",
+          "seconds": 35
+        }
       ],
-      "facts": { "deviceAheadCap": 12, "confidence": "measured" }
+      "facts": {
+        "deviceAheadCap": 12,
+        "confidence": "measured-seconds"
+      }
     },
     {
       "name": "a failure below a believed success invalidates the belief",
       "why": "Keeping a 40s success beside a 30s failure lets the stale number argue with the fresh one. The failure is the one that matters.",
       "profile": null,
       "observations": [
-        { "kind": "held", "seconds": 40 },
-        { "kind": "quota", "seconds": 30 }
+        {
+          "kind": "held",
+          "seconds": 40
+        },
+        {
+          "kind": "quota",
+          "seconds": 30
+        }
       ],
-      "facts": { "deviceAheadCap": 18, "confidence": "measured" }
+      "facts": {
+        "deviceAheadCap": 18,
+        "confidence": "measured-seconds"
+      }
     },
     {
       "name": "first frame is kept as the best seen",
       "why": "A startup figure worth storing is the one the device can do, not the one a cold cache produced.",
       "profile": null,
       "observations": [
-        { "kind": "firstFrame", "ms": 420 },
-        { "kind": "firstFrame", "ms": 155 },
-        { "kind": "firstFrame", "ms": 900 }
+        {
+          "kind": "firstFrame",
+          "ms": 420
+        },
+        {
+          "kind": "firstFrame",
+          "ms": 155
+        },
+        {
+          "kind": "firstFrame",
+          "ms": 900
+        }
       ],
-      "facts": { "deviceAheadCap": 0, "confidence": "none", "firstFrameMs": 155 }
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "none",
+        "firstFrameMs": 155
+      }
     },
     {
       "name": "a profile from another device is not evidence about this one",
       "why": "Merging two devices' caps produces a number that describes neither. Replaced, not merged.",
-      "profile": { "schema": "kiss-profile/1", "key": "Tizen/5.0/Samsung", "quotaSeconds": 10, "heldSeconds": 0, "firstFrameMs": 0, "observations": 3 },
-      "observations": [ { "kind": "held", "seconds": 25 } ],
-      "facts": { "deviceAheadCap": 0, "confidence": "held" }
+      "profile": {
+        "schema": "kiss-profile/1",
+        "key": "Tizen/5.0/Samsung",
+        "quotaSeconds": 10,
+        "heldSeconds": 0,
+        "firstFrameMs": 0,
+        "observations": 3
+      },
+      "observations": [
+        {
+          "kind": "held",
+          "seconds": 25
+        }
+      ],
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "held"
+      }
     },
     {
       "name": "a profile written by an older schema is discarded",
       "why": "Fields change meaning between versions, and a number read under the wrong meaning is worse than no number.",
-      "profile": { "schema": "kiss-profile/0", "key": "webOS/4.0/LG", "quotaSeconds": 99, "heldSeconds": 0, "firstFrameMs": 0, "observations": 9 },
+      "profile": {
+        "schema": "kiss-profile/0",
+        "key": "webOS/4.0/LG",
+        "quotaSeconds": 99,
+        "heldSeconds": 0,
+        "firstFrameMs": 0,
+        "observations": 9
+      },
       "observations": [],
-      "facts": { "deviceAheadCap": 0, "confidence": "none" }
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "none"
+      }
     },
     {
       "name": "zero and negative observations are ignored",
       "why": "A measurement of zero seconds is a failed measurement, not a device that can hold nothing. Treating it as evidence would cap every set at zero on the first bad run.",
       "profile": null,
       "observations": [
-        { "kind": "quota", "seconds": 0 },
-        { "kind": "quota", "seconds": -5 },
-        { "kind": "held", "seconds": 0 }
+        {
+          "kind": "quota",
+          "seconds": 0
+        },
+        {
+          "kind": "quota",
+          "seconds": -5
+        },
+        {
+          "kind": "held",
+          "seconds": 0
+        }
       ],
-      "facts": { "deviceAheadCap": 0, "confidence": "none" }
+      "facts": {
+        "deviceAheadCap": 0,
+        "confidence": "none"
+      }
+    },
+    {
+      "name": "a byte ceiling measured at 200kbps is tiny at 6Mbps",
+      "why": "THE CASE THIS WHOLE REDESIGN EXISTS FOR. The conformance panel measures against a 200kbps fixture. Sixty seconds there is about 1.5MB, which is roughly two seconds of a 6Mbps programme. Carrying the 60 forward as seconds would be thirty times wrong in the direction that breaks televisions.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 60,
+          "bitrateBps": 200000
+        }
+      ],
+      "context": {
+        "bitrateBps": 6000000
+      },
+      "facts": {
+        "deviceAheadCap": 1.2,
+        "confidence": "measured"
+      }
+    },
+    {
+      "name": "the same ceiling on the stream it was measured against",
+      "why": "The conversion must be an identity when the bitrates match, or the byte form would quietly change an answer that was already right.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 60,
+          "bitrateBps": 200000
+        }
+      ],
+      "context": {
+        "bitrateBps": 200000
+      },
+      "facts": {
+        "deviceAheadCap": 36,
+        "confidence": "measured"
+      }
+    },
+    {
+      "name": "exact bytes beat a bitrate estimate",
+      "why": "The capacity test knows the byte length of every segment it appended, so it can report what it actually buffered instead of a figure derived from a nominal bitrate.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "bytes": 1500000
+        }
+      ],
+      "context": {
+        "bitrateBps": 6000000
+      },
+      "facts": {
+        "deviceAheadCap": 1.2,
+        "confidence": "measured"
+      }
+    },
+    {
+      "name": "a byte ceiling with no bitrate to apply it to",
+      "why": "Without knowing how fat the seconds are, a byte ceiling cannot become a number of them. Falling back to a seconds figure is honest; inventing a bitrate would not be.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 60,
+          "bitrateBps": 200000
+        }
+      ],
+      "context": {},
+      "facts": {
+        "deviceAheadCap": 36,
+        "confidence": "measured-seconds"
+      }
+    },
+    {
+      "name": "seconds with no bitrate are never silently upgraded",
+      "why": "An observation that arrived without a byte count must not be dressed up as one. 'measured-seconds' says the number is bound to the stream it came from, and a caller that cannot tell the two apart will eventually trust a 200kbps figure on a 6Mbps stream.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 30
+        }
+      ],
+      "context": {
+        "bitrateBps": 6000000
+      },
+      "facts": {
+        "deviceAheadCap": 18,
+        "confidence": "measured-seconds"
+      }
     }
   ]
 }

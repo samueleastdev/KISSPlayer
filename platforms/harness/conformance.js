@@ -112,7 +112,10 @@
 
   /* ----------------------------------------------------------------- */
 
-  function run(onProgress, onDone) {
+  /* onObservation is optional: a host that wants the capacity result
+     remembered passes one, and contracts/device-profile folds it. A host that
+     does not still gets the panel exactly as before. */
+  function run(onProgress, onDone, onObservation) {
     var tests = [];
     function record(name, pass, detail, answers) {
       tests.push({ name: name, pass: pass, detail: detail, answers: answers || null });
@@ -283,11 +286,32 @@
 
     function finishCapacity(h, appends, seconds, why) {
       var quota = /Quota/i.test(why);
+
+      /* THE BYTES, WHICH ARE THE PART THAT TRANSFERS.
+       *
+       * This test runs against a 200kbps fixture, so the SECONDS it reports
+       * are only true of a 200kbps stream - about thirty times optimistic
+       * against a real 6Mbps programme. The byte count is exact here,
+       * because every append was the same fixture segment, and a byte
+       * ceiling survives a change of bitrate where a seconds one does not.
+       * contracts/device-profile. */
+      var bytes = seg ? appends * seg.byteLength : 0;
+
       record('buffer capacity (video, 200kbps 320x180)', true,
-             seconds + 's held across ' + appends + ' appends — stopped because: ' + why,
+             seconds + 's held across ' + appends + ' appends' +
+             (bytes ? ' (' + Math.round(bytes / 1024) + ' KiB)' : '') +
+             ' — stopped because: ' + why,
              quota
-               ? 'QuotaExceededError at ' + seconds + 's. This is the real cap: set buffer.targetSeconds well below it, and it is the number the lowMemoryTv preset should be built from.'
-               : 'No quota error before the test ceiling, so the device holds at least ' + seconds + 's at this bitrate. Re-run against a higher bitrate to find the real cap.');
+               ? 'QuotaExceededError at ' + Math.round(bytes / 1024) + ' KiB. That BYTE figure is the real cap and it is what gets remembered: the ' + seconds + 's is only true of this 200kbps fixture and would be roughly thirty times optimistic on a 6Mbps programme.'
+               : 'No quota error before the test ceiling, so the device holds at least ' + Math.round(bytes / 1024) + ' KiB. Re-run against a higher bitrate to find the real cap.');
+
+      /* Published rather than printed. This number used to exist only as a
+         sentence for a human to read and act on, and nobody ever did.
+         contracts/device-profile is where it goes now. */
+      if (typeof onObservation === 'function' && bytes > 0) {
+        onObservation({ kind: quota ? 'quota' : 'held', bytes: bytes, seconds: seconds });
+      }
+
       h.dispose();
       onDone(tests);
     }

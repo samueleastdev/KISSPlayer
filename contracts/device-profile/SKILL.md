@@ -36,6 +36,37 @@ closes** — and it is why risk 1 in the proposal ("devices misreport
 answered by a learned profile than by a hand-maintained quirks table that
 goes stale between releases.
 
+## A ceiling is BYTES, and this is the correction that matters most
+
+The panel's own note said to re-run at a higher bitrate to find the real cap.
+It was right, and the reason is worse than it sounds.
+
+**A television's buffer limit is a memory limit.** The capacity test runs
+against a 200kbps fixture, so sixty seconds there is about 1.5MB — roughly
+**two seconds** of a 6Mbps programme. Carrying that `60` forward as a
+seconds-cap would not be slightly optimistic, it would be **thirty times wrong
+in the direction that breaks televisions**.
+
+Measured on desktop Chrome, 2026-12-14, the capacity test held **13.87 MB**.
+Read as a failure, that same byte figure is:
+
+| Stream | Cap |
+|---|---|
+| 200kbps (what it was measured on) | **332.9s** |
+| 6Mbps (a real programme) | **11.1s** |
+
+So the ceiling is stored in bytes, and
+[`facts()`](../../src/web/profile.js) takes the bitrate of the stream about to
+play. Seconds survive only as a fallback for evidence that arrived without a
+byte count, and they report `confidence: 'measured-seconds'` rather than
+`'measured'` — because a caller that cannot tell the two apart will eventually
+trust a 200kbps figure on a 6Mbps stream, which is the exact mistake this
+paragraph exists to prevent.
+
+The player reports its own quota failures with the bitrate they happened at,
+summed across tracks: the buffer holds all of them, so the ceiling is reached
+by their combined weight rather than by video alone.
+
 ## Pure, like every other policy here
 
 [`src/web/profile.js`](../../src/web/profile.js) is a fold: a profile and one
@@ -117,8 +148,8 @@ real run shows whether anything does.
 
 | Check | Enforces | Command |
 |---|---|---|
-| 11 fixtures | the asymmetry, keying, schema rejection | `./build.sh profile` |
-| 5 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff | same |
+| 16 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection | `./build.sh profile` |
+| 6 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not** | same |
 | That a client stores or uses one | **nothing yet** | — |
 
 Commutativity matters more than it looks: two sets with the same history must
@@ -127,11 +158,13 @@ caps depending on the order somebody tested it in.
 
 ## What is NOT done
 
-- **Nothing feeds the conformance panel's measurement in.** The player learns
-  from a quota failure it hits during playback; the panel's deliberate
-  binary-search for the cliff is a better measurement and is still only
-  printed. Wiring that is the obvious next step and would make the first
-  playback on a new set already-informed.
+- **The capacity test does not push hard enough to fail a desktop.** Wired in
+  as of 2026-12-14 — it publishes an observation and the harness folds it — but
+  measured on Chrome it reached the test ceiling at 13.87 MB without a quota
+  error, so it reported `held` and invented no cap. Correct behaviour, and
+  also a measurement that taught us nothing about Chrome. On a constrained set
+  it is exactly the number that matters; on a desktop the test needs a higher
+  bitrate or a higher ceiling to find anything.
 - **`avplayer`, `exoplayer` and `roku` have no profile.** Their frameworks own
   buffering, so the facts worth learning there are different ones - and
   nobody has asked which.

@@ -1,0 +1,78 @@
+{
+  "note": "Buffer targets, as fixtures. Evidence in, two numbers out, nothing remembered between calls - the pure-function rule from the 2026-12-14 architecture amendment, which is what makes a learning player testable. The inputs are deliberately free of DASH, HLS and MSE: segment duration is a number here, not a SegmentTemplate. contracts/buffer/SKILL.md is the prose.",
+  "schema": "kiss-buffer/1",
+  "cases": [
+    {
+      "name": "startup targets the floor and nothing more",
+      "why": "Before playback begins, every buffered second is a second the viewer spends looking at nothing. Two segments is what it takes to not race playback; more is zap time spent on nobody's behalf.",
+      "state": { "started": false, "segmentSeconds": 4 },
+      "expect": { "ahead": 8, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "steady state is deep",
+      "why": "Once it is running, depth is what keeps it running through a CDN hiccup. Startup and steady state are different problems and one number does both badly.",
+      "state": { "started": true, "segmentSeconds": 4 },
+      "expect": { "ahead": 30, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "short segments lower the startup floor",
+      "why": "The floor is two segments, not a constant. A 2s-segment stream starts in 4s of buffer where a 6s-segment stream needs 12s, and pretending otherwise delays one or races the other.",
+      "state": { "started": false, "segmentSeconds": 2 },
+      "expect": { "ahead": 4, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "a device cap beats the preference",
+      "why": "A cap is a fact about the hardware. A set that evicts the data it is about to play stalls with a full buffer, which is the hardest stall to diagnose.",
+      "state": { "started": true, "segmentSeconds": 4, "deviceAheadCap": 10 },
+      "expect": { "ahead": 10, "behind": 0, "atRisk": false }
+    },
+    {
+      "name": "behind yields to ahead when the cap is tight",
+      "why": "They compete for one buffer. The programme that is coming matters more than the seconds already watched.",
+      "state": { "started": true, "segmentSeconds": 2, "deviceAheadCap": 36 },
+      "expect": { "ahead": 30, "behind": 6, "atRisk": false }
+    },
+    {
+      "name": "a cap below two segments is flagged, not silently obeyed",
+      "why": "Returning a number smaller than the floor would look fine and be unplayable. The caller gets the honest floor AND a flag saying this device cannot hold it.",
+      "state": { "started": true, "segmentSeconds": 6, "deviceAheadCap": 8 },
+      "expect": { "ahead": 12, "behind": 0, "atRisk": true }
+    },
+    {
+      "name": "live cannot target past the edge",
+      "why": "There is nothing past the edge to fetch. A target that can never be met leaves the stream permanently behind, so it wins every tie forever and starves the others.",
+      "state": { "started": true, "segmentSeconds": 2, "live": true, "edgeAheadSeconds": 6, "dvrSeconds": 60 },
+      "expect": { "ahead": 6, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "a short DVR window limits what is kept behind",
+      "why": "Holding more than the window is holding data the server has already forgotten, and on a short window it is most of the buffer.",
+      "state": { "started": true, "segmentSeconds": 2, "live": true, "dvrSeconds": 20 },
+      "expect": { "ahead": 30, "behind": 10, "atRisk": false }
+    },
+    {
+      "name": "live at the edge with a tight window",
+      "why": "Both live limits at once. The edge caps ahead, the window caps behind, and neither is allowed to quietly override the other.",
+      "state": { "started": true, "segmentSeconds": 2, "live": true, "edgeAheadSeconds": 8, "dvrSeconds": 12 },
+      "expect": { "ahead": 8, "behind": 6, "atRisk": false }
+    },
+    {
+      "name": "unknown segment duration assumes two seconds",
+      "why": "Absent is not zero. A floor computed from a missing number must not be a floor of nothing.",
+      "state": { "started": false },
+      "expect": { "ahead": 4, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "an unknown device cap is not an unlimited one",
+      "why": "Absent means nobody has measured this set, which is the normal state. The steady preference applies; it is not treated as permission to buffer without limit.",
+      "state": { "started": true, "segmentSeconds": 4, "deviceAheadCap": 0 },
+      "expect": { "ahead": 30, "behind": 15, "atRisk": false }
+    },
+    {
+      "name": "startup on a capped device still gets its floor",
+      "why": "Startup already targets the floor, so a cap above the floor changes nothing. The cases that differ are the ones worth having.",
+      "state": { "started": false, "segmentSeconds": 4, "deviceAheadCap": 20 },
+      "expect": { "ahead": 8, "behind": 12, "atRisk": false }
+    }
+  ]
+}

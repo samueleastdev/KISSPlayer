@@ -73,6 +73,7 @@ Utilities:
   api-shape     Check every client's embedder-facing API against
                 contracts/player-api.
   scheduler     Check the one scheduler loop against contracts/scheduler.
+  buffer        Check buffer targets against contracts/buffer.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1217,6 +1218,92 @@ setTimeout(() => {
 NODE
 }
 
+check_buffer() {
+    echo -e "${GREEN}Buffer targets${NC}"
+    echo -e "${DIM}contracts/buffer: how deep to hold ahead of the playhead and${NC}"
+    echo -e "${DIM}how much to keep behind it. Evidence in, two numbers out.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/buffer/cases.json" \
+    IMPL="$BASE_DIR/src/web/buffer.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0;
+
+for (const c of doc.cases) {
+  const got = impl.targets(c.state);
+  const bad = ['ahead', 'behind', 'atRisk'].filter(k => got[k] !== c.expect[k]);
+  if (bad.length) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    for (const k of bad) console.log(`       ${D}${k}: expected ${c.expect[k]}, got ${got[k]}${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ahead ${got.ahead}s, behind ${got.behind}s${N}`);
+  }
+}
+
+// Properties no single fixture states, checked across the whole input space
+// that matters. These are the invariants other code is allowed to rely on.
+function sweep() {
+  const problems = [];
+  for (const seg of [0.5, 1, 2, 4, 6, 10]) {
+    for (const cap of [0, 4, 8, 12, 20, 30, 60, 120]) {
+      for (const started of [false, true]) {
+        for (const live of [false, true]) {
+          const t = impl.targets({
+            started, segmentSeconds: seg, deviceAheadCap: cap,
+            live, dvrSeconds: live ? 30 : 0
+          });
+          // 1. Never below two segments. That is the floor and it is the
+          //    difference between buffering and racing playback.
+          if (t.ahead < 2 * seg - 1e-9) {
+            problems.push(`ahead ${t.ahead} below the ${2 * seg}s floor (seg ${seg}, cap ${cap})`);
+          }
+          // 2. atRisk must be set exactly when the cap cannot hold the floor.
+          //    A flag that is sometimes right is worse than no flag.
+          const shouldRisk = cap > 0 && cap < 2 * seg;
+          if (t.atRisk !== shouldRisk) {
+            problems.push(`atRisk ${t.atRisk} but cap ${cap} vs floor ${2 * seg} (seg ${seg})`);
+          }
+          // 3. Never negative, ever. A negative behind would evict ahead of
+          //    the playhead, which removes what is about to be played.
+          if (t.behind < 0) problems.push(`behind ${t.behind} is negative`);
+          // 4. Within a known cap, ahead plus behind must fit - unless the
+          //    floor already does not, which case 2 has already flagged.
+          if (cap > 0 && !t.atRisk && t.ahead + t.behind > cap + 1e-9) {
+            problems.push(`ahead ${t.ahead} + behind ${t.behind} exceeds cap ${cap} (seg ${seg})`);
+          }
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+const problems = sweep();
+if (problems.length) {
+  failed += problems.length;
+  for (const p of problems.slice(0, 8)) console.log(`  ${R}FAIL${N} property: ${p}`);
+  if (problems.length > 8) console.log(`       ${D}and ${problems.length - 8} more${N}`);
+} else {
+  console.log(`  ${G}ok${N}   properties hold across 192 combinations of segment, cap, state and liveness`);
+}
+
+console.log();
+if (failed) {
+  console.log(`${R}${failed} buffer failure(s).${N}`);
+  process.exit(1);
+}
+console.log(`${G}Buffer targets hold: ${doc.cases.length} case(s) and 4 invariants.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2009,6 +2096,7 @@ case "$TARGET" in
     parity)         check_parity ;;
     api-shape)      check_api_shape ;;
     scheduler)      check_scheduler ;;
+    buffer)         check_buffer ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

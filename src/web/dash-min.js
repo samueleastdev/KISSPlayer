@@ -1036,8 +1036,34 @@
          * updateend, in 2ms. On a device where that failed this would need to
          * verify rather than trust -- which is the open question in
          * compatibility.md §5 and exactly why the probe asks it. */
-        var ahead = typeof opts.aheadSeconds === 'number' ? opts.aheadSeconds : 0;
-        var behind = typeof opts.behindSeconds === 'number' ? opts.behindSeconds : 0;
+        /* DERIVED, not passed in. These used to default to 0, which meant
+           "no throttle and no eviction" - fine for a probe appending twelve
+           segments, and the memory failure on a television for anything
+           longer. contracts/buffer decides the depth from evidence the player
+           already has: how long this stream's segments are, whether playback
+           has started, whether it is live. contracts/player-api is the reason
+           it is not an argument - an application cannot know the right value
+           and should not be asked to guess one.
+           
+           Explicit options still win, because the probe sets them
+           deliberately to reproduce a specific buffer state. */
+        var segSeconds = 0;        /* filled in once a period's segments exist */
+        var isLive = !!mpd.live;
+
+        function targets() {
+          return w.KissBuffer.targets({
+            started: playbackStarted(),
+            segmentSeconds: segSeconds,
+            live: isLive,
+            deviceAheadCap: opts.deviceAheadCap || 0
+          });
+        }
+        function aheadTarget() {
+          return typeof opts.aheadSeconds === 'number' ? opts.aheadSeconds : targets().ahead;
+        }
+        function behindTarget() {
+          return typeof opts.behindSeconds === 'number' ? opts.behindSeconds : targets().behind;
+        }
         var budget = opts.budgetSeconds || 0;
 
         function bufferedSeconds() {
@@ -1137,6 +1163,7 @@
 
         function room(next) {
           if (cancelled) return;
+          var ahead = aheadTarget();
           if (!ahead || !playbackStarted() || bufferedAhead() <= ahead) { next(); return; }
           setTimeout(function () { room(next); }, 500);
         }
@@ -1146,7 +1173,7 @@
            other grow defeats the point, and audio is the one nobody notices
            until the set runs out of memory. */
         function evictOne(track, next) {
-          var target = video.currentTime - behind, start = null;
+          var target = video.currentTime - behindTarget(), start = null;
           try { if (track.sb.buffered.length) start = track.sb.buffered.start(0); } catch (e) {}
           if (start === null || target - start < 15) { next(); return; }
 
@@ -1165,7 +1192,7 @@
 
         function evict(next) {
           if (cancelled) return;
-          if (!behind) { next(); return; }
+          if (!behindTarget()) { next(); return; }
           var k = 0;
           (function step() {
             if (cancelled) return;
@@ -1176,7 +1203,8 @@
 
         if (mode === 'real') {
           log('timeline: real, whole periods at their true offsets' +
-              (ahead ? ', keeping ' + ahead + 's ahead and dropping past ' + behind + 's' : '') +
+              (aheadTarget() ? ', keeping ' + aheadTarget() + 's ahead and dropping past ' +
+                 behindTarget() + 's' : '') +
               (budget ? ', stopping after ' + budget + 's' : '') + '.');
         } else {
           log('timeline: compacted back-to-back so playback crosses each ' +
@@ -1395,7 +1423,15 @@
             /* Index 0 of each track was appended by firstSegments(), which is
                where timestampOffset gets decided and is deliberately not the
                scheduler's business. */
-            for (n = 0; n < ctx.length; n++) ctx[n].next = 1;
+            for (n = 0; n < ctx.length; n++) {
+              ctx[n].next = 1;
+              /* The LONGEST segment across the tracks sets the floor: the
+                 floor is "two segments" and the track with the long ones is
+                 the one that races playback first. */
+              if (ctx[n].segs[0] && ctx[n].segs[0].dur > segSeconds) {
+                segSeconds = ctx[n].segs[0].dur;
+              }
+            }
 
             /* The target every stream is measured against. With a budget this
                is the probe's own ceiling; without one it is effectively

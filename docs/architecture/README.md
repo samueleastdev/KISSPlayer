@@ -498,6 +498,105 @@ lifecycle robustness — not playback quality on a device where Shaka already
 works. Benchmarks will say which of those claims survive
 ([testing.md](testing.md)); none are asserted until they do.
 
+
+#### Amendment, 2026-12-14: what the player is allowed to learn — a proposal
+
+**Nothing in this amendment is built.** `abr/controller.ts`,
+`abr/estimator.ts`, `platform/capabilities.ts` and `platform/quirks.ts` are
+entries in the component map above and nothing else; `src/web/` is still a
+deliberately sequential loader with no scheduler and no ABR. This records the
+shape a learning player should have *before* four stacks invent four answers,
+which is the only cheap moment to decide it.
+
+The motivating case is live channel switching, where every millisecond is a
+manifest fetch, an init segment, a decoder negotiation and three upshifts the
+viewer watches.
+
+##### Three tiers, by how fast the evidence changes
+
+| Tier | Lifetime | Examples |
+|---|---|---|
+| **Device facts** | once per firmware | the real decode ceiling, where `isTypeSupported` lied, whether `changeType` works, time-to-first-frame floor, the buffer level at which this set starts evicting |
+| **Manifest facts** | per stream, free at parse | segment duration, ladder shape, init segment size, chunked CMAF or not, DVR window, segment availability ahead of the edge |
+| **Network history** | continuous, decaying | a throughput *distribution* per network rather than one estimate, and a **startup prior** so the second session does not begin as blind as the first |
+
+Conflating these is the failure. They have different lifetimes, different
+storage, and different consequences when wrong: a bad device fact is wrong
+forever, a bad network estimate is wrong for eight seconds.
+
+**The device-fact corpus already exists.** `platforms/reports/` is a
+committed, dated, schema-validated record of what each real device does -
+built for the compatibility matrix, but it is a training set. Risk 1 below
+("devices misreport `isTypeSupported`") is precisely the kind of fact that
+should be *learned and persisted* rather than maintained by hand in a quirks
+table that goes stale between releases.
+
+##### The policy is a pure function. This is not negotiable
+
+```
+decide(deviceProfile, manifestFacts, networkHistory, bufferState) -> rendition
+```
+
+Evidence is persisted and messy; the decision taken from it is deterministic
+and has no memory of its own. Three reasons, all of them this repository's
+rather than general principle:
+
+1. **Four stacks hand port every decision.** A policy that lives inside each
+   implementation diverges silently - the failure
+   [`contracts/`](../../contracts/README.md) exists to prevent.
+2. **No performance claim without a committed benchmark report.** A player
+   whose behaviour depends on unrecorded history cannot be benchmarked; two
+   runs are not the same experiment.
+3. **Decision 1.** Manifest facts reach `abr/` as a neutral struct. The moment
+   the policy knows what a Period is, protocol knowledge has escaped the
+   parser.
+
+And it buys the test for free, in a shape already used here:
+[`contracts/thumbnail-scrubbing/cases.json`](../../contracts/thumbnail-scrubbing/cases.json)
+gates arithmetic with fixtures. **Given this evidence, every client must
+choose this rendition** is the same gate, and it turns "the player learns"
+from an assertion into something `./build.sh` can fail on.
+
+##### Channel switching: preload the invariants, never the live media
+
+A preloaded live segment is stale before the viewer presses the button. What
+does not go stale is the manifest *shape*, the init segment, the decoder
+configuration, and the rendition this device sustained on this network last
+time. Cache those per channel and a switch skips two round trips and a
+decoder negotiation.
+
+- **Start at the learned rendition, not the ladder floor.** Most zap-time
+  misery is three upshifts in the first eight seconds, every one of them a
+  decision the device had already made correctly yesterday.
+- **Prefetch one neighbour, not N.** Viewers zap sequentially, but a 2016
+  Tizen set will not hold several warm pipelines. The number is one until a
+  device report says otherwise.
+- **Prefetch is strictly lower priority and strictly cancellable.** Otherwise
+  zap time is bought with rebuffering on the channel they are actually
+  watching, which is a worse trade in both directions. This is safe only
+  because of Decision 2 - cancellation is structural - and attempting it
+  before the scheduler exists would be the clearest way to prove that
+  decision right the hard way.
+
+##### Sequencing, and what is most valuable
+
+Scheduler, then ABR controller, then the persisted device profile, then
+preload. Learning is last because every tier above it is where the decisions
+actually live, and because whether a learned policy helped is unanswerable
+without the benchmark harness to compare against.
+
+**The highest-value intelligence here is probably not ABR at all.** It is not
+making the same mistake twice on the same television: a persisted device
+profile, learned once, deterministic, cheap to test. ABR is where the
+attention goes and the quirks table is where the field failures are.
+
+**Not claimed:** that any of this is faster than Shaka, or than a fixed
+policy. A learned startup rendition can be worse than a conservative constant
+on a network whose history is unrepresentative - the second viewer on a shared
+connection at 8pm is not the first viewer at 3am. Until
+[testing.md](testing.md) has numbers, this is a design, and an adaptive design
+is exactly the kind that reads as obviously correct and measures as neutral.
+
 ---
 
 ## 9. Known limitations and technical risks
@@ -515,6 +614,7 @@ Ordered by how likely they are to hurt.
 | 7 | **CEA-608/708 requires SEI NAL parsing** inside media segments | Couples text extraction to codec bitstream details | Optional module; only module permitted to parse elementary streams; absence degrades to "no captions", never an error |
 | 8 | **Benchmark harness could become a maintenance burden** larger than the player | Effort sink | Four fixed scenarios, pinned competitor versions, run on release not on commit |
 | 9 | **ES5 legacy build needs `Promise`** and the player is promise-shaped throughout | Polyfill weight on the most constrained devices | Single small `Promise` polyfill in the legacy bundle only; measured against the budget. No `async/await` downlevel helpers in hot paths |
+| 10 | **A learned policy is non-deterministic unless the evidence is separated from the decision** (§8 amendment, 2026-12-14) | Unreproducible bugs, unbenchmarkable claims, four stacks drifting | Policy is a pure function over persisted evidence; fixture-gated the way `cases.json` gates the time-base arithmetic. Evidence may be messy; the decision may not |
 
 **Explicitly out of scope for v1**, so the roadmap does not pretend otherwise:
 software video decoding; a UI layer or skin; MSS (Smooth Streaming); RTMP or

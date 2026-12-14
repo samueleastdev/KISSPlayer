@@ -74,6 +74,7 @@ Utilities:
                 contracts/player-api.
   scheduler     Check the one scheduler loop against contracts/scheduler.
   buffer        Check buffer targets against contracts/buffer.
+  profile       Check the device profile against contracts/device-profile.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1304,6 +1305,104 @@ console.log(`${G}Buffer targets hold: ${doc.cases.length} case(s) and 4 invarian
 NODE
 }
 
+check_profile() {
+    echo -e "${GREEN}Device profile${NC}"
+    echo -e "${DIM}contracts/device-profile: what this set has already taught us,${NC}"
+    echo -e "${DIM}and the asymmetry between a failure and a success.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/device-profile/cases.json" \
+    IMPL="$BASE_DIR/src/web/profile.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+const plat = doc.platform;
+let failed = 0;
+
+for (const c of doc.cases) {
+  let p = c.profile;
+  for (const o of c.observations) p = impl.learn(p, o, plat);
+  const got = impl.facts(p, plat);
+  const bad = Object.keys(c.facts).filter(k => got[k] !== c.facts[k]);
+  if (bad.length) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    for (const k of bad) console.log(`       ${D}${k}: expected ${c.facts[k]}, got ${got[k]}${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> cap ${got.deviceAheadCap}s (${got.confidence})${N}`);
+  }
+}
+
+// The invariants. These are what the whole module is for, and a table of
+// cases can only ever sample them.
+function sweep() {
+  const bad = [];
+  const depths = [1, 5, 12, 20, 35, 60, 120];
+
+  for (const a of depths) {
+    for (const b of depths) {
+      // 1. PURITY. learn() must not mutate what it is given; a caller holding
+      //    a stored profile must be able to hand the same object twice.
+      const before = impl.learn(null, { kind: 'quota', seconds: a }, plat);
+      const snapshot = JSON.stringify(before);
+      impl.learn(before, { kind: 'quota', seconds: b }, plat);
+      if (JSON.stringify(before) !== snapshot) bad.push(`learn mutated its input (${a}, ${b})`);
+
+      // 2. A FAILURE NEVER RAISES THE CAP.
+      const p1 = impl.learn(null, { kind: 'quota', seconds: a }, plat);
+      const p2 = impl.learn(p1, { kind: 'quota', seconds: b }, plat);
+      if (impl.facts(p2, plat).deviceAheadCap > impl.facts(p1, plat).deviceAheadCap + 1e-9) {
+        bad.push(`quota ${b} raised the cap above quota ${a}`);
+      }
+
+      // 3. A SUCCESS NEVER LOWERS IT, AND NEVER RAISES A MEASURED ONE.
+      const p3 = impl.learn(p1, { kind: 'held', seconds: b }, plat);
+      const f1 = impl.facts(p1, plat).deviceAheadCap;
+      const f3 = impl.facts(p3, plat).deviceAheadCap;
+      if (Math.abs(f3 - f1) > 1e-9) bad.push(`held ${b} moved a measured cap (${f1} -> ${f3})`);
+
+      // 4. COMMUTATIVE over failures: two devices with the same history must
+      //    agree however the runs were ordered.
+      const ab = impl.facts(impl.learn(impl.learn(null, { kind: 'quota', seconds: a }, plat), { kind: 'quota', seconds: b }, plat), plat);
+      const ba = impl.facts(impl.learn(impl.learn(null, { kind: 'quota', seconds: b }, plat), { kind: 'quota', seconds: a }, plat), plat);
+      if (ab.deviceAheadCap !== ba.deviceAheadCap) {
+        bad.push(`order changed the cap: ${a} then ${b} = ${ab.deviceAheadCap}, reversed = ${ba.deviceAheadCap}`);
+      }
+
+      // 5. The cap must always sit BELOW the depth that actually failed.
+      //    Sitting at the cliff is the same as falling off it.
+      const smallest = Math.min(a, b);
+      if (ab.deviceAheadCap >= smallest) {
+        bad.push(`cap ${ab.deviceAheadCap} is not below the observed failure at ${smallest}s`);
+      }
+    }
+  }
+  return bad;
+}
+
+const problems = sweep();
+if (problems.length) {
+  failed += problems.length;
+  for (const p of problems.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
+  if (problems.length > 6) console.log(`       ${D}and ${problems.length - 6} more${N}`);
+} else {
+  console.log(`  ${G}ok${N}   invariants hold across 49 observation pairs: purity, monotonicity both ways, commutativity, and the cap always below the cliff`);
+}
+
+console.log();
+if (failed) {
+  console.log(`${R}${failed} device-profile failure(s).${N}`);
+  process.exit(1);
+}
+console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 5 invariants.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2097,6 +2196,7 @@ case "$TARGET" in
     api-shape)      check_api_shape ;;
     scheduler)      check_scheduler ;;
     buffer)         check_buffer ;;
+    profile)        check_profile ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

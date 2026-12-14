@@ -661,6 +661,20 @@
        than half-finished in silence. */
     var session = new w.KissScheduler.Session();
 
+    /* What this set has already taught us, and where new lessons go.
+     *
+     * The player does not read or write storage - localStorage here, a
+     * registry section on Roku, UserDefaults on Apple - so the host holds the
+     * profile and hands it back. contracts/player-api permits that: where a
+     * device keeps files is the one thing a player genuinely cannot derive.
+     * contracts/device-profile is what it means. */
+    var profile = opts.profile || null;
+    var platform = opts.platform || {};
+    function observe(o) {
+      profile = w.KissProfile.learn(profile, o, platform);
+      if (opts.onProfile) { try { opts.onProfile(profile); } catch (e) {} }
+    }
+
     var stat = {
       url: url.split('?')[0], periods: 0, periodIndex: 0, segments: 0, bytes: 0,
       emsg: [], adMarkers: [], firstFrameMs: null, errors: [], notes: []
@@ -824,6 +838,7 @@
         if (started || cancelled) return;
         started = true;
         stat.firstFrameMs = Date.now() - t0;
+        observe({ kind: 'firstFrame', ms: stat.firstFrameMs });
         log('first frame ready at ' + stat.firstFrameMs + 'ms, readyState=' + video.readyState);
         onStat(stat);
         /* autoplay:false loads and stops on the first frame.
@@ -1055,7 +1070,10 @@
             started: playbackStarted(),
             segmentSeconds: segSeconds,
             live: isLive,
-            deviceAheadCap: opts.deviceAheadCap || 0
+            /* An explicit option still wins, for the probe. Otherwise the
+               cap comes from what this device has already done to us. */
+            deviceAheadCap: opts.deviceAheadCap ||
+              w.KissProfile.facts(profile, platform).deviceAheadCap || 0
           });
         }
         function aheadTarget() {
@@ -1164,7 +1182,27 @@
         function room(next) {
           if (cancelled) return;
           var ahead = aheadTarget();
-          if (!ahead || !playbackStarted() || bufferedAhead() <= ahead) { next(); return; }
+
+          /* THE STARTUP BURST USED TO BE UNTHROTTLED, because this read
+             `!playbackStarted() || ...` and let everything through until the
+             first frame. On a desktop that quietly downloaded 84 seconds of
+             media before playback began - measured 2026-12-14 with a learned
+             cap of 15s, which is to say the cap was computed, correct, and
+             ignored during the one window where a television is most likely
+             to run out of memory.
+             
+             contracts/buffer already answers this: before playback starts the
+             target is the floor, two segments, because every buffered second
+             before the first frame is a second the viewer spends looking at
+             nothing. Honouring it costs nothing and is the whole reason the
+             startup target exists.
+             
+             If playback never starts - autoplay refused, a paused element -
+             the buffer settles at the floor and stays there. That is correct
+             rather than a deadlock: nobody wants four minutes buffered for a
+             video that is not playing. A caller who needs otherwise sets
+             aheadSeconds explicitly, which is what the probe does. */
+          if (!ahead || bufferedAhead() <= ahead) { next(); return; }
           setTimeout(function () { room(next); }, 500);
         }
 
@@ -1378,6 +1416,10 @@
               if (vsb.buffered.length) timelineBase = vsb.buffered.end(vsb.buffered.length - 1);
             } catch (e) {}
             stat.appendedSeconds = +timelineBase.toFixed(2);
+            /* Soft evidence: this set held this much without complaining.
+               contracts/device-profile will not turn it into a cap, and will
+               not let it argue with a failure. */
+            observe({ kind: 'held', seconds: bufferedSeconds() });
             pi++;
             nextPeriod();
           }
@@ -1393,7 +1435,20 @@
             }
             appendOne(c.track.sb, data, function (ae) {
               if (cancelled) return;
-              if (ae) { log('WARN append ' + c.track.kind + ' seg ' + seg.number + ': ' + ae); endPeriod(); return; }
+              if (ae) {
+                log('WARN append ' + c.track.kind + ' seg ' + seg.number + ': ' + ae);
+                /* THE NUMBER THIS WHOLE MODULE EXISTS FOR. The set refused
+                   more data at this depth; record it against this device and
+                   firmware so the next programme starts below the cliff
+                   instead of walking off it again. */
+                if (/quota/i.test(ae)) {
+                  var died = bufferedSeconds();
+                  log('device: QuotaExceeded at ' + died.toFixed(1) + 's buffered; ' +
+                      'recorded against this device');
+                  observe({ kind: 'quota', seconds: died });
+                }
+                endPeriod(); return;
+              }
               if (c.track.kind === 'video') stat.segments++;
               onStat(stat);
               next();

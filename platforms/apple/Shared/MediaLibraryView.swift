@@ -51,14 +51,18 @@ struct MediaLibraryView: View {
         // it out. fullScreenCover is available on tvOS; there was never a
         // platform reason for the guard.
         .fullScreenCover(isPresented: $model.presentPlayer) {
-            KissPlayerView(player: model.kiss,
-                           title: model.currentTitle,
-                           onDone: {
-                               // Closing the player stops it. Leaving it
-                               // running means audio from behind a list with
-                               // nothing on screen to pause it.
-                               model.dismissPlayer()
-                           })
+            ZStack(alignment: .topLeading) {
+                KissPlayerView(player: model.kiss,
+                               title: model.currentTitle,
+                               onDone: {
+                                   // Closing the player stops it. Leaving it
+                                   // running means audio from behind a list with
+                                   // nothing on screen to pause it.
+                                   model.dismissPlayer()
+                               })
+                AdStatusPill(status: model.adStatus,
+                             cuePoints: model.kiss.cuePoints)
+            }
         }
     }
 }
@@ -103,3 +107,57 @@ struct DemoItemRow: View {
 /// A server-stitched stream genuinely IS a sequence of blocks, so the bar
 /// says so. Gaps are cut from each block's right edge rather than added
 /// between them, which keeps every block's offset true to the timeline.
+
+/// Whether client-side ads are in this build, ON SCREEN.
+///
+/// `adStatus` was computed and published for a week and rendered nowhere, so
+/// the one fact that mattered - whether the ad SDK is compiled into this
+/// binary at all - was only ever visible by attaching a console to the
+/// device. An iPhone build that linked no IMA package played a client-side
+/// title silently and looked identical to an ad server returning nothing:
+/// three rebuilds were spent on that. contracts/client-side-ads.
+///
+/// The player is told what the ad state IS; this says whether anything is
+/// listening. It is diagnostics over the player rather than part of it, which
+/// is why it lives in the app: CLAUDE.md puts playback decisions in
+/// src/<stack> and measurement here.
+struct AdStatusPill: View {
+    let status: String
+    let cuePoints: [Double]
+
+    /// Armed is the only good state. Anything else is a build that cannot
+    /// play an ad however healthy the stream looks, so it is drawn as a
+    /// failure rather than as information.
+    private var armed: Bool { status.contains("armed") }
+
+    var body: some View {
+        if status.isEmpty {
+            EmptyView()
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: armed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                Text(label)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Capsule().fill((armed ? Color.green : Color.red).opacity(0.85))
+            )
+            .padding(.leading, 20)
+            // Clear of the title line the player draws at the top.
+            .padding(.top, 56)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// Cue points are the proof the tag actually resolved, so they are shown
+    /// as soon as there are any: "armed" only means the SDK was asked.
+    private var label: String {
+        guard armed else { return status }
+        if cuePoints.isEmpty { return "ads armed — waiting for the tag" }
+        let marks = cuePoints.map { $0 < 0 ? "end" : "\(Int($0))s" }
+        return "ads armed — \(cuePoints.count) break(s): " + marks.joined(separator: ", ")
+    }
+}

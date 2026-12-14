@@ -52,6 +52,23 @@
       "note": "The SAME PAIR as the SSAI item above, and the contrast is the whole point. The mint returns this asset with ZERO ad breaks - it is 'Test Vod No Ads' - so the content timeline is untouched, the playhead IS source time, and the right conversion for its BIF and chapters is the IDENTITY. The SSAI item's playhead is stitched time and needs converting. Same player, same screen, opposite rules: contracts/client-side-ads. The ad tag is Google's own sample, which needs no account; the correlator is left empty and the client makes a fresh one per request."
     },
     {
+      "id": "csai-pod",
+      "title": "KISSPlayer CSAI Pod Demo",
+      "subtitle": "Client-side ads again, but the midroll is a pod. Two counters, not one.",
+      "source": "csai",
+      "requiresLocalConfig": "otnet.apiKey",
+      "contentId": "6b18160cf3da29e45393d7b5",
+      "adTag": "https://pubads.g.doubleclick.net/gampad/ads?sz=640x480&iu=/124319096/external/ad_rule_samples&ciu_szs=300x250&ad_rule=1&impl=s&gdfp_req=1&env=vp&output=vmap&unviewed_position_start=1&cust_params=deployment%3Ddevsite%26sample_ar%3Dpremidpostpod&cmsid=496&vid=short_onecue&correlator=",
+      "showcases": [
+        "csai",
+        "vmap",
+        "ad-pods",
+        "cue-points",
+        "ad-events"
+      ],
+      "note": "THE SAME CONTENT AND THE SAME TAG as csai-demo bar one parameter - sample_ar is premidpostpod instead of premidpost - because the only thing under test here is the pod. Measured against Google's live response 2026-12-14: this returns FIVE vmap:AdBreak elements, not three, and three of them share the offset 00:00:15.000. That is how these samples express a pod, and it is not the shape contracts/client-side-ads assumed: the contract describes 'several ads in one break', while the tag delivers several breaks at one position. Which means the break counter is the one at risk, not the ad counter - KissAds.place(of:) finds a pod's break number by looking its offset up in adCuePoints, and three breaks at 15s cannot all be distinguished by an offset they share. Whether IMA dedupes them into one cue point is UNVERIFIED on every stack; nobody has watched this item play yet. premidpostlongpod is the same shape with five, for when this one is understood."
+    },
+    {
       "id": "dash-ads-xlink",
       "title": "Ad break resolved at load",
       "subtitle": "Content, ad, content. The middle period arrives as a remote xlink when the manifest loads.",

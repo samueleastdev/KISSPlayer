@@ -86,8 +86,18 @@ enum Beacon {
     /// reasonForWaitingToPlay, the item's error log) was reachable only by
     /// standing up a collector and rebuilding with KISS_BEACON pointed at it.
     /// Printing costs nothing and makes the device self-describing.
+    /// Seconds since the first log line, to 2dp.
+    ///
+    /// Ad bugs are ORDERING bugs: "content resumed" after "ad 1 of 1" is
+    /// either correct (the ad ended) or the whole bug (content playing under
+    /// the advert), and the only thing that separates them is how long
+    /// elapsed between the two lines. Without this the log says what happened
+    /// and never when. contracts/client-side-ads.
+    private static let started = Date()
+
     static func log(_ message: String) {
-        let line = platform + ": " + String(message.prefix(880))
+        let at = String(format: "%7.2f", Date().timeIntervalSince(started))
+        let line = platform + " " + at + "s: " + String(message.prefix(880))
         print(line)
         guard let base = url,
               var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return }

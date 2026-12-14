@@ -71,7 +71,17 @@ picture for a stitched stream and the wrong one here.
   percentages. The Google sample VMAP uses all three. A parser that assumes a
   clock value drops the preroll and the postroll.
 - **An ad pod is several ads in one break.** "Ad 1 of 3" within break 2 of 4;
-  both counters are needed and they are not the same number.
+  both counters are needed and they are not the same number. **But do not
+  assume the wire agrees.** Measured against Google's live sample tags
+  2026-12-14: `sample_ar=premidpostpod` returns **five** `vmap:AdBreak`
+  elements, **three of them sharing the offset `00:00:15.000`** — a pod
+  expressed as several breaks at one position, not several ads in one break.
+  `premidpostlongpod` is the same shape with five. So the counter at risk is
+  the **break** one, not the ad one: `KissAds.place(of:)` finds a pod's break
+  number by looking its offset up in `adCuePoints`, and three breaks at 15s
+  cannot be told apart by an offset they share. Whether a given SDK dedupes
+  them into one cue point is **unverified on every stack**. The `csai-pod`
+  demo item exists to find out.
 - **Content must be told when it ends.** IMA will not play a postroll unless
   the client signals content completion, so a postroll silently never fires —
   and nothing logs an error.
@@ -104,19 +114,81 @@ Verified against Google's own platform list, 2026-12-08:
 
 | Stack | Client-side IMA | Route |
 |---|---|---|
-| `avplayer` (iOS, tvOS) | **tvOS only, today** | `GoogleAds-IMA-tvOS-SDK` is wired; the iOS target links **no** IMA package, so a client-side title plays there with no ads at all and says so |
+| `avplayer` (iOS, tvOS) | yes, both targets | **Two packages, one module.** Google ships iOS and tvOS as separate repositories on separate trains (tvOS 4.x, iOS 3.x) and the tvOS package declares `platforms: [.tvOS]`, so it will not link into an iOS target. Both vend a module named `GoogleInteractiveMediaAds`, which is why `#if canImport` is the right guard for the shared sources and why each target links exactly one |
 | `exoplayer` (Android, Fire TV) | **yes** | media3 `exoplayer_ima` — `ImaAdsLoader` into `AdsMediaSource` |
 | `mse` (browsers, TVs) | yes, HTML5 | a **remote script** from `imasdk.googleapis.com` |
 | `roku` | **no** | IMA ships **DAI only** for Roku, which is SSAI. Client-side ads on Roku are the **Roku Advertising Framework** |
 
-**One client, two answers.** `avplayer` covers iOS and tvOS and only the
-tvOS target links the SDK (`platforms/apple/project.yml`), so the same
-capability row is true on an Apple TV and false on an iPhone. Measured on
-System82 (iPhone 15 Pro Max), 2026-12-11: the client-side item logged
-`built without the IMA SDK, so this plays without ads` and played the clean
-asset. The honest behaviour is already there - it says so rather than
-pretending - but a reader of the table below should know that
-`GoogleAds-IMA-iOS-SDK` is a package nobody has added yet.
+**One client, two targets, and only one of them had ads.**
+`avplayer` covers iOS and tvOS from one source tree, but the packages are
+per-target: `KissProbeTV` linked the tvOS SDK and `KissProbeiOS` linked
+nothing, so every `canImport(GoogleInteractiveMediaAds)` in `src/apple`
+compiled out on a phone. The iOS package
+(`swift-package-manager-google-interactive-media-ads-ios`) is now linked
+too - 2026-12-14, both targets build.
+
+**Measured on an iPhone, 2026-12-14.** System82, iPhone 15 Pro Max, the
+`csai-demo` item, unattended via `-kissPlay 2` so the run has no thumb in it:
+
+```
+ 1.07s  ads: 3 cue point(s): 0s, 15s, end
+ 1.16s  ads: content paused for an ad
+ 1.23s  ads: break 1, ad 1 of 1, 10s
+11.52s  ads: content resumed (ad still on screen: false)
+21.65s  at 10.0s / 119s playing
+26.67s  ads: content paused for an ad          <- the 15s cue, at content 15s
+26.75s  ads: break 2, ad 1 of 1, 10s
+36.95s  ads: content resumed (ad still on screen: false)
+53.51s  at 20.3s / 119s playing
+```
+
+Preroll and the 15s midroll both play, both pause content for the duration,
+and both resume it only after the ad ends - each resume lands one ad-length
+after its break started, with no ad on screen.
+
+**The postroll fires too**, same device, same day, a later run:
+
+```
+46.68s  at 117.1s / 119s waiting
+48.74s  ads: content complete, postroll may follow
+48.84s  ads: content paused for an ad
+49.13s  ads: break 3, ad 1 of 1, 10s
+59.36s  ads: content resumed (ad still on screen: false)
+59.36s  ads: all ads completed
+```
+
+**How the end of the content was reached matters, so it is recorded.** That
+run did not play through: the playhead went 20.3s -> 117.1s in 3.7s of wall
+time, which is a seek, not playback - somebody scrubbed to the end while the
+run was going. So what this measures is that
+`AVPlayerItemDidPlayToEndTime` fires after a seek to the end, that
+`contentComplete()` is called off it, and that IMA then plays the postroll.
+That is the rule this contract states - **content must be told when it
+ends** - and it holds on the path a viewer actually takes. What is NOT yet
+measured on this stack is a postroll after an unassisted play-through, and
+the two are not the same test: an end reached by seeking has no preceding
+buffering, no ABR switch, and no chance for the item to finish while the
+observer is elsewhere.
+
+Note what makes it a measurement rather than an anecdote: `-kissPlay <n>`
+launches straight into an item, so the whole sequence above is reproducible by
+one command. On a device `devicectl` needs `--` before it, or it reads
+`-kissPlay` as combined short flags and refuses the launch.
+
+**What that gap actually broke was not the ads.** A client-side title is
+loaded paused, because the rule below says the SDK owns the decision to start
+content. With no SDK linked, nothing owned it: the app set a status string
+saying it would play without ads, and then left the content paused at 0:00 on
+a black screen forever. Observed on an iPhone, 2026-12-14. The status line was
+honest and the behaviour was not, which is the dangerous shape - a capability
+that degrades to a *worse* failure than the one it announces.
+
+> **A build with no ad SDK must hand the start decision back to the player.**
+> `KissPlayer.enableAds(tag:)` is therefore deliberately NOT behind
+> `canImport`: it returns whether ads were armed, and its no-SDK branch plays
+> the content. Any client that loads paused for ads needs the same fallback,
+> and an app must not be the thing that decides - the same reason playback
+> decisions live in `src/<stack>`.
 
 **Measured, not just listed.** `avplayer` on an Apple TV 4K, `mse` in Chrome
 and `exoplayer` on a Galaxy A15 (Android 16) have each played the preroll and
@@ -224,7 +296,7 @@ Swap `sample_ar` for the case under test. The useful ones:
 | `sample_ar` | What it exercises |
 |---|---|
 | `premidpost` | one ad per break, the baseline |
-| `premidpostpod` | **pods** — several ads in one break |
+| `premidpostpod` | **pods** — 5 breaks, three of them at 15s (see the pod rule above) |
 | `premidpostlongpod` | a long pod, for the two counters |
 | `preonly` / `postonly` | the `start` and `end` offsets in isolation |
 | `premidpostoptimizedpod` | server-optimised pod durations |

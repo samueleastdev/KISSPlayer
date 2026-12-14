@@ -1,0 +1,66 @@
+{
+  "note": "The embedder-facing surface, per stack. contracts/player-api/SKILL.md is the prose; this is what ./build.sh api-shape checks. A client lists each rule under `conforms` or under `notYet` with a reason - the same discipline as parity.json, where unverified is not implemented and a silent gap is a failure. `requires` and `forbids` are the evidence for a conformance claim: tokens that must or must not appear in that client's surface file. They are deliberately coarse. This cannot prove an API is good; it can prove a client has not quietly grown back the parameter this contract removed, which is the regression that actually happens.",
+  "schema": "kiss-api/1",
+  "rules": {
+    "oneCall": "Loading a title is ONE call. No second call an application has to make afterwards, in the right order, for the title to play correctly",
+    "adsAsData": "How the ads were inserted is ONE argument, as data. Not a separate entry point per mode, and not several parameters the caller has to make agree",
+    "noDependentFlag": "No parameter whose only correct value is a function of another argument. `autoplay` was one: false for client-side insertion, true otherwise, silent when wrong",
+    "staticCapability": "Whether this build can play client-side ads is a fact readable before anything loads, not something discovered by the ads never arriving"
+  },
+  "clients": {
+    "avplayer": {
+      "language": "Swift",
+      "surface": "src/apple/KissPlayerKit/KissPlayer.swift",
+      "conforms": ["oneCall", "adsAsData", "noDependentFlag", "staticCapability"],
+      "requires": {
+        "adsAsData": ["public enum Ads", "ads: Ads = .none", "case clientSide(tag: String)", "case serverStitched(breaks:"],
+        "staticCapability": ["public static var adsSupported"]
+      },
+      "forbids": {
+        "oneCall": ["public func enableAds"],
+        "noDependentFlag": ["autoplay: Bool", "autoplay: autoplay"]
+      },
+      "notYet": {}
+    },
+    "exoplayer": {
+      "language": "Java (media3)",
+      "surface": "src/exoplayer/com/kissplayer/player/KissPlayer.java",
+      "conforms": ["oneCall"],
+      "requires": {
+        "oneCall": ["public void loadWithAds("]
+      },
+      "forbids": {},
+      "notYet": {
+        "adsAsData": "A SEPARATE ENTRY POINT per mode rather than one argument: loadWithAds(url, adTag, view) beside the plain load. It cannot express a wrong combination, which is the point of the rule, so this is a shape difference rather than a hazard - but an application written against two stacks still writes two different call sites for one decision. Port when the Ads type lands here.",
+        "noDependentFlag": "UNVERIFIED rather than claimed. media3's AdsMediaSource owns the start decision internally, so there may be no flag to get wrong on this stack at all - nobody has read the surface closely enough to say, and a claim nobody checked is the thing parity.json exists to refuse.",
+        "staticCapability": "Not exposed. The IMA extension is a compile-time dependency here too, so the same silent-adless build is possible and nothing would say so."
+      }
+    },
+    "mse": {
+      "language": "JavaScript (ES5)",
+      "surface": "src/web/dash-min.js",
+      "conforms": [],
+      "requires": {},
+      "forbids": {},
+      "notYet": {
+        "oneCall": "The application loads the content and then wires IMA itself. platforms/harness/player.js:playCsai is the evidence: it clears adBreaks and cuePoints, calls startDash, and arranges ads separately.",
+        "adsAsData": "There is no insertion-mode argument. startDash takes {url, drm, autoplay} and the mode lives in which branch of the app called it.",
+        "noDependentFlag": "`autoplay: false` is passed BY THE APPLICATION for client-side titles - exactly the dependent flag this contract removed from avplayer, still present here. src/web/dash-min.js honours opts.autoplay.",
+        "staticCapability": "No equivalent. The HTML5 IMA SDK is a remote script and client-side ads are a deliberate hold on this stack - see contracts/client-side-ads - so the honest fact to expose is 'not attempted', and nothing exposes it."
+      }
+    },
+    "roku": {
+      "language": "BrightScript",
+      "surface": "src/roku/KissPlayer.brs",
+      "conforms": [],
+      "requires": {},
+      "forbids": {},
+      "notYet": {
+        "oneCall": "UNREVIEWED. This client has no client-side ad path at all - Google ships IMA DAI only for Roku - so the ads argument has nothing to carry here. Whether its load surface otherwise meets the rule has not been read against this contract.",
+        "adsAsData": "Nothing to express: client-side insertion is impossible on this stack, not deferred. See contracts/client-side-ads.",
+        "noDependentFlag": "UNREVIEWED.",
+        "staticCapability": "Would always be false and is not exposed. Worth exposing anyway, so a host asks one question of every stack rather than special-casing this one."
+      }
+    }
+  }
+}

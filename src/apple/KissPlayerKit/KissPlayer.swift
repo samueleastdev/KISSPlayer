@@ -74,8 +74,47 @@ public final class KissPlayer: ObservableObject {
     @Published public var contentVisible = true
 
     /// Whether `load` should start playing by itself. False only for
-    /// client-side ads, where the SDK owns that decision.
+    /// client-side ads, where the SDK owns that decision. DERIVED from the
+    /// insertion mode, never passed in: contracts/player-api.
     private var shouldAutoplay = true
+
+    /// Held between `load` and the player being built, because arming ads
+    /// needs a live AVPlayer and the DRM path builds one asynchronously.
+    private var pendingAds: Ads = .none
+
+    /// How this title's ads were inserted. The ONE thing an application has
+    /// to know about ads, and the only ad argument `load` takes.
+    ///
+    /// Everything that follows - autoplay, whether the break list is
+    /// populated, which conversion a BIF lookup needs, when ads are
+    /// requested - is derived from this rather than asked for separately, so
+    /// a wrong combination cannot be written down. contracts/player-api.
+    public enum Ads {
+        /// No advertising. A plain title.
+        case none
+        /// Server-side insertion: the ads ARE periods in this manifest, and
+        /// the playhead is stitched time. contracts/client-side-ads.
+        case serverStitched(breaks: [TimeBase.Break])
+        /// Client-side insertion: the content is untouched, the playhead is
+        /// source time, and the player fetches the ads itself from this tag.
+        case clientSide(tag: String)
+    }
+
+    /// Whether this build can play client-side ads at all.
+    ///
+    /// A compile-time fact, readable before anything is loaded, so a host can
+    /// draw an honest UI instead of waiting for ads that are never coming. It
+    /// is `false` when the ad SDK is not linked, which is a real and silent
+    /// state: an iPhone played a client-side title with no ads, no error and
+    /// a log line indistinguishable from an ad server returning nothing.
+    /// contracts/player-api.
+    public static var adsSupported: Bool {
+        #if canImport(GoogleInteractiveMediaAds)
+        return true
+        #else
+        return false
+        #endif
+    }
 
     #if canImport(GoogleInteractiveMediaAds)
     private var endObserver: NSObjectProtocol?
@@ -111,11 +150,22 @@ public final class KissPlayer: ObservableObject {
     /// because IMA renders into a real UIView and SwiftUI has neither to
     /// give until the player is on screen.
     private var pendingAdTag: String?
+    #endif
 
     /// Arm client-side ads for the title now loading. The request itself
     /// happens when the view hands over a container.
-    public func enableAds(tag: String) {
-        guard let player else { return }
+    ///
+    /// Returns whether ads were actually armed, which is false in a build
+    /// with no ad SDK. DELIBERATELY NOT BEHIND THE GUARD: a client-side
+    /// title is loaded paused because the SDK owns the decision to start
+    /// content, so a build without one has to hand that decision back to the
+    /// player. It did not, and the consequence was not "no ads" but no
+    /// playback at all - the title sat at 0:00 on a black screen until
+    /// somebody pressed play. contracts/client-side-ads.
+    @discardableResult
+    private func enableAds(tag: String) -> Bool {
+        #if canImport(GoogleInteractiveMediaAds)
+        guard let player else { return false }
         let manager = KissAds()
         manager.attach(player: player)
         manager.onLog = { [weak self] line in self?.onLog?(line) }
@@ -124,9 +174,16 @@ public final class KissPlayer: ObservableObject {
             self?.pause()
         }
         manager.onResumeContent = { [weak self] in
-            self?.onLog?("ads: content resumed")
-            self?.contentVisible = true
-            self?.play()
+            guard let self else { return }
+            // WHETHER AN AD IS STILL ON SCREEN is the whole question here. A
+            // resume after the break is correct; a resume during one puts the
+            // programme underneath the advert that paid for the slot, which
+            // is audible long before it is visible because the content
+            // surface is hidden and its audio is not.
+            self.onLog?("ads: content resumed (ad still on screen: "
+                        + "\(self.isPlayingAd))")
+            self.contentVisible = true
+            self.play()
         }
         manager.onEvent = { [weak self] event in
             Task { @MainActor in
@@ -157,7 +214,11 @@ public final class KissPlayer: ObservableObject {
                                               self.isPlayingAd = false
                                               self.sdkAd = nil
                                               self.contentVisible = true
-                default:                      break
+                // NO `default`. Every KissAdEvent is handled above, so an
+                // event added later is a compile error here rather than a
+                // silent no-op - which is the only way a badge stops being
+                // drawn for a case nobody remembered. CLAUDE.md: dead code
+                // fails the build, and an unreachable default is dead code.
                 }
             }
         }
@@ -165,11 +226,18 @@ public final class KissPlayer: ObservableObject {
         pendingAdTag = tag
         // Dark until the SDK says content starts, or says it cannot.
         contentVisible = false
+        return true
+        #else
+        // No SDK, so nobody is coming to start the content. load(autoplay:)
+        // left it paused for an ad break that will never be requested.
+        onLog?("ads: no IMA SDK in this build, playing the content unadvertised")
+        contentVisible = true
+        play()
+        return false
+        #endif
     }
 
-    /// Called by the view once it has somewhere to render. Idempotent: the
-    /// tag is cleared so a re-appearing view does not request twice and get
-    /// two prerolls.
+    #if canImport(GoogleInteractiveMediaAds)
     /// The content reached its end.
     ///
     /// IMA WILL NOT PLAY A POSTROLL UNTIL IT IS TOLD THIS. Nothing errors if
@@ -181,6 +249,9 @@ public final class KissPlayer: ObservableObject {
         onLog?("ads: content complete, postroll may follow")
     }
 
+    /// Called by the view once it has somewhere to render. Idempotent: the
+    /// tag is cleared so a re-appearing view does not request twice and get
+    /// two prerolls.
     public func startPendingAds(container: UIView, viewController: UIViewController) {
         guard let tag = pendingAdTag, let ads else { return }
         pendingAdTag = nil
@@ -211,24 +282,43 @@ public final class KissPlayer: ObservableObject {
     // MARK: - Loading
 
     /// Load a stream. `drm` nil plays it clear. `thumbnails` is a BIF keyed
-    /// by source time; `breaks` is what converts the playhead into it.
-    /// `autoplay: false` loads the content and leaves it paused.
+    /// by source time. `ads` says how this title's ads were inserted, and is
+    /// the only thing the caller has to know about them.
     ///
-    /// Required for client-side ads and only for them. IMA decides when
-    /// content starts - after a preroll, or immediately when the tag has
-    /// none - and it tracks cue points against the content playhead it was
-    /// given. Starting content before the ads are even requested means the
-    /// preroll plays over content that is already running and the playhead
-    /// races past the first midroll, which is exactly what it did: measured
-    /// 2026-12-08, content resumed at 10s and the 15s cue point never fired.
+    /// THERE IS NO `autoplay` PARAMETER, deliberately. It had exactly one
+    /// caller and exactly one correct value there, and getting it wrong was
+    /// invisible: a client-side title that autoplays races past its first
+    /// midroll - measured 2026-12-08, content resumed at 10s and the 15s cue
+    /// point never fired, with nothing logged. A parameter whose only correct
+    /// value is a function of another parameter is the player asking the
+    /// application to do the player's thinking. contracts/player-api.
+    ///
+    /// Likewise the break list: `.clientSide` carries none, which is the
+    /// correctness argument rather than an omission. With no breaks the
+    /// shared conversion is the identity by construction, so this title's BIF
+    /// and chapters are right without anybody remembering a rule - and that
+    /// only holds while the PLAYER is what sets it empty.
     public func load(url: URL,
                      drm: DRM? = nil,
                      thumbnails bif: URL? = nil,
-                     breaks: [TimeBase.Break] = [],
-                     autoplay: Bool = true) {
+                     ads: Ads = .none) {
         stop()
-        shouldAutoplay = autoplay
-        adBreaks = breaks
+        switch ads {
+        case .none:
+            shouldAutoplay = true
+            adBreaks = []
+        case .serverStitched(let breaks):
+            shouldAutoplay = true
+            adBreaks = breaks
+        case .clientSide:
+            // The SDK starts content: after a preroll, or at once when the
+            // tag has none. It also tracks cue points against the content
+            // playhead it was handed, so content must not be running before
+            // the ads are even requested.
+            shouldAutoplay = false
+            adBreaks = []
+        }
+        pendingAds = ads
         if let bif { loadThumbnails(bif) }
         let asset = AVURLAsset(url: url)
         guard let drm else { attach(asset); return }
@@ -302,6 +392,15 @@ public final class KissPlayer: ObservableObject {
         deselectNativeSubtitles(item)
         loadChapters(item)
         if shouldAutoplay { p.play() }
+
+        // Ads are armed HERE rather than by a second call the application has
+        // to make in the right order after load(). `enableAds` needs a live
+        // AVPlayer, which is why it used to be the caller's job to sequence
+        // the two - an ordering an app could get wrong with no error.
+        // contracts/player-api: two calls that must happen in a particular
+        // sequence are one call.
+        if case .clientSide(let tag) = pendingAds { enableAds(tag: tag) }
+        pendingAds = .none
     }
 
     // MARK: - The audio session

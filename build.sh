@@ -70,6 +70,8 @@ Utilities:
   streams       Re-verify every URL in platforms/streams.json.
   validate-reports  Check committed reports against the probe contract.
   parity        Check every client against contracts/client-parity.
+  api-shape     Check every client's embedder-facing API against
+                contracts/player-api.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -610,6 +612,39 @@ build_apple() {
     app=$(find "$out/build/Build/Products" -name "$scheme.app" -maxdepth 3 2>/dev/null | head -1)
     [ -n "$app" ] || { echo -e "${RED}No .app produced.${NC}"; return 1; }
 
+    # Say whether client-side ads are actually IN this binary.
+    #
+    # NOT by looking for the framework. A bundle can embed
+    # GoogleInteractiveMediaAds.framework while the Swift that uses it was
+    # compiled as though it were absent, and that really happens: `#if
+    # canImport(X)` is resolved per source file at compile time, and ADDING A
+    # PACKAGE DOES NOT DIRTY THE FILES THAT TEST FOR IT. Xcode reuses their
+    # object files, so you get a binary that links the SDK and behaves as if
+    # it has none. Measured 2026-12-14; it cost an evening, because every
+    # other signal - project.yml, the .xcodeproj, otool, the embedded
+    # framework - said ads were present.
+    #
+    # So ask the compiled code which branch it took. The no-SDK path carries a
+    # string the IMA path does not, and its presence is proof the ad code was
+    # compiled OUT. contracts/client-side-ads.
+    local adless="no IMA SDK in this build"
+    if strings "$app"/*.dylib "$app/$scheme" 2>/dev/null | grep -q "$adless"; then
+        echo -e "${RED}  NO IMA in this build: client-side titles will play without ads.${NC}"
+        if [ -d "$app/Frameworks/GoogleInteractiveMediaAds.framework" ]; then
+            echo "  The SDK IS linked, so this is stale incremental compilation,"
+            echo "  not a missing package. Objects compiled before the package"
+            echo "  existed were reused. Clear them and build again:"
+            echo "    rm -rf $out/build/Build"
+        else
+            echo "  The target links no IMA package. Check the dependencies: block"
+            echo "  for $scheme in $out/project.yml, and build through this script"
+            echo "  so xcodegen regenerates the project - opening the .xcodeproj"
+            echo "  in Xcode and pressing Run does not."
+        fi
+    else
+        echo -e "${GREEN}  IMA compiled in: client-side ads are live in this build${NC}"
+    fi
+
     # Keep devicectl's own words. The guess below ("may be asleep") happens
     # to be right for the commonest failure, and being right by luck is not
     # the same as reporting: an install that fails for any other reason was
@@ -941,6 +976,96 @@ if missing:
     sys.exit(1)
 print(f'{G}Parity holds across {len(clients)} client(s), {len(caps)} capabilities.{N}')
 PYP
+}
+
+check_api_shape() {
+    echo -e "${GREEN}Player API shape${NC}"
+    echo -e "${DIM}contracts/player-api/SKILL.md: the app says WHAT it is playing,${NC}"
+    echo -e "${DIM}the player decides HOW. Every rule is either conformed to, or${NC}"
+    echo -e "${DIM}recorded as not yet, with a reason.${NC}"
+    echo
+    APISPEC="$BASE_DIR/contracts/player-api/api.json" BASE="$BASE_DIR" python3 - <<'PYA'
+import json, os, sys
+
+doc = json.load(open(os.environ['APISPEC']))
+base = os.environ['BASE']
+rules = doc['rules']
+clients = doc['clients']
+G, R, Y, D, N = '\033[0;32m', '\033[0;31m', '\033[1;33m', '\033[2m', '\033[0m'
+failures = 0
+
+for name, c in clients.items():
+    conforms = list(c.get('conforms', []))
+    notyet = c.get('notYet', {}) or {}
+    surface = c.get('surface', '')
+    path = os.path.join(base, surface)
+
+    print(f'{name}  {D}{c.get("language","?")}, {surface}{N}')
+
+    try:
+        src = open(path, encoding='utf-8', errors='replace').read()
+    except OSError:
+        failures += 1
+        print(f'  {R}MISSING{N} surface file {surface} does not exist')
+        print()
+        continue
+
+    # A rule must be answered exactly once, either way. Silence is the gap
+    # this gate exists to catch, and claiming both ways is a spec bug.
+    for rule in rules:
+        if rule in conforms and rule in notyet:
+            failures += 1
+            print(f'  {R}BOTH{N} {rule} is listed as conformed AND not yet')
+        elif rule not in conforms and rule not in notyet:
+            failures += 1
+            print(f'  {R}UNANSWERED{N} {rule}  {D}{rules[rule]}{N}')
+            print(f'         {D}conform to it, or record why not yet{N}')
+
+    for rule in list(conforms) + list(notyet):
+        if rule not in rules:
+            failures += 1
+            print(f'  {R}UNKNOWN{N} {rule}  {D}not a rule in this contract{N}')
+
+    # Evidence for a conformance claim: tokens that must appear, and tokens
+    # that must not. This is what catches a removed parameter growing back.
+    requires = c.get('requires', {}) or {}
+    forbids = c.get('forbids', {}) or {}
+    for rule in conforms:
+        for token in requires.get(rule, []):
+            if token not in src:
+                failures += 1
+                print(f'  {R}CLAIM FAILS{N} {rule}: {surface} does not contain {token!r}')
+        for token in forbids.get(rule, []):
+            if token in src:
+                failures += 1
+                print(f'  {R}REGRESSION{N} {rule}: {surface} contains {token!r}, '
+                      f'which this rule forbids')
+
+    # Evidence attached to a rule nobody is claiming proves nothing, and
+    # silently stops being checked. Say so rather than ignoring it.
+    for rule in set(list(requires) + list(forbids)) - set(conforms):
+        failures += 1
+        print(f'  {R}UNCHECKED{N} {rule}: evidence is recorded but the rule is '
+              f'not claimed, so nothing enforces it')
+
+    for rule in conforms:
+        if rule in rules:
+            print(f'  {G}conforms{N} {rule}')
+    for rule, why in notyet.items():
+        if rule in rules:
+            print(f'  {Y}not yet{N}  {rule}')
+            print(f'           {D}{why}{N}')
+    print()
+
+if failures:
+    print(f'{R}{failures} API shape failure(s).{N}')
+    sys.exit(1)
+
+total = len(clients) * len(rules)
+met = sum(len([r for r in c.get('conforms', []) if r in rules]) for c in clients.values())
+print(f'{G}API shape answered for {len(clients)} client(s), {len(rules)} rules.{N}')
+print(f'{D}{met}/{total} conformed; the rest are recorded as not yet, with reasons.{N}')
+PYA
 }
 
 validate_reports() {
@@ -1733,6 +1858,7 @@ case "$TARGET" in
     vega)           build_vega ;;
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
+    api-shape)      check_api_shape ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

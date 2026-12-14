@@ -46,15 +46,25 @@ settings:
 #
 # Pinned to a major version: the SDK is on a fast release train and an
 # unpinned ad SDK is a build that breaks on somebody else's schedule.
-# The SPM product is GoogleInteractiveMediaAdsTvOS; the MODULE it vends, and
-# therefore the name you import, is GoogleInteractiveMediaAds. The package is
-# a binaryTarget pointing at a zip on imasdk.googleapis.com pinned by
-# checksum, so resolving it downloads a Google binary - worth stating plainly
-# given the dependency rule above.
+# Each package is a binaryTarget pointing at a zip on imasdk.googleapis.com
+# pinned by checksum, so resolving one downloads a Google binary - worth
+# stating plainly given the dependency rule above.
+#
+# TWO PACKAGES, ONE MODULE NAME. Google ships iOS and tvOS as separate
+# repositories on separate version trains - tvOS is on 4.x, iOS on 3.x - and
+# they are not interchangeable: the tvOS package declares `platforms:
+# [.tvOS]` and will not link into an iOS target. Both vend a module called
+# GoogleInteractiveMediaAds, which is why `#if canImport` is the right guard
+# for the shared sources in src/apple and why each target links exactly one
+# of them. The tvOS PRODUCT is GoogleInteractiveMediaAdsTvOS; the iOS
+# product is GoogleInteractiveMediaAds, so that target names it explicitly.
 packages:
   GoogleInteractiveMediaAdsTvOS:
     url: https://github.com/googleads/swift-package-manager-google-interactive-media-ads-tvos
     majorVersion: 4.18.1
+  GoogleInteractiveMediaAdsIOS:
+    url: https://github.com/googleads/swift-package-manager-google-interactive-media-ads-ios
+    majorVersion: 3.34.1
 
 targets:
   # Apple TV. Shared/ is every Swift file; tvOS/ is what only this platform
@@ -63,6 +73,23 @@ targets:
   KissProbeTV:
     type: application
     platform: tvOS
+    preBuildScripts:
+      # Refresh the catalogue the app bundles, EVERY build.
+      #
+      # build.sh copies platforms/streams.json and platforms/demo-items.json
+      # in before it builds, so both harnesses always test the same list.
+      # Pressing Run in Xcode does not run build.sh, so an Xcode build bundled
+      # whatever copy was last left here - a demo item added to the shared
+      # catalogue simply never appeared on the device, with nothing to say
+      # why. Measured 2026-12-14. Same shape as Xcode not regenerating this
+      # project from project.yml: the steps around the build are the ones an
+      # IDE build silently skips.
+      - name: Refresh demo catalogue
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          cp "$SRCROOT/../streams.json" "$SRCROOT/Shared/Resources/streams.json"
+          cp "$SRCROOT/../demo-items.json" "$SRCROOT/Shared/Resources/demo-items.json"
     sources:
       # The player itself. Playback behaviour lives in src/apple and is
       # shared by every Apple client; this app is UI and measurement over it.
@@ -90,6 +117,23 @@ targets:
   KissProbeiOS:
     type: application
     platform: iOS
+    preBuildScripts:
+      # Refresh the catalogue the app bundles, EVERY build.
+      #
+      # build.sh copies platforms/streams.json and platforms/demo-items.json
+      # in before it builds, so both harnesses always test the same list.
+      # Pressing Run in Xcode does not run build.sh, so an Xcode build bundled
+      # whatever copy was last left here - a demo item added to the shared
+      # catalogue simply never appeared on the device, with nothing to say
+      # why. Measured 2026-12-14. Same shape as Xcode not regenerating this
+      # project from project.yml: the steps around the build are the ones an
+      # IDE build silently skips.
+      - name: Refresh demo catalogue
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          cp "$SRCROOT/../streams.json" "$SRCROOT/Shared/Resources/streams.json"
+          cp "$SRCROOT/../demo-items.json" "$SRCROOT/Shared/Resources/demo-items.json"
     sources:
       # The player itself. Playback behaviour lives in src/apple and is
       # shared by every Apple client; this app is UI and measurement over it.
@@ -102,6 +146,12 @@ targets:
       # a layered .imagestacklayer set, not this, and actool is strict about
       # the difference.
       - path: iOS
+    dependencies:
+      # The iOS build of IMA, not the tvOS one. contracts/client-side-ads
+      # recorded this target as linking no IMA package at all, which made
+      # every client-side title on an iPhone play with no ads.
+      - package: GoogleInteractiveMediaAdsIOS
+        product: GoogleInteractiveMediaAds
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kissplayer.probe.ios

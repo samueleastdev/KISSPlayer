@@ -265,27 +265,23 @@ final class DemoModel: ObservableObject {
                                     thumbnails: URL? = nil) {
         adBreaks = []
         cuePoints = []
-        adStatus = ""
         status = title
-        // NO BREAKS PASSED, which is the correctness argument rather than an
-        // omission: with an empty list the shared conversion is the identity,
-        // so this asset's BIF and chapters are indexed by the same clock as
-        // its playhead - true, because the mint returned it unstitched.
+        // ONE CALL, and deliberately no rules repeated here.
         //
-        // LOADED PAUSED. IMA starts the content, after the preroll or
-        // immediately if the tag has none. See KissPlayer.load(autoplay:).
+        // This used to pass `autoplay: false` and an empty break list, and
+        // then make a second call to arm the ads - three things the app had
+        // to know, in an order it had to get right, each of them silent when
+        // wrong. They are all properties of HOW THE ADS WERE INSERTED, which
+        // is the single thing said below. contracts/player-api.
         attach(url: url, drm: nil, title: title, thumbnails: thumbnails,
-               autoplay: false)
-        #if canImport(GoogleInteractiveMediaAds)
-        // The player owns the ads, for the same reason it owns playback:
-        // contracts say playback decisions live in src/<stack> and the app is
-        // UI over it. The request waits for the view to supply a container.
-        kiss.enableAds(tag: adTag)
-        adStatus = "client-side ads armed"
-        #else
-        adStatus = "built without the IMA SDK, so this plays without ads"
-        Beacon.log("demo: " + adStatus)
-        #endif
+               ads: .clientSide(tag: adTag))
+
+        // A fact about the build, read rather than discovered by waiting for
+        // ads that are not coming.
+        adStatus = KissPlayer.adsSupported
+            ? "client-side ads armed"
+            : "built without the IMA SDK, so this plays without ads"
+        if !KissPlayer.adsSupported { Beacon.log("demo: " + adStatus) }
     }
 
     private func startOTNet(_ session: OTNetSession) {
@@ -305,7 +301,7 @@ final class DemoModel: ObservableObject {
                            kind: $0.type, skippable: $0.skippable)
         }
         attach(url: session.url, drm: drm, title: session.title,
-               thumbnails: session.bifURL, breaks: breaks)
+               thumbnails: session.bifURL, ads: .serverStitched(breaks: breaks))
 
         // Chapters come from OTNet's sidecar, not from the asset: this
         // packaging carries none in-band. The player reads asset chapters
@@ -335,8 +331,7 @@ final class DemoModel: ObservableObject {
                         drm: KissPlayer.DRM?,
                         title: String?,
                         thumbnails: URL? = nil,
-                        breaks: [TimeBase.Break] = [],
-                        autoplay: Bool = true) {
+                        ads: KissPlayer.Ads = .none) {
         kiss.onLog = { [weak self] line in
             Task { @MainActor in self?.status = line }
         }
@@ -356,8 +351,7 @@ final class DemoModel: ObservableObject {
                        + "unchanged and now describe a shorter timeline")
         }
         currentTitle = title
-        kiss.load(url: url, drm: drm, thumbnails: thumbnails, breaks: breaks,
-                  autoplay: autoplay)
+        kiss.load(url: url, drm: drm, thumbnails: thumbnails, ads: ads)
         status = title ?? "playing"
 
         instrument()

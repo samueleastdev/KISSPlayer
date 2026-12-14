@@ -71,17 +71,31 @@ picture for a stitched stream and the wrong one here.
   percentages. The Google sample VMAP uses all three. A parser that assumes a
   clock value drops the preroll and the postroll.
 - **An ad pod is several ads in one break.** "Ad 1 of 3" within break 2 of 4;
-  both counters are needed and they are not the same number. **But do not
-  assume the wire agrees.** Measured against Google's live sample tags
-  2026-12-14: `sample_ar=premidpostpod` returns **five** `vmap:AdBreak`
-  elements, **three of them sharing the offset `00:00:15.000`** — a pod
-  expressed as several breaks at one position, not several ads in one break.
-  `premidpostlongpod` is the same shape with five. So the counter at risk is
-  the **break** one, not the ad one: `KissAds.place(of:)` finds a pod's break
-  number by looking its offset up in `adCuePoints`, and three breaks at 15s
-  cannot be told apart by an offset they share. Whether a given SDK dedupes
-  them into one cue point is **unverified on every stack**. The `csai-pod`
-  demo item exists to find out.
+  both counters are needed and they are not the same number. **The wire does
+  not say it that way, and the SDK does.** Measured against Google's live
+  sample tags 2026-12-14: `sample_ar=premidpostpod` returns **five**
+  `vmap:AdBreak` elements, **three of them sharing the offset
+  `00:00:15.000`** — a pod expressed as several breaks at one position.
+  Measured again on the `csai-pod` item the same day, this time through IMA
+  on `avplayer`, the SDK **normalises that away**:
+
+  ```
+  ads: 3 cue point(s): 0s, 15s, end     <- five breaks, three cue points
+  ads: break 2, ad 1 of 3, 10s
+  ads: break 2, ad 2 of 3, 10s
+  ads: break 2, ad 3 of 3, 10s          <- one pause and one resume, not three
+  ```
+
+  So the rule as originally written is right where it matters. **A prediction
+  recorded here between those two measurements said the break counter was at
+  risk — that `place(of:)` could not tell three breaks apart by an offset
+  they share. It was wrong**, because the three never reach the client
+  separately: IMA collapses them into one break and reports the pod through
+  `adPodInfo`. Kept rather than deleted, because the lesson is the one this
+  file keeps teaching — **the wire shape and the SDK shape are different
+  things, and reasoning from a VMAP about what a client will see is a guess
+  until a client has seen it.** Whether `exoplayer` and `mse` normalise
+  identically is still unverified, and they are the ones that would drift.
 - **Content must be told when it ends.** IMA will not play a postroll unless
   the client signals content completion, so a postroll silently never fires —
   and nothing logs an error.

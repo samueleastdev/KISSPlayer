@@ -72,6 +72,7 @@ Utilities:
   parity        Check every client against contracts/client-parity.
   api-shape     Check every client's embedder-facing API against
                 contracts/player-api.
+  scheduler     Check the one scheduler loop against contracts/scheduler.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1068,6 +1069,154 @@ print(f'{D}{met}/{total} conformed; the rest are recorded as not yet, with reaso
 PYA
 }
 
+check_scheduler() {
+    echo -e "${GREEN}Scheduler conformance${NC}"
+    echo -e "${DIM}contracts/scheduler: one loop, one question - of the streams that${NC}"
+    echo -e "${DIM}need data, which is furthest from its buffer target.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/scheduler/cases.json" \
+    IMPL="$BASE_DIR/src/web/scheduler.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0;
+
+for (const c of doc.cases) {
+  // Order must not decide the answer: a total comparison means the same
+  // numbers give the same stream however the array arrived. Every case is
+  // therefore run twice, forwards and reversed, and both must agree.
+  const forward = impl.pick(c.state);
+  const reversed = impl.pick(Object.assign({}, c.state, {
+    streams: (c.state.streams || []).slice().reverse()
+  }));
+  const want = c.expect === undefined ? null : c.expect;
+
+  if (forward !== want) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       ${D}expected ${JSON.stringify(want)}, got ${JSON.stringify(forward)}${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else if (reversed !== want) {
+    failed++;
+    console.log(`  ${R}ORDER${N} ${c.name}`);
+    console.log(`       ${D}chose ${JSON.stringify(forward)} forwards and ${JSON.stringify(reversed)} reversed;${N}`);
+    console.log(`       ${D}the comparison is not total, so two clients can disagree${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${JSON.stringify(want)}${N}`);
+  }
+}
+
+// The session is the other half of the contract and is checked here rather
+// than as a fixture: cancellation is about WHEN things stop, which a table of
+// inputs and outputs cannot express.
+function sessionChecks() {
+  const out = [];
+  const s = new impl.Session();
+  let ran = 0;
+  const guarded = s.guard(() => { ran++; });
+  guarded();
+  if (ran !== 1) out.push('a live session must run its guarded callbacks');
+  s.end();
+  guarded();
+  if (ran !== 1) out.push('an ended session must not run a guarded callback');
+
+  let released = 0;
+  const s2 = new impl.Session();
+  s2.onEnd(() => { released++; });
+  s2.end();
+  if (released !== 1) out.push('end() must release what was registered');
+  s2.onEnd(() => { released++; });
+  if (released !== 2) out.push('registering after end must release immediately');
+
+  const s3 = new impl.Session();
+  s3.end();
+  let threw = false;
+  try { s3.claim('fetch a segment'); } catch (e) { threw = true; }
+  if (!threw) out.push('claiming work on an ended session must throw, not return false');
+
+  let timerFired = false;
+  const s4 = new impl.Session();
+  s4.setTimeout(() => { timerFired = true; }, 0);
+  s4.end();
+  return { problems: out, settle: () => timerFired };
+}
+
+const sc = sessionChecks();
+for (const p of sc.problems) { failed++; console.log(`  ${R}FAIL${N} session: ${p}`); }
+
+// The property the fixtures cannot express, and the whole reason the index
+// walk was replaced: with MISMATCHED segment durations the two tracks must
+// stay level. An index walk cannot - it appends one of each regardless of
+// how many seconds that is, so 1.92s audio against 2s video drifts without
+// limit. Run the real decision function over a simulated period and measure.
+function skewCheck(audioDur, videoDur, ticks) {
+  const buf = { a: 0, v: 0 };
+  let worst = 0;
+  for (let i = 0; i < ticks; i++) {
+    const id = impl.pick({
+      inFlight: 0, maxConcurrent: 1,
+      streams: [
+        { id: 'a', kind: 'audio', bufferedAhead: buf.a, target: 1e9, nextSegment: true },
+        { id: 'v', kind: 'video', bufferedAhead: buf.v, target: 1e9, nextSegment: true }
+      ]
+    });
+    if (id === null) break;
+    buf[id] += id === 'a' ? audioDur : videoDur;
+    const skew = Math.abs(buf.a - buf.v);
+    if (skew > worst) worst = skew;
+  }
+  return worst;
+}
+
+// Bound: one segment of the longer kind. Anything inside that is two tracks
+// taking turns; anything beyond is one of them running away.
+const worst = skewCheck(1.92, 2.0, 400);
+const bound = 2.0;
+// Epsilon for 400 accumulated float additions, NOT slack in the rule. The
+// measured worst case is 2.0000000000006 - one video segment exactly, plus
+// 6e-13 of arithmetic. A bound that needed real slack would mean the rule
+// was wrong, so this is kept tight enough to still catch that.
+const EPS = 1e-9;
+if (worst > bound + EPS) {
+  failed++;
+  console.log(`  ${R}FAIL${N} skew: 1.92s audio vs 2s video drifted ${worst.toFixed(2)}s over 400 ticks`);
+  console.log(`       ${D}must stay within one segment (${bound}s); this is the failure the index walk had${N}`);
+} else {
+  console.log(`  ${G}ok${N}   skew: 1.92s audio vs 2s video stays within ${worst.toFixed(2)}s over 400 ticks`);
+}
+
+// And the pathological case a real stitch produces: a period whose audio
+// segments are half the length of its video segments.
+const worst2 = skewCheck(1.0, 4.0, 400);
+if (worst2 > 4.0 + EPS) {
+  failed++;
+  console.log(`  ${R}FAIL${N} skew: 1s audio vs 4s video drifted ${worst2.toFixed(2)}s`);
+} else {
+  console.log(`  ${G}ok${N}   skew: 1s audio vs 4s video stays within ${worst2.toFixed(2)}s over 400 ticks`);
+}
+
+setTimeout(() => {
+  if (sc.settle()) {
+    failed++;
+    console.log(`  ${R}FAIL${N} session: a timer must not fire after its session ends`);
+  } else {
+    console.log(`  ${G}ok${N}   session: guards, releases, claims and timers all end with the session`);
+  }
+  console.log();
+  if (failed) {
+    console.log(`${R}${failed} scheduler failure(s).${N}`);
+    process.exit(1);
+  }
+  console.log(`${G}Scheduler holds: ${doc.cases.length} case(s), each checked in both orders.${N}`);
+}, 10);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -1859,6 +2008,7 @@ case "$TARGET" in
     validate-reports) validate_reports ;;
     parity)         check_parity ;;
     api-shape)      check_api_shape ;;
+    scheduler)      check_scheduler ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

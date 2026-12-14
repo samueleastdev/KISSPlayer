@@ -13,6 +13,7 @@ afterwards. Never just change the code.**
 | [thumbnail-scrubbing](thumbnail-scrubbing/SKILL.md) | Preview frames while scrubbing, and the time base they are indexed by |
 | [client-side-ads](client-side-ads/SKILL.md) | Client-side ad insertion with IMA, and the time-base rule it inverts |
 | [player-api](player-api/SKILL.md) | The surface an application sees. What the player may ask an embedder to know, and what it must derive |
+| [scheduler](scheduler/SKILL.md) | The one streaming loop, and the session that owns every request it starts. Gated |
 
 ## Why these exist as prose
 
@@ -62,6 +63,7 @@ and documents drift.
 | Thumbnail time-base conversion | thumbnail-scrubbing | `./build.sh conformance` — 25 probes |
 | Client-side ad capability per client | client-side-ads | `./build.sh parity` (presence only, not the time base) |
 | The shape of the API an app writes against | player-api | `./build.sh api-shape` (token evidence, not API quality) |
+| What the loop fetches next | scheduler | `./build.sh scheduler` (decision logic; not that a client asks it) |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

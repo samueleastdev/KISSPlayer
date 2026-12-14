@@ -649,6 +649,18 @@
     var url = opts.url, video = opts.video, log = opts.onLog || function () {};
     var onStat = opts.onStat || function () {};
     var cancelled = false;
+
+    /* Decision 2: cancellation is structural. The session owns every async
+       continuation the scheduler loop starts, so a superseded load cannot
+       keep appending into buffers the next one is tearing down - the race
+       that rapid channel switching is, on purpose, repeatedly.
+       
+       `cancelled` is still here and still checked by the older callbacks in
+       this file. The two are ended together and never disagree; migrating the
+       remaining checks is recorded as not done in contracts/scheduler rather
+       than half-finished in silence. */
+    var session = new w.KissScheduler.Session();
+
     var stat = {
       url: url.split('?')[0], periods: 0, periodIndex: 0, segments: 0, bytes: 0,
       emsg: [], adMarkers: [], firstFrameMs: null, errors: [], notes: []
@@ -861,6 +873,7 @@
 
       opts.onDispose && opts.onDispose(function () {
         cancelled = true;
+        session.end();
         try { stopGapWatch(); } catch (e) {}
         try { stopFreezeWatch(); } catch (e) {}
         try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
@@ -1072,6 +1085,54 @@
          * there is a playhead to measure from. */
         function playbackStarted() {
           return video.currentTime > 0.05;
+        }
+
+        /* Seconds of media ahead of the playhead IN ONE TRACK.
+         *
+         * bufferedAhead() above reads the video buffer; the scheduler needs
+         * the same number per stream, because "which is furthest from its
+         * buffer target" is meaningless if every stream reports the same
+         * figure. video.buffered would be worse than useless here: it is the
+         * INTERSECTION across source buffers, so a starving audio track and a
+         * healthy one are indistinguishable through it. */
+        function trackAhead(track) {
+          /* A MISSING SOURCE BUFFER IS A WIRING ERROR, NOT A BUFFER STATE,
+             and it must not be swallowed. This was handed a ctx entry rather
+             than its .track once: every access threw, the catch below turned
+             each one into 0, and the scheduler went blind - both streams
+             reported 0.00 forever, the tie-break decided every tick, and the
+             loop fetched all of one track before starting the other. That is
+             precisely the skew failure the scheduler exists to prevent, and
+             it looked like perfectly healthy playback. The gates could not
+             see it either: they check the decision, and the decision was
+             correct for the numbers it was given. */
+          if (!track || !track.sb) {
+            throw new Error('trackAhead: no source buffer on ' +
+                            (track && track.kind ? track.kind : 'track'));
+          }
+          var t = video.currentTime, i, end = null;
+          /* This catch is for SourceBuffer.buffered throwing InvalidStateError
+             once the buffer is detached, which is a real and ordinary race
+             during teardown. Nothing else. */
+          try {
+            for (i = 0; i < track.sb.buffered.length; i++) {
+              var st = track.sb.buffered.start(i), en = track.sb.buffered.end(i);
+              if (end === null) {
+                if (t >= st - 0.25 && t <= en) end = en;
+              } else if (st - end <= 0.5) {
+                end = en;
+              } else {
+                break;
+              }
+            }
+            /* Before playback starts the playhead is not inside anything yet,
+               so measure from the front of what exists. */
+            if (end === null && track.sb.buffered.length) {
+              end = track.sb.buffered.end(track.sb.buffered.length - 1);
+              return Math.max(0, end - Math.max(t, track.sb.buffered.start(0)));
+            }
+          } catch (e) { return 0; }
+          return end === null ? 0 : Math.max(0, end - t);
         }
 
         function room(next) {
@@ -1311,40 +1372,84 @@
             });
           }
 
-          /* Step 3: the rest, one segment index at a time across every track,
-             so neither buffer runs far ahead of the other. */
+          /* Step 3: the rest, scheduled rather than walked.
+           *
+           * This used to march one segment INDEX at a time across every
+           * track, which keeps the buffers level only while every track's
+           * segments are the same length. They are not: a 1.92s audio segment
+           * against a 2s video segment drifts by 4% of the programme, and on
+           * a stitched stream the audio and video of one period routinely
+           * have different segment counts entirely. The index walk then
+           * either runs audio dry or buffers it minutes ahead, and neither is
+           * visible until a television runs out of memory.
+           *
+           * Decision 3: one loop, and each tick it asks which stream is
+           * furthest from its buffer target. The decision itself lives in
+           * src/web/scheduler.js, knows nothing about DASH or MSE, and is
+           * checked against contracts/scheduler/cases.json by
+           * `./build.sh scheduler` - so the thing that decides what to fetch
+           * is the one part of this file that does not need a television to
+           * verify. */
           function remaining() {
-            var si = 1, longest = 0, n;
-            for (n = 0; n < ctx.length; n++) {
-              if (ctx[n].segs.length > longest) longest = ctx[n].segs.length;
-            }
-            (function nextIndex() {
-              if (cancelled) return;
-              if (si >= longest) { endPeriod(); return; }
+            var n;
+            /* Index 0 of each track was appended by firstSegments(), which is
+               where timestampOffset gets decided and is deliberately not the
+               scheduler's business. */
+            for (n = 0; n < ctx.length; n++) ctx[n].next = 1;
+
+            /* The target every stream is measured against. With a budget this
+               is the probe's own ceiling; without one it is effectively
+               unbounded, and the scheduler is then ordering rather than
+               rationing - which is exactly what this loader needs it for. */
+            var target = budget || 1e9;
+
+            function tick() {
+              if (!session.alive) return;
               if (budget && bufferedSeconds() >= budget) {
                 log('budget of ' + budget + 's reached mid-period; stopping');
                 try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
                 onStat(stat);
                 return;
               }
-              var idx = si++;
-              room(function () {
-                var ti2 = 0;
-                (function nextTrackSeg() {
-                  if (cancelled) return;
-                  if (ti2 >= ctx.length) { evict(nextIndex); return; }
-                  var c = ctx[ti2++];
-                  var seg = c.segs[idx];
-                  if (!seg) { nextTrackSeg(); return; }
-                  var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
-                  get(su, 'arraybuffer', function (se2, sd2) {
-                    if (cancelled) return;
-                    if (se2) { log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2); endPeriod(); return; }
-                    appendSeg(c, seg, sd2, nextTrackSeg);
-                  });
-                })();
+
+              var streams = [], i;
+              for (i = 0; i < ctx.length; i++) {
+                streams.push({
+                  /* The index is the id, so the answer maps straight back to
+                     a ctx entry with no lookup and no name collisions between
+                     two tracks of the same kind. */
+                  id: String(i),
+                  kind: ctx[i].track.kind,
+                  bufferedAhead: trackAhead(ctx[i].track),
+                  target: target,
+                  nextSegment: ctx[i].segs[ctx[i].next] || null
+                });
+              }
+
+              /* maxConcurrent 1: the legacy-TV preset. These sets cap
+                 concurrent sockets anyway and parallel requests actively hurt
+                 on them. It is a number, not an architecture - raising it
+                 changes no decision logic. */
+              var id = w.KissScheduler.pick({
+                streams: streams, inFlight: 0, maxConcurrent: 1
               });
-            })();
+
+              /* null here means every track has run out of segments, because
+                 the target is effectively unbounded. The period is done. */
+              if (id === null) { endPeriod(); return; }
+
+              var c = ctx[+id];
+              var seg = c.segs[c.next++];
+              room(session.guard(function () {
+                var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
+                get(su, 'arraybuffer', session.guard(function (se2, sd2) {
+                  if (se2) { log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2); endPeriod(); return; }
+                  appendSeg(c, seg, sd2, function () { evict(session.guard(tick)); });
+                }));
+              }));
+            }
+
+            tick();
           }
 
           /* Step 2: the first media segment of each track, which is where
@@ -1463,7 +1568,7 @@
       setTimeout(function () { if (settled) return; settled = true; off(); cb('updateend timeout'); }, 20000);
     }
 
-    return { cancel: function () { cancelled = true; } };
+    return { cancel: function () { cancelled = true; session.end(); } };
   }
 
   w.KissDashProbe = { play: play, parseMpd: parseMpd, scanEmsg: scanEmsg };

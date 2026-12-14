@@ -1,0 +1,156 @@
+{
+  "note": "Scheduler decisions, as fixtures. Each case is a tick: the state the loop sees, and the stream id it must choose. `expect: null` means 'nothing to do', which is an ordinary and frequent answer rather than an error. Every client that schedules its own fetching must produce these answers - the numbers are deliberately free of DASH, HLS, MSE and the DOM so there is nothing platform-specific to disagree about. contracts/scheduler/SKILL.md is the prose.",
+  "schema": "kiss-scheduler/1",
+  "cases": [
+    {
+      "name": "nothing loaded yet, video wins the startup tie",
+      "why": "Every buffer is empty so every deficit is identical. The tie-break is the order of the first frame, and video is the long pole.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 0, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 0, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "v1"
+    },
+    {
+      "name": "audio is further behind, so audio wins despite video's rank",
+      "why": "Deficit decides first. The tie-break only runs when deficits are equal, and a rank that overrode a real deficit would be a priority system rather than a buffer target.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 2, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 9, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "a1"
+    },
+    {
+      "name": "every stream is at its target",
+      "why": "A buffer target is a target, not a floor to exceed. Fetching here is how a player fills a television's buffer until it evicts the data it is about to play.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 12, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 20, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "the in-flight budget is shared, not per stream",
+      "why": "One loop, one budget. With maxConcurrent 1 and a request outstanding, a starving second stream still waits - which is the whole reason there are no cross-stream races.",
+      "state": {
+        "inFlight": 1, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 0, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 0, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "desktop preset still has budget with one request out",
+      "why": "Concurrency is a number, not an architecture. The same decision logic issues a second request where the preset allows it.",
+      "state": {
+        "inFlight": 1, "maxConcurrent": 3,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 4, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 9, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "a1"
+    },
+    {
+      "name": "a stream with nothing to fetch is not a candidate",
+      "why": "End of a period, or a track that has run out. Starvation with no next segment is not the scheduler's problem to solve by fetching.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 0, "target": 12, "nextSegment": null },
+          { "id": "v1", "kind": "video", "bufferedAhead": 8, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "v1"
+    },
+    {
+      "name": "a live segment that does not exist yet is skipped",
+      "why": "Fetching ahead of the live edge returns a 404 that a client then has to tell apart from a real failure. The segment is not available, so the stream is not a candidate this tick.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "v1", "kind": "video", "bufferedAhead": 1, "target": 12, "nextSegment": true, "availableIn": 1.5 },
+          { "id": "a1", "kind": "audio", "bufferedAhead": 6, "target": 12, "nextSegment": true, "availableIn": 0 }
+        ]
+      },
+      "expect": "a1"
+    },
+    {
+      "name": "nothing is available yet at the live edge",
+      "why": "Idle is the correct answer. A loop that cannot say 'nothing to do' spins on the edge.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 3,
+        "streams": [
+          { "id": "v1", "kind": "video", "bufferedAhead": 2, "target": 12, "nextSegment": true, "availableIn": 0.8 },
+          { "id": "a1", "kind": "audio", "bufferedAhead": 2, "target": 12, "nextSegment": true, "availableIn": 0.8 }
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "text never wins a tie",
+      "why": "A late cue is invisible for a moment; a late frame is a stall. Text is last in the tie-break and its segments are small enough that this costs it nothing.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "t1", "kind": "text", "bufferedAhead": 0, "target": 12, "nextSegment": true },
+          { "id": "a1", "kind": "audio", "bufferedAhead": 0, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "a1"
+    },
+    {
+      "name": "text still wins when it is genuinely the most starved",
+      "why": "Rank is a tie-break and nothing more. Subtitles that run out are a visible failure on a stream the viewer chose them for.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "t1", "kind": "text", "bufferedAhead": 0, "target": 30, "nextSegment": true },
+          { "id": "a1", "kind": "audio", "bufferedAhead": 10, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "t1"
+    },
+    {
+      "name": "two video streams with identical deficits sort by id",
+      "why": "The comparison must be total. Two clients handed the same numbers in a different array order must still choose the same stream, or a parity failure looks like a timing bug.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "v2", "kind": "video", "bufferedAhead": 3, "target": 12, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 3, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "v1"
+    },
+    {
+      "name": "different per-stream targets are respected",
+      "why": "Audio and video do not want the same number of seconds. The deficit is measured against each stream's own target, not a global one.",
+      "state": {
+        "inFlight": 0, "maxConcurrent": 1,
+        "streams": [
+          { "id": "a1", "kind": "audio", "bufferedAhead": 14, "target": 20, "nextSegment": true },
+          { "id": "v1", "kind": "video", "bufferedAhead": 10, "target": 12, "nextSegment": true }
+        ]
+      },
+      "expect": "a1"
+    },
+    {
+      "name": "no streams at all",
+      "why": "Before a manifest is parsed, and after everything ends. Neither is an error.",
+      "state": { "inFlight": 0, "maxConcurrent": 1, "streams": [] },
+      "expect": null
+    }
+  ]
+}

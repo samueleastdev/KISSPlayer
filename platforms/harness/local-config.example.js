@@ -54,6 +54,13 @@ window.KISS_LOCAL = {
   mediatailor: {
     sessionUrl: null,     // e.g. 'https://<hash>.mediatailor.<region>.amazonaws.com/v1/session/<hash>/<origin>/<asset>.mpd'
     adParams: {},         // e.g. { adsParams: { sectionId: 'news' } }
+    /* 'client' = this player fires the beacons (AWS default).
+       'server' = MediaTailor fires them and the player still reads the
+       tracking document for pods, countdown, numbering and the seek wall.
+       AWS calls that hybrid mode, and it is usually the right answer on an
+       old television: the UI is identical and no revenue depends on whether
+       a 2016 WebKit managed an image request. */
+    reportingMode: 'client',
     refreshMs: 15000      // live only: how often to re-read the tracking document
   },
 

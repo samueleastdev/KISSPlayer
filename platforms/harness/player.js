@@ -541,8 +541,19 @@
     }
     status('initialising MediaTailor session…');
 
-    w.KissMediaTailor.initSession(sessionUrl, item.adParams || cfg.adParams || {},
-                                  function (err, s) {
+    /* Who beacons. 'server' is HYBRID MODE: MediaTailor fires the beacons
+       and the player still reads the tracking document for the pod display,
+       the countdown, the advert numbering and the seek wall. On an old
+       television that is the better trade - the UI is ours either way, and
+       nobody's revenue rides on whether a 2016 WebKit managed an image
+       request. contracts/mediatailor. */
+    var mode = item.reportingMode || cfg.reportingMode || 'client';
+    var params = item.adParams || cfg.adParams || {};
+    var body = {};
+    for (var kk in params) if (params.hasOwnProperty(kk)) body[kk] = params[kk];
+    body.reportingMode = mode;
+
+    w.KissMediaTailor.initSession(sessionUrl, body, function (err, s) {
       if (err) { status('MediaTailor session failed: ' + err); return; }
 
       /* The harness's loader is DASH only. Saying so beats loading an HLS
@@ -556,6 +567,7 @@
       mtLastTime = 0;
       mtTracker = w.KissMediaTailor.tracker({
         trackingUrl: s.trackingUrl,
+        report: mode !== 'server',
         live: !!item.live,
         refreshMs: cfg.refreshMs || 15000,
         session: new w.KissScheduler.Session(),
@@ -581,8 +593,10 @@
 
       showPlayer();
       startDash({ url: s.manifestUrl, drm: null },
-                (item.title || 'MediaTailor') + ' — SSAI' +
-                (s.trackingUrl ? ', client-side reporting' : ', server-side reporting'));
+                (item.title || 'MediaTailor') + ' — SSAI, ' +
+                (!s.trackingUrl ? 'no tracking document'
+                   : mode === 'server' ? 'MediaTailor reporting, UI from tracking'
+                   : 'client-side reporting'));
     });
   }
 

@@ -42,6 +42,33 @@ the player simply has nothing to report. The adverts still play.
 untouched — no session, no tracking, no seek wall. The tracker is null and
 every other path behaves exactly as it did.
 
+### `reportingMode`, and the hybrid answer
+
+Set at session initialisation, in the POST body, and **immutable for the
+session**:
+
+| `reportingMode` | Who beacons | `trackingUrl` |
+|---|---|---|
+| `client` (AWS default) | **the player** | yes |
+| `server` | **MediaTailor** | **yes, still** |
+
+That second row is the useful one, and AWS names it **hybrid mode**:
+MediaTailor fires the beacons and the player *still reads the tracking
+document* to drive pods, countdowns, advert numbering and the seek wall.
+
+**On an old television that is usually the better trade.** The UI is
+identical either way, and nobody's revenue depends on whether a 2016 WebKit
+managed an image request. The player sets `report: false` and everything else
+behaves exactly as before.
+
+**Never do both.** Firing from the player while MediaTailor is also reporting
+doubles every impression, and an over-count is fraud where an under-count is
+only a loss.
+
+The one exception: **SGAI sessions return no `trackingUrl` at all** — tracking
+arrives in the `TRACKING` section of each asset list instead. Not implemented
+here.
+
 ## 2. With client-side reporting, the player is the one that bills
 
 MediaTailor does **not** fire the advertisers' beacons. It hands over a
@@ -73,6 +100,15 @@ to production.
 - **An advert with no duration is dropped.** Every quartile would land on the
   same instant and fire six beacons for something nobody saw. One advert is
   survivable; the break is not abandoned.
+- **The wire spells things its own way.** `StartTimeInSeconds` is
+  **capitalised** in AWS's responses, and `midpoint` arrives as
+  `secondQuartile` in their own documented examples. Reading only the
+  obvious spelling parses every advert as starting at zero — the whole break
+  stacked on the first frame, every beacon due at once — and silently fires
+  nothing for half of every advert. **Both bugs were in this module until the
+  AWS documentation was read against it**, and neither was visible to any
+  test here, because the fixtures had been written from the same memory as
+  the parser. A host is told one vocabulary whatever the wire used.
 - **Never log a beacon or tracking URL.** They carry session and advert
   identifiers in the query string — the same rule as a licence URL in
   [CLAUDE.md](../../CLAUDE.md#non-negotiables). Counts are safe to log; urls
@@ -125,7 +161,7 @@ wrong.**
 
 | Check | Enforces | Command |
 |---|---|---|
-| 17 fixtures | parsing, beacon timing, badge state, seeking, live merge | `./build.sh mediatailor` |
+| 19 fixtures | parsing including AWS's own spellings, beacon timing, badge state, seeking, live merge | `./build.sh mediatailor` |
 | 4 properties | every beacon fires exactly once across a playthrough, every quartile fires, rewatching fires nothing, no seek overshoots | same |
 
 The properties are the ones that cost money, and a fixture table can only
@@ -176,6 +212,13 @@ preserved when SSAI is off".
 - **DASH only in the harness**, because that is all its loader does. An HLS
   `manifestUrl` is reported as unplayable here rather than attempted.
 - **No `nonLinearAdsList`.** Companion and overlay adverts are parsed over and
-  ignored.
+  ignored, as are `adVerifications` — viewability JavaScript is a dependency
+  and a sandbox question, not a parsing one.
+- **No `GetTracking` paging.** A wide live window can return more beacons
+  than a constrained player wants, and AWS pages them with `NextToken`. This
+  reads the whole document every time.
+- **No ad ID decoration.** AWS can mark each advert in the manifest so a
+  player calls the tracking endpoint on an event rather than polling, which
+  is strictly better on an old television. Polling is what is implemented.
 - **The seek rule is one policy, not a choice.** Some deployments only
   restrict live, or only the first play. There is no way to configure it yet.

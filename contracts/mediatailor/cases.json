@@ -177,6 +177,41 @@
           ]
         }
       ]
+    },
+    "awsShape": {
+      "avails": [
+        {
+          "startTime": "PT46.47S",
+          "StartTimeInSeconds": 46.47,
+          "ads": [
+            {
+              "adId": "9935407",
+              "duration": "PT15S",
+              "durationInSeconds": 15,
+              "startTime": "PT30S",
+              "StartTimeInSeconds": 45,
+              "trackingEvents": [
+                {
+                  "eventType": "firstQuartile",
+                  "beaconUrls": [
+                    "http://adserver/q1"
+                  ],
+                  "startTime": "PT48.332S",
+                  "StartTimeInSeconds": 48.332
+                },
+                {
+                  "eventType": "secondQuartile",
+                  "beaconUrls": [
+                    "http://adserver/q2"
+                  ],
+                  "startTime": "PT52.286S",
+                  "StartTimeInSeconds": 52.286
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   },
   "cases": [
@@ -407,6 +442,35 @@
       "expect": {
         "breaks": 1,
         "firstAvailId": "a2"
+      }
+    },
+    {
+      "op": "parse",
+      "fixture": "awsShape",
+      "name": "StartTimeInSeconds is capitalised on the wire",
+      "why": "AWS sends `StartTimeInSeconds`. `startTimeInSeconds` is what a reasonable person writes from memory, and reading only that parses every avail and every advert as starting at zero - the whole break stacked on the first frame with every beacon due at once. Caught by reading AWS's own example response, not by any test here, which is why 'never run against a real endpoint' is written in this contract.",
+      "expect": {
+        "breaks": 1,
+        "at": 46.47,
+        "ads": 1
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "awsShape",
+      "name": "secondQuartile is the midpoint, and is reported as one",
+      "from": 52,
+      "to": 53,
+      "fired": {},
+      "seeked": false,
+      "why": "MediaTailor's documented examples use `secondQuartile` where VAST says `midpoint`, and both appear in the wild. A lookup that knows one name silently fires nothing for half of every advert. The host is told `midpoint` whatever the wire used, so a client speaks one vocabulary.",
+      "expect": {
+        "events": [
+          "midpoint"
+        ],
+        "urls": [
+          "http://adserver/q2"
+        ]
       }
     }
   ]

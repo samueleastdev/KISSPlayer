@@ -29,13 +29,18 @@
   /* Quartile fractions, in the order they must fire. These are fractions of
      the AD, not of the break: a 30s pod of three 10s adverts has twelve
      quartile events, not four. */
+  /* `names` are the event types this moment may arrive as. MediaTailor's own
+     documented examples use `secondQuartile` where VAST says `midpoint`, and
+     both appear in the wild, so a lookup that knows only one silently fires
+     nothing for half of every advert. The first name is what the host is
+     told, so a client reports one vocabulary whatever the wire used. */
   var QUARTILES = [
-    { event: 'impression',    at: 0 },
-    { event: 'start',         at: 0 },
-    { event: 'firstQuartile', at: 0.25 },
-    { event: 'midpoint',      at: 0.5 },
-    { event: 'thirdQuartile', at: 0.75 },
-    { event: 'complete',      at: 1 }
+    { event: 'impression',    at: 0,    names: ['impression'] },
+    { event: 'start',         at: 0,    names: ['start'] },
+    { event: 'firstQuartile', at: 0.25, names: ['firstQuartile'] },
+    { event: 'midpoint',      at: 0.5,  names: ['midpoint', 'secondQuartile'] },
+    { event: 'thirdQuartile', at: 0.75, names: ['thirdQuartile'] },
+    { event: 'complete',      at: 1,    names: ['complete'] }
   ];
 
   /* ---- parsing -------------------------------------------------------- */
@@ -54,21 +59,27 @@
 
     for (i = 0; i < avails.length; i++) {
       var a = avails[i];
-      var at = num(a.startTimeInSeconds);
-      var dur = num(a.durationInSeconds);
+      /* CAPITAL S. MediaTailor sends `StartTimeInSeconds`; the lower-case
+         spelling is what a reasonable person writes from memory, and reading
+         only that parsed every avail and every advert as starting at zero -
+         a whole break stacked on the first frame, with every beacon due at
+         once. Both spellings are accepted because both appear in AWS's own
+         documentation. */
+      var at = num(a.StartTimeInSeconds, a.startTimeInSeconds);
+      var dur = num(a.durationInSeconds, a.DurationInSeconds);
       var ads = [];
       var srcAds = a.ads || [];
 
       for (j = 0; j < srcAds.length; j++) {
         var ad = srcAds[j];
-        var adDur = num(ad.durationInSeconds);
+        var adDur = num(ad.durationInSeconds, ad.DurationInSeconds);
         /* An advert with no duration cannot be scheduled - every quartile
            would land at the same instant - so it is dropped rather than
            fired all at once. A pod that loses one advert still plays. */
         if (!(adDur > 0)) continue;
         ads.push({
           adId: ad.adId || (a.availId + ':' + j),
-          at: num(ad.startTimeInSeconds),
+          at: num(ad.StartTimeInSeconds, ad.startTimeInSeconds),
           dur: adDur,
           index: ads.length + 1,          /* 1-based, for the badge */
           beacons: beaconsOf(ad)
@@ -96,6 +107,16 @@
     breaks.sort(function (x, y) { return x.at - y.at; });
     for (i = 0; i < breaks.length; i++) breaks[i].index = i + 1;
     return breaks;
+  }
+
+  /* Every url declared for this moment, under any of its names. */
+  function beaconsFor(ad, quartile) {
+    var out = [], i, k;
+    for (i = 0; i < quartile.names.length; i++) {
+      var list = ad.beacons[quartile.names[i]];
+      if (list) for (k = 0; k < list.length; k++) out.push(list[k]);
+    }
+    return out;
   }
 
   function beaconsOf(ad) {
@@ -154,7 +175,7 @@
           if (!(moment > from && moment <= to)) continue;
           var key = ad.adId + '/' + QUARTILES[q].event;
           if (fired && fired[key]) continue;
-          var urls = ad.beacons[QUARTILES[q].event];
+          var urls = beaconsFor(ad, QUARTILES[q]);
           /* No beacon for this event is normal - not every advert declares
              every quartile - and it is still a lifecycle moment, so it is
              returned with an empty url list rather than skipped. */
@@ -268,6 +289,16 @@
      the manifest to play and the tracking document to poll. Both are often
      relative to the endpoint, so they are resolved here rather than by four
      callers. */
+  /* `params.reportingMode` chooses who beacons, and it is settled here for
+     the whole session - MediaTailor will not let it change afterwards.
+     
+       'client'  the player beacons. Default, and what AWS assumes.
+       'server'  MediaTailor beacons. The tracking document still comes back,
+                 so the player can drive pods, countdowns, numbering and the
+                 seek wall WITHOUT carrying the billing risk - AWS calls this
+                 hybrid mode. On a 2016 television it is the better trade:
+                 nobody's revenue depends on whether an old WebKit managed an
+                 image request. */
   function initSession(sessionUrl, params, cb) {
     var x = new XMLHttpRequest();
     x.open('POST', sessionUrl, true);
@@ -350,6 +381,12 @@
   function tracker(opts) {
     var o = opts || {};
     var session = o.session;
+    /* FALSE IN HYBRID MODE. The tracking document is still read, parsed and
+       used for every bit of UI; the beacons are simply MediaTailor's to send.
+       Firing them here as well would double every impression, which is worse
+       than firing none - an over-count is fraud and an under-count is only a
+       loss. */
+    var report = o.report !== false;
     var breaks = [];
     var fired = {};
     var watched = {};
@@ -377,7 +414,8 @@
           breaks = first ? fresh : mergeBreaks(breaks, fresh);
           /* NEVER LOG THE URL. Counts are safe; the query string is not. */
           log('mediatailor: ' + breaks.length + ' break(s), ' +
-              totalAds(breaks) + ' advert(s)');
+              totalAds(breaks) + ' advert(s), ' +
+              (report ? 'client-side reporting' : 'UI only (MediaTailor is reporting)'));
           emit({ type: 'breaksChanged', breaks: breaks });
         }
         if (o.live && alive() && session) {
@@ -393,13 +431,16 @@
       for (i = 0; i < due.length; i++) {
         var d = due[i];
         fired[d.key] = true;
-        for (k = 0; k < d.urls.length; k++) fire(d.urls[k]);
+        if (report) { for (k = 0; k < d.urls.length; k++) fire(d.urls[k]); }
         /* The host gets the lifecycle whether or not a beacon existed. */
+        /* The lifecycle is emitted either way: a host draws the same badge
+           and the same countdown whoever is doing the reporting. */
         emit({
           type: d.event, adId: d.adId, availId: d.availId,
           adIndex: d.adIndex, adCount: d.adCount,
           breakIndex: d.breakIndex, breakCount: d.breakCount,
-          beacons: d.urls.length
+          beacons: report ? d.urls.length : 0,
+          reported: report
         });
         if (d.event === 'complete' && d.adIndex === d.adCount) {
           /* The last advert of the pod finished, so this break has been
@@ -448,7 +489,15 @@
     return base.replace(/[^\/]*$/, '') + ref;
   }
 
-  function num(v) { var n = +v; return isFinite(n) && n > 0 ? n : 0; }
+  /* First spelling that is a usable number wins. Absent is 0, which callers
+     read as "not stated" rather than "at the start". */
+  function num() {
+    for (var i = 0; i < arguments.length; i++) {
+      var n = +arguments[i];
+      if (isFinite(n) && n > 0) return n;
+    }
+    return 0;
+  }
 
   w.KissMediaTailor = {
     parseTracking: parseTracking,

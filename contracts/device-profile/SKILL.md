@@ -158,13 +158,37 @@ caps depending on the order somebody tested it in.
 
 ## What is NOT done
 
-- **The capacity test does not push hard enough to fail a desktop.** Wired in
-  as of 2026-12-14 — it publishes an observation and the harness folds it — but
-  measured on Chrome it reached the test ceiling at 13.87 MB without a quota
-  error, so it reported `held` and invented no cap. Correct behaviour, and
-  also a measurement that taught us nothing about Chrome. On a constrained set
-  it is exactly the number that matters; on a desktop the test needs a higher
-  bitrate or a higher ceiling to find anything.
+- ~~**The capacity test does not push hard enough to fail a desktop.**~~
+  Fixed 2026-12-15 by escalating. **"No limit found" is not an answer — it is
+  the test being too small to find one.** The light 200kbps pass still runs
+  first, because a constrained television refuses there and never needs
+  asking louder; if it does *not* refuse, the same question is asked again
+  with a 1080p 8Mbps fixture at seventeen times the bytes per append. It
+  costs one extra download, since the test appends the same segment
+  repeatedly with a moving `timestampOffset`.
+
+  Measured on Chrome:
+
+  ```
+  light (200kbps)   600s / 13.5 MB    no quota error - teaches nothing
+  heavy (8Mbps)     392s / 151 MB     QuotaExceededError  <- a real cap
+  ```
+
+  The asymmetry fired on the way through: the 392s failure invalidated the
+  believed 600s success, exactly as the rules above say it must.
+
+  That one number then drives everything:
+
+  | Stream | Learned cap | Buffer target |
+  |---|---|---|
+  | 1 Mbps | 742s | 30s, no clamp |
+  | 6 Mbps | 124s | 30s, no clamp |
+  | 25 Mbps | **29.7s** | **29.7s**, behind drops to 0 |
+  | 80 Mbps | **9.3s** | **9.3s** |
+
+  And [abr](../abr/SKILL.md) refuses a 60 Mbps rung even on a 500 Mbps line,
+  because 60 Mbps for 30 seconds does not fit in 147 MB. Three contracts,
+  one measurement, no guesses.
 - **`avplayer`, `exoplayer` and `roku` have no profile.** Their frameworks own
   buffering, so the facts worth learning there are different ones - and
   nobody has asked which.

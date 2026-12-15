@@ -15,6 +15,27 @@
   var V_SEG  = BASE + '/bbb_30fps_320x180_200k/bbb_30fps_320x180_200k_1.m4v';
   var V_SEG2 = BASE + '/bbb_30fps_320x180_200k/bbb_30fps_320x180_200k_2.m4v';
   var V_MIME = 'video/mp4; codecs="avc1.64000d"';
+
+  /* THE HEAVY FIXTURE, for the capacity test only.
+   *
+   * The 200kbps clip above is right for every other test here: small, fast,
+   * and playable on anything. It is the WRONG fixture for finding a buffer
+   * ceiling, because at ~92KB a segment a capable device reaches the test's
+   * own append limit long before it reaches its memory limit - measured on
+   * Chrome, 13.87 MB held with no quota error, which teaches nothing.
+   *
+   * This is the same asset at 1080p: 1.58MB a segment, seventeen times the
+   * bytes per append, so a real ceiling arrives seventeen times sooner. It
+   * costs ONE extra download, because the capacity test appends the same
+   * segment over and over with a moving timestampOffset.
+   *
+   * Only used when the light pass finds no limit, and only when the device
+   * says it can take the codec. A constrained television fails at 200kbps
+   * and never gets here. contracts/device-profile. */
+  var HI = BASE + '/bbb_30fps_1920x1080_8000k/bbb_30fps_1920x1080_8000k';
+  var HI_INIT = HI + '_0.m4v';
+  var HI_SEG  = HI + '_1.m4v';
+  var HI_MIME = 'video/mp4; codecs="avc1.640028"';
   var SEG_DUR = 4;            /* seconds per fixture segment */
 
   var CAPACITY_MAX_APPENDS = 150;   /* 600s ceiling: stop before a desktop runs all day */
@@ -123,6 +144,7 @@
     }
 
     var init = null, seg = null, seg2 = null;
+    var hiInit = null, hiSeg = null;
 
     get(V_INIT, function (e1, a) {
       if (e1) { record('fetch fixture init', false, e1); onDone(tests); return; }
@@ -251,28 +273,38 @@
       });
     }
 
-    /* The headline test: how many seconds will this device actually hold? */
-    function testCapacity(h) {
-      var fresh;
+    /* The headline test: how many BYTES will this device actually hold?
+     *
+     * Two passes. The light one answers for a constrained set, which will
+     * refuse long before the test's own limit. If it does not refuse, the
+     * heavy one asks the question again with seventeen times the bytes per
+     * append, because "no limit found" is not an answer - it is the test
+     * being too small to find one. */
+    function testCapacity(h, heavy) {
+      var useInit = heavy ? hiInit : init;
+      var useSeg = heavy ? hiSeg : seg;
+      var useMime = heavy ? HI_MIME : V_MIME;
+      var label = heavy ? 'buffer capacity (video, 8Mbps 1920x1080)'
+                        : 'buffer capacity (video, 200kbps 320x180)';
       h.dispose();
-      openMse(V_MIME, function (err, h2) {
-        if (err) { record('buffer capacity', false, err); onDone(tests); return; }
-        append(h2.sb, init, function (ie) {
-          if (ie) { record('buffer capacity', false, 'init append failed: ' + ie); h2.dispose(); onDone(tests); return; }
+      openMse(useMime, function (err, h2) {
+        if (err) { record(label, false, err); onDone(tests); return; }
+        append(h2.sb, useInit, function (ie) {
+          if (ie) { record(label, false, 'init append failed: ' + ie); h2.dispose(); onDone(tests); return; }
 
           var n = 0, t0 = Date.now(), lastErr = null;
           function step() {
             if (n >= CAPACITY_MAX_APPENDS || (Date.now() - t0) > CAPACITY_MAX_MS) {
-              finishCapacity(h2, n, bufferedSeconds(h2.sb), 'ceiling reached (test cap, not a device limit)');
+              finishCapacity(h2, n, bufferedSeconds(h2.sb), 'ceiling reached (test cap, not a device limit)', heavy, useSeg, label);
               return;
             }
             try { h2.sb.timestampOffset = n * SEG_DUR; }
-            catch (e) { finishCapacity(h2, n, bufferedSeconds(h2.sb), 'timestampOffset threw: ' + e.name); return; }
+            catch (e) { finishCapacity(h2, n, bufferedSeconds(h2.sb), 'timestampOffset threw: ' + e.name, heavy, useSeg, label); return; }
 
-            append(h2.sb, seg, function (e) {
+            append(h2.sb, useSeg, function (e) {
               if (e) {
                 lastErr = e;
-                finishCapacity(h2, n, bufferedSeconds(h2.sb), String(e));
+                finishCapacity(h2, n, bufferedSeconds(h2.sb), String(e), heavy, useSeg, label);
                 return;
               }
               n++;
@@ -284,7 +316,7 @@
       });
     }
 
-    function finishCapacity(h, appends, seconds, why) {
+    function finishCapacity(h, appends, seconds, why, heavy, usedSeg, label) {
       var quota = /Quota/i.test(why);
 
       /* THE BYTES, WHICH ARE THE PART THAT TRANSFERS.
@@ -295,15 +327,17 @@
        * because every append was the same fixture segment, and a byte
        * ceiling survives a change of bitrate where a seconds one does not.
        * contracts/device-profile. */
-      var bytes = seg ? appends * seg.byteLength : 0;
+      var bytes = usedSeg ? appends * usedSeg.byteLength : 0;
 
-      record('buffer capacity (video, 200kbps 320x180)', true,
+      record(label, true,
              seconds + 's held across ' + appends + ' appends' +
              (bytes ? ' (' + Math.round(bytes / 1024) + ' KiB)' : '') +
              ' — stopped because: ' + why,
              quota
-               ? 'QuotaExceededError at ' + Math.round(bytes / 1024) + ' KiB. That BYTE figure is the real cap and it is what gets remembered: the ' + seconds + 's is only true of this 200kbps fixture and would be roughly thirty times optimistic on a 6Mbps programme.'
-               : 'No quota error before the test ceiling, so the device holds at least ' + Math.round(bytes / 1024) + ' KiB. Re-run against a higher bitrate to find the real cap.');
+               ? 'QuotaExceededError at ' + Math.round(bytes / 1024) + ' KiB. That BYTE figure is the real cap and it is what gets remembered: a figure in SECONDS is only true of the bitrate it was measured at, and would be wildly optimistic on a 6Mbps programme.'
+               : (heavy
+                   ? 'No quota error even at 8Mbps, so this device holds at least ' + Math.round(bytes / 1024) + ' KiB. That is a floor, not a cap, and nothing is recorded as a limit.'
+                   : 'No quota error at 200kbps before the test ceiling. Re-running at 8Mbps to find the real cap.'));
 
       /* Published rather than printed. This number used to exist only as a
          sentence for a human to read and act on, and nobody ever did.
@@ -312,8 +346,41 @@
         onObservation({ kind: quota ? 'quota' : 'held', bytes: bytes, seconds: seconds });
       }
 
+      /* NO LIMIT FOUND IS NOT AN ANSWER. If the light pass ran out of test
+         before the device ran out of memory, ask again with seventeen times
+         the bytes per append. Only once, only when the device says it can
+         take the codec, and never after a real refusal - a set that already
+         said no does not need asking louder. */
+      if (!quota && !heavy && canPlayHeavy()) {
+        loadHeavy(function (ok) {
+          if (!ok) { h.dispose(); onDone(tests); return; }
+          testCapacity(h, true);
+        });
+        return;
+      }
+
       h.dispose();
       onDone(tests);
+    }
+
+    function canPlayHeavy() {
+      try {
+        return !!(w.MediaSource && w.MediaSource.isTypeSupported &&
+                  w.MediaSource.isTypeSupported(HI_MIME));
+      } catch (e) { return false; }
+    }
+
+    /* One extra download, not one per append: the capacity test appends the
+       same segment repeatedly with a moving timestampOffset. */
+    function loadHeavy(cb) {
+      if (hiInit && hiSeg) { cb(true); return; }
+      get(HI_INIT, function (e1, a) {
+        if (e1) { cb(false); return; }
+        get(HI_SEG, function (e2, b) {
+          if (e2) { cb(false); return; }
+          hiInit = a; hiSeg = b; cb(true);
+        });
+      });
     }
   }
 

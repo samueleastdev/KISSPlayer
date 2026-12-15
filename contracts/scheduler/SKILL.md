@@ -169,10 +169,19 @@ that admits it is not:
 - **`mse` uses it for ordering, not rationing.** The loader passes an
   effectively unbounded target, so rules 4 and 5 order the fetches and never
   withhold one. Real buffer targets arrive with the buffer controller.
-- **The migration inside `dash-min.js` is partial.** The scheduler loop runs
-  under a `Session`; the older callbacks in that file still check a
-  `cancelled` flag. The two are ended together and cannot disagree, but there
-  are two mechanisms where the Decision says there should be one.
+- ~~**The migration inside `dash-min.js` is partial.**~~ Finished
+  2026-12-15. The `cancelled` boolean is gone and all fourteen hand-written
+  checks are `session.alive`. It could not disagree with the session, which
+  is exactly why it was worth removing rather than leaving: **a second
+  mechanism that never disagrees is a second mechanism somebody eventually
+  forgets to set.**
+
+  Measured in Chrome: six loads started one second apart against one video
+  element — the channel-switch race, on purpose. All five superseded loads
+  stopped fetching the instant they were replaced (8, 16, 8, 16, 8 segments,
+  unchanged after six further seconds) while the live one carried on, with no
+  errors. That is the failure this Decision exists for, demonstrated rather
+  than asserted.
 - **There is no ABR.** `pick()` chooses a *stream*, never a *rendition*. The
   estimator and controller in the component map are still unwritten, and the
   learning amendment (2026-12-14) describes what they must not become.

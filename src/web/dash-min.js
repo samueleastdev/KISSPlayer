@@ -686,17 +686,17 @@
   function play(opts) {
     var url = opts.url, video = opts.video, log = opts.onLog || function () {};
     var onStat = opts.onStat || function () {};
-    var cancelled = false;
-
-    /* Decision 2: cancellation is structural. The session owns every async
-       continuation the scheduler loop starts, so a superseded load cannot
-       keep appending into buffers the next one is tearing down - the race
-       that rapid channel switching is, on purpose, repeatedly.
+    /* Decision 2: cancellation is structural, and there is now exactly ONE
+       mechanism for it.
        
-       `cancelled` is still here and still checked by the older callbacks in
-       this file. The two are ended together and never disagree; migrating the
-       remaining checks is recorded as not done in contracts/scheduler rather
-       than half-finished in silence. */
+       The session owns every async continuation this file starts, so a
+       superseded load cannot keep appending into buffers the next one is
+       tearing down - the race that rapid channel switching is, on purpose,
+       repeatedly. A `cancelled` boolean used to sit beside it, checked by
+       hand at seventeen call sites. The two were ended together and could
+       not disagree, which is exactly why it was worth removing rather than
+       leaving: a second mechanism that never disagrees is a second mechanism
+       somebody will eventually forget to set. */
     var session = new w.KissScheduler.Session();
 
     /* What this set has already taught us, and where new lessons go.
@@ -723,19 +723,19 @@
     var t0 = Date.now();
 
     function fail(msg) {
-      if (cancelled) return;
+      if (!session.alive) return;
       stat.errors.push(msg);
       log('FAIL ' + msg);
       onStat(stat);
     }
 
     get(url, '', function (err, text) {
-      if (cancelled) return;
+      if (!session.alive) return;
       if (err) { fail('manifest: ' + err); return; }
       log('manifest ' + text.length + ' bytes');
 
       parseMpd(text, url, function (pe, mpd) {
-        if (cancelled) return;
+        if (!session.alive) return;
         if (pe) { fail(pe); return; }
 
         stat.periods = mpd.periods.length;
@@ -876,7 +876,7 @@
          LG: every segment appended, no "first frame" line, no picture. */
       var started = false;
       function onPlayable() {
-        if (started || cancelled) return;
+        if (started || !session.alive) return;
         started = true;
         stat.firstFrameMs = Date.now() - t0;
         observe({ kind: 'firstFrame', ms: stat.firstFrameMs });
@@ -928,7 +928,6 @@
       if (opts.onText && textTracks) opts.onText(textTracks);
 
       opts.onDispose && opts.onDispose(function () {
-        cancelled = true;
         session.end();
         try { stopGapWatch(); } catch (e) {}
         try { stopFreezeWatch(); } catch (e) {}
@@ -938,7 +937,7 @@
       });
 
       ms.addEventListener('sourceopen', function () {
-        if (cancelled) return;
+        if (!session.alive) return;
         /* Video and, when the stream has one and the device will take it,
            audio. The probe was video-only for a long time, which is fine for
            "did the bytes append" and useless for "does this look right to a
@@ -1230,7 +1229,7 @@
         }
 
         function room(next) {
-          if (cancelled) return;
+          if (!session.alive) return;
           var ahead = aheadTarget();
 
           /* THE STARTUP BURST USED TO BE UNTHROTTLED, because this read
@@ -1279,11 +1278,11 @@
         }
 
         function evict(next) {
-          if (cancelled) return;
+          if (!session.alive) return;
           if (!behindTarget()) { next(); return; }
           var k = 0;
           (function step() {
-            if (cancelled) return;
+            if (!session.alive) return;
             if (k >= tracks.length) { next(); return; }
             evictOne(tracks[k++], step);
           })();
@@ -1300,7 +1299,7 @@
         }
 
         function nextPeriod() {
-          if (cancelled) return;
+          if (!session.alive) return;
           if (pi >= periods.length) {
             log('all periods appended, ' + timelineBase.toFixed(2) + 's contiguous');
             try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
@@ -1528,7 +1527,7 @@
               }
             }
             appendOne(c.track.sb, data, function (ae) {
-              if (cancelled) return;
+              if (!session.alive) return;
               if (ae) {
                 log('WARN append ' + c.track.kind + ' seg ' + seg.number + ': ' + ae);
                 /* THE NUMBER THIS WHOLE MODULE EXISTS FOR. The set refused
@@ -1715,14 +1714,14 @@
           function firstSegments() {
             var fi = 0;
             (function nextFirst() {
-              if (cancelled) return;
+              if (!session.alive) return;
               if (fi >= ctx.length) { remaining(); return; }
               var c = ctx[fi++];
               var s0 = c.segs[0];
               if (!s0) { nextFirst(); return; }
               var u0 = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, s0.number, s0.time));
               get(u0, 'arraybuffer', function (se, sd) {
-                if (cancelled) return;
+                if (!session.alive) return;
                 if (se) { log('WARN ' + c.track.kind + ' segment ' + s0.number + ': ' + se); endPeriod(); return; }
 
                 var baseTime = tfdtBaseTime(sd);
@@ -1791,18 +1790,18 @@
           /* Step 1: every init segment, before any media. */
           var ci = 0;
           (function nextInit() {
-            if (cancelled) return;
+            if (!session.alive) return;
             if (ci >= ctx.length) { firstSegments(); return; }
             var c = ctx[ci++];
             var initUrl = resolve(c.rep.base, c.tmpl.subst(c.tmpl.initTpl, 0, 0));
             get(initUrl, 'arraybuffer', function (e, data) {
-              if (cancelled) return;
+              if (!session.alive) return;
               if (e) { log('WARN ' + c.track.kind + ' init failed: ' + e); endPeriod(); return; }
               stat.bytes += data.byteLength;
               var ts = mdhdTimescale(data);
               if (ts) c.track.timescale = ts;
               appendOne(c.track.sb, data, function (ae) {
-                if (cancelled) return;
+                if (!session.alive) return;
                 if (ae) { log('WARN ' + c.track.kind + ' init append: ' + ae); endPeriod(); return; }
                 nextInit();
               });
@@ -1826,7 +1825,7 @@
       setTimeout(function () { if (settled) return; settled = true; off(); cb('updateend timeout'); }, 20000);
     }
 
-    return { cancel: function () { cancelled = true; session.end(); } };
+    return { cancel: function () { session.end(); } };
   }
 
   w.KissDashProbe = { play: play, parseMpd: parseMpd, scanEmsg: scanEmsg };

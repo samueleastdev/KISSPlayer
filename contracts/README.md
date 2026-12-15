@@ -16,6 +16,7 @@ afterwards. Never just change the code.**
 | [player-api](player-api/SKILL.md) | The surface an application sees. What the player may ask an embedder to know, and what it must derive |
 | [scheduler](scheduler/SKILL.md) | The one streaming loop, and the session that owns every request it starts. Gated |
 | [buffer](buffer/SKILL.md) | How deep to hold ahead of the playhead and how much to keep behind. Gated |
+| [abr](abr/SKILL.md) | Which rendition, and the throughput estimate behind it. Gated |
 | [device-profile](device-profile/SKILL.md) | What a device has already taught us, kept between sessions. Gated |
 
 ## Why these exist as prose
@@ -68,6 +69,7 @@ and documents drift.
 | The shape of the API an app writes against | player-api | `./build.sh api-shape` (token evidence, not API quality) |
 | What the loop fetches next | scheduler | `./build.sh scheduler` (decision logic; not that a client asks it) |
 | How deep to buffer | buffer | `./build.sh buffer` (targets; not that a client applies them) |
+| Which rendition | abr | `./build.sh abr` (policy; not that a client switches) |
 | What a device taught us | device-profile | `./build.sh profile` (the fold; not that a client stores one) |
 | MediaTailor beacons and seeking | mediatailor | `./build.sh mediatailor` (logic; never run against AWS) |
 

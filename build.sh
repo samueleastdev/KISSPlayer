@@ -76,6 +76,7 @@ Utilities:
   buffer        Check buffer targets against contracts/buffer.
   profile       Check the device profile against contracts/device-profile.
   mediatailor   Check MediaTailor SSAI against contracts/mediatailor.
+  abr           Check rendition selection against contracts/abr.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1585,6 +1586,152 @@ console.log(`${G}MediaTailor holds: ${doc.cases.length} case(s) and 4 properties
 NODE
 }
 
+check_abr() {
+    echo -e "${GREEN}ABR${NC}"
+    echo -e "${DIM}contracts/abr: which rendition. Down fast and any distance,${NC}"
+    echo -e "${DIM}up one rung and only with buffer and headroom.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/abr/cases.json" \
+    IMPL="$BASE_DIR/src/web/abr.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0;
+
+for (const c of doc.cases) {
+  const ladder = c.ladder || doc.ladder;
+  const got = impl.choose(Object.assign({ renditions: ladder }, c.state));
+  if (got !== c.expect) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       ${D}expected rendition ${c.expect}, got ${got}${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else {
+    const br = ladder[got] ? Math.round(ladder[got].bitrate / 1000) + 'kbps' : '-';
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${got} (${br})${N}`);
+  }
+}
+
+// Properties over the whole input space that matters. These are the ones a
+// table can only sample, and the ones a rebuffer comes from.
+function sweep() {
+  const bad = [];
+  const ladder = doc.ladder;
+  const rates = [0, 50e3, 300e3, 900e3, 1.2e6, 2.5e6, 4e6, 7e6, 20e6];
+  const buffers = [0, 2, 10, 20, 40];
+
+  for (const tp of rates) {
+    for (const buf of buffers) {
+      for (let cur = -1; cur < ladder.length; cur++) {
+        const got = impl.choose({ renditions: ladder, current: cur,
+          throughputBps: tp, bufferedAhead: buf, bufferTarget: 30 });
+
+        // 1. Always a real rendition. "Nowhere to go" must never be -1.
+        if (!(got >= 0 && got < ladder.length)) {
+          bad.push(`chose ${got} with ${ladder.length} renditions`);
+          continue;
+        }
+
+        // 2. NEVER CLIMB MORE THAN ONE RUNG. The single most expensive
+        //    mistake an ABR can make, because the bet is invisible until it
+        //    is lost.
+        if (cur >= 0) {
+          const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
+          const rankOf = i => order.indexOf(i);
+          if (rankOf(got) > rankOf(cur) + 1) {
+            bad.push(`climbed ${rankOf(got) - rankOf(cur)} rungs at ${tp}bps, buffer ${buf}`);
+          }
+        }
+
+        // 3. NEVER CLIMB WHILE STARVING. A low buffer may only ever go down
+        //    or stay.
+        if (cur >= 0 && buf < 30 * impl.UP_BUFFER_FRACTION) {
+          const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
+          if (order.indexOf(got) > order.indexOf(cur)) {
+            bad.push(`climbed with only ${buf}s buffered at ${tp}bps`);
+          }
+        }
+
+        // 4. Never choose above measured throughput UNLESS nothing fits,
+        //    in which case it must be the cheapest rung there is.
+        if (tp > 0 && ladder[got].bitrate > tp) {
+          const cheapest = Math.min.apply(null, ladder.map(r => r.bitrate));
+          if (ladder[got].bitrate !== cheapest) {
+            bad.push(`chose ${ladder[got].bitrate}bps on a ${tp}bps line`);
+          }
+        }
+      }
+    }
+  }
+
+  // 5. MONOTONIC IN THROUGHPUT. More bandwidth must never select a cheaper
+  //    rendition, or the ladder oscillates for reasons nobody can explain.
+  for (const buf of buffers) {
+    for (let cur = -1; cur < ladder.length; cur++) {
+      let last = -1;
+      for (const tp of rates.slice(1)) {
+        const got = impl.choose({ renditions: ladder, current: cur,
+          throughputBps: tp, bufferedAhead: buf, bufferTarget: 30 });
+        const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
+        const rank = order.indexOf(got);
+        if (last >= 0 && rank < last) {
+          bad.push(`more throughput chose a lower rendition (buffer ${buf}, current ${cur}, at ${tp}bps)`);
+        }
+        last = rank;
+      }
+    }
+  }
+
+  // 6. The estimator must ignore a sample with no elapsed time. A cached
+  //    segment resolving in zero milliseconds reports infinite bandwidth and
+  //    sends the player straight to the top rung.
+  const e0 = impl.sample(impl.emptyEstimate(), 1e6, 0, 4);
+  if (impl.throughput(e0) !== 0) bad.push('a zero-time sample became a measurement');
+
+  // 7. A collapse must be believed quickly, and a windfall slowly. That
+  //    asymmetry is the entire reason there are two horizons.
+  let e = impl.emptyEstimate();
+  for (let i = 0; i < 10; i++) e = impl.sample(e, 5e6 / 8, 1, 4);   // 5 Mbps
+  const steady = impl.throughput(e);
+  let collapsed = e, risen = e;
+  collapsed = impl.sample(collapsed, 0.5e6 / 8, 1, 4);              // one bad segment
+  risen = impl.sample(risen, 50e6 / 8, 1, 4);                       // one great one
+  // Compared as RATIOS, because a tenfold fall and a tenfold rise are only
+  // symmetric in that form. A fall to 0.33x is a bigger move than a rise to
+  // 3.0x is not - it is the same move - so the fall's reciprocal is what the
+  // rise has to beat for the asymmetry to be real.
+  const fallRatio = impl.throughput(collapsed) / steady;        // < 1
+  const riseRatio = impl.throughput(risen) / steady;            // > 1
+  if (!(riseRatio < 1 / fallRatio)) {
+    bad.push(`a windfall moved the estimate to ${riseRatio.toFixed(2)}x while a ` +
+             `collapse moved it to ${fallRatio.toFixed(2)}x - the player is more ` +
+             `eager to climb than to fall, which is how an ABR oscillates`);
+  }
+  return bad;
+}
+
+const problems = sweep();
+if (problems.length) {
+  failed += problems.length;
+  for (const p of problems.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
+  if (problems.length > 6) console.log(`       ${D}and ${problems.length - 6} more${N}`);
+} else {
+  console.log(`  ${G}ok${N}   properties: never climbs more than one rung or while starving,`);
+  console.log(`       ${D}never above throughput, monotonic in bandwidth, and a collapse moves${N}`);
+  console.log(`       ${D}the estimate further than a windfall${N}`);
+}
+
+console.log();
+if (failed) { console.log(`${R}${failed} ABR failure(s).${N}`); process.exit(1); }
+console.log(`${G}ABR holds: ${doc.cases.length} case(s) and 7 properties.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2380,6 +2527,7 @@ case "$TARGET" in
     buffer)         check_buffer ;;
     profile)        check_profile ;;
     mediatailor)    check_mediatailor ;;
+    abr)            check_abr ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

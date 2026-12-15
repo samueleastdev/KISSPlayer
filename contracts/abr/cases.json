@@ -1,0 +1,92 @@
+{
+  "note": "Which rendition to play. Evidence in, an index out, nothing remembered - the pure-policy rule from the 2026-12-14 amendment. The ladder is the same in every case so the cases differ only in the thing under test. contracts/abr/SKILL.md is the prose.",
+  "schema": "kiss-abr/1",
+  "ladder": [
+    { "bitrate": 400000 },
+    { "bitrate": 1000000 },
+    { "bitrate": 3000000 },
+    { "bitrate": 6000000 }
+  ],
+  "cases": [
+    {
+      "name": "nothing measured yet starts at the bottom",
+      "why": "The first segment is the only thing between a viewer and a picture. A learned starting rendition is a device fact and belongs in the profile, not in a guess made here.",
+      "state": { "current": -1, "throughputBps": 0, "bufferedAhead": 0, "bufferTarget": 8 },
+      "expect": 0
+    },
+    {
+      "name": "a caller may name the starting rendition",
+      "why": "Once the device profile knows what this set sustained last time, startup stops being blind. The policy takes it rather than inventing it.",
+      "state": { "current": -1, "throughputBps": 0, "bufferedAhead": 0, "bufferTarget": 8, "startupIndex": 2 },
+      "expect": 2
+    },
+    {
+      "name": "up is one rung, with buffer and headroom",
+      "why": "A two-rung jump bets that the next segment is like the last one, and losing that bet costs a rebuffer the viewer sees. 2.5Mbps sustains the 1Mbps rung with room; it does not get 3Mbps in one move.",
+      "state": { "current": 0, "throughputBps": 2500000, "bufferedAhead": 20, "bufferTarget": 30 },
+      "expect": 1
+    },
+    {
+      "name": "no step up while the buffer is starving",
+      "why": "Climbing during a dip is how a player turns a wobble into a stall. The network looks fine; the buffer says otherwise, and the buffer is the one the viewer feels.",
+      "state": { "current": 0, "throughputBps": 2500000, "bufferedAhead": 3, "bufferTarget": 30 },
+      "expect": 0
+    },
+    {
+      "name": "no step up without headroom",
+      "why": "The measurement is of the past and the segment is in the future. A rendition that exactly matches measured throughput has no room for the next segment being larger.",
+      "state": { "current": 0, "throughputBps": 1050000, "bufferedAhead": 25, "bufferTarget": 30 },
+      "expect": 0
+    },
+    {
+      "name": "down is immediate and any distance",
+      "why": "If what is playing costs more than the network gives, the buffer is ALREADY draining. Stepping one rung at a time drains it more slowly rather than stopping it.",
+      "state": { "current": 3, "throughputBps": 900000, "bufferedAhead": 20, "bufferTarget": 30 },
+      "expect": 0
+    },
+    {
+      "name": "down ignores the buffer rule entirely",
+      "why": "The buffer gate guards climbing, not falling. Refusing to drop because the buffer is low is refusing to act on the one signal that says you must.",
+      "state": { "current": 3, "throughputBps": 1200000, "bufferedAhead": 1, "bufferTarget": 30 },
+      "expect": 1
+    },
+    {
+      "name": "a device byte ceiling is a bitrate ceiling",
+      "why": "A set holds BYTES and the buffer wants SECONDS; together they cap bits per second. 1.5MB over a 30s target is 400kbps, so a 9Mbps network still gets the bottom rung - that rendition could never be buffered to target however fast the line is. The ABR consequence of the byte-versus-seconds correction in contracts/device-profile.",
+      "state": { "current": -1, "throughputBps": 9000000, "bufferedAhead": 20, "bufferTarget": 30, "deviceByteCap": 1500000 },
+      "expect": 0
+    },
+    {
+      "name": "a generous byte ceiling does not interfere",
+      "why": "The clamp must be invisible when the device can hold what the network can deliver, or every measured set would be quietly throttled.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "deviceByteCap": 40000000 },
+      "expect": 2
+    },
+    {
+      "name": "a ceiling that falls below what is playing pulls it down",
+      "why": "A profile learned mid-session, or a buffer target that shrank. Staying put keeps buffering something that cannot reach target, which is a stall with a full-looking plan.",
+      "state": { "current": 3, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "deviceByteCap": 4000000 },
+      "expect": 1
+    },
+    {
+      "name": "a ladder in the wrong order still steps correctly",
+      "why": "A manifest is not promised to list renditions in any order, and 'one rung up' is meaningless until they are sorted. The answer is an index into the ORIGINAL array so no caller has to know that happened.",
+      "ladder": [ { "bitrate": 3000000 }, { "bitrate": 400000 }, { "bitrate": 1000000 } ],
+      "state": { "current": 1, "throughputBps": 2500000, "bufferedAhead": 20, "bufferTarget": 30 },
+      "expect": 2
+    },
+    {
+      "name": "a single-rendition stream has nowhere to go",
+      "why": "Plenty of streams have one rendition. Every rule must degrade to 'stay', not to an index that does not exist.",
+      "ladder": [ { "bitrate": 3000000 } ],
+      "state": { "current": 0, "throughputBps": 50000, "bufferedAhead": 1, "bufferTarget": 30 },
+      "expect": 0
+    },
+    {
+      "name": "a network below every rendition gets the cheapest",
+      "why": "There is no rendition that fits, so the honest answer is the least bad one. Returning nothing would stop playback over a slow patch.",
+      "state": { "current": 2, "throughputBps": 50000, "bufferedAhead": 5, "bufferTarget": 30 },
+      "expect": 0
+    }
+  ]
+}

@@ -191,6 +191,7 @@
       }
 
       var reps = kids(as, 'Representation'), best = null;
+      var ladder = [];
       for (k = 0; k < reps.length; k++) {
         var r = reps[k];
         var bw = +attr(r, 'bandwidth', 0);
@@ -208,10 +209,17 @@
           tmpl: parseTemplate(tmplEl, attr(r, 'id', 'R' + k), bw)
         };
         if (!cand.tmpl) continue;
-        /* lowest bandwidth: fastest to fetch, least likely to be the variable */
+        ladder.push(cand);
+        /* The lowest is still what a period STARTS on when nothing has been
+           measured: fastest to fetch, and the only thing between a viewer and
+           a picture. contracts/abr decides where to go from there. */
         if (!best || cand.bandwidth < best.bandwidth) best = cand;
       }
       if (!best) continue;
+      /* THE WHOLE LADDER IS KEPT NOW. It used to be discarded the moment the
+         cheapest rendition was found, which made this a probe rather than a
+         player: there was nothing to switch to. contracts/abr. */
+      best.ladder = ladder;
 
       var isVideo = ct.indexOf('video') >= 0 || (best.mime || '').indexOf('video') >= 0;
       var isAudio = ct.indexOf('audio') >= 0 || (best.mime || '').indexOf('audio') >= 0;
@@ -668,6 +676,9 @@
      * profile and hands it back. contracts/player-api permits that: where a
      * device keeps files is the one thing a player genuinely cannot derive.
      * contracts/device-profile is what it means. */
+    /* Measured throughput, folded one completed segment at a time.
+       contracts/abr. Lives for the load, like everything else here. */
+    var estimate = w.KissAbr.emptyEstimate();
     var profile = opts.profile || null;
     var platform = opts.platform || {};
     function observe(o) {
@@ -1373,6 +1384,50 @@
           for (k = 0; k < tracks.length; k++) {
             var tr = tracks[k];
             var rep = tr.kind === 'video' ? period.video : period.audio;
+
+            /* ABR, AT THE PERIOD BOUNDARY AND ONLY THERE.
+             *
+             * A period boundary is already an init-segment boundary here, so
+             * changing rendition costs nothing extra and needs no
+             * changeType() - which the conformance panel probes precisely
+             * because old sets disagree about whether it exists, let alone
+             * works. Switching mid-period is the valuable version and is
+             * recorded as not done rather than attempted blind on hardware
+             * nobody has measured. contracts/abr. */
+            if (rep && rep.ladder && rep.ladder.length > 1) {
+              var tp = w.KissAbr.throughput(estimate);
+              var cur = -1, li;
+              for (li = 0; li < rep.ladder.length; li++) {
+                if (rep.ladder[li] === rep) { cur = li; break; }
+              }
+              var pick = w.KissAbr.choose({
+                renditions: rep.ladder,
+                current: cur,
+                throughputBps: tp,
+                bufferedAhead: bufferedAhead(),
+                bufferTarget: aheadTarget(),
+                /* A byte ceiling is a bitrate ceiling once a buffer depth is
+                   wanted, which is the ABR consequence of the byte-versus-
+                   seconds correction. contracts/device-profile. */
+                deviceByteCap: (profile && profile.quotaBytes) || 0
+              });
+              if (pick >= 0 && rep.ladder[pick] && rep.ladder[pick] !== rep) {
+                var was = rep;
+                rep = rep.ladder[pick];
+                rep.ladder = was.ladder;
+                /* EVERY INPUT THAT PRODUCED THE DECISION, not just the
+                   outcome. An ABR line reading "927 -> 1866" is unarguable
+                   either way; one that also says what was measured and how
+                   full the buffer was can be checked against
+                   contracts/abr by anyone reading a log off a television. */
+                log('abr: ' + tr.kind + ' ' + Math.round(was.bandwidth / 1000) +
+                    'kbps -> ' + Math.round(rep.bandwidth / 1000) + 'kbps' +
+                    ' [rung ' + cur + '->' + pick + ' of ' + rep.ladder.length +
+                    ', measured ' + (tp ? Math.round(tp / 1000) + 'kbps' : 'nothing') +
+                    ', buffer ' + bufferedAhead().toFixed(1) + '/' + aheadTarget() + 's]');
+              }
+            }
+
             if (!rep || !rep.tmpl) {
               if (tr.kind === 'audio') log('period has no audio representation; video only here');
               continue;
@@ -1549,8 +1604,15 @@
               var seg = c.segs[c.next++];
               room(session.guard(function () {
                 var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
+                var t0 = Date.now();
                 get(su, 'arraybuffer', session.guard(function (se2, sd2) {
                   if (se2) { log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2); endPeriod(); return; }
+                  /* Weighted by the MEDIA it carries, so a four-second
+                     segment counts for twice a two-second one and a cached
+                     one that resolved instantly is ignored rather than
+                     reported as infinite bandwidth. contracts/abr. */
+                  estimate = w.KissAbr.sample(estimate, sd2.byteLength,
+                                              (Date.now() - t0) / 1000, seg.dur || 0);
                   appendSeg(c, seg, sd2, function () { evict(session.guard(tick)); });
                 }));
               }));

@@ -1,0 +1,413 @@
+{
+  "note": "AWS MediaTailor with client-side reporting. Every case names an `op` on src/web/mediatailor.js and the answer it must give. The times are all on the STITCHED timeline, because that is what MediaTailor reports and what the player's playhead reads. contracts/mediatailor/SKILL.md is the prose.",
+  "schema": "kiss-mediatailor/1",
+  "fixtures": {
+    "pod": {
+      "avails": [
+        {
+          "availId": "a1",
+          "startTimeInSeconds": 60,
+          "durationInSeconds": 30,
+          "ads": [
+            {
+              "adId": "ad1",
+              "startTimeInSeconds": 60,
+              "durationInSeconds": 10,
+              "trackingEvents": [
+                {
+                  "eventType": "impression",
+                  "beaconUrls": [
+                    "https://adsrv/i1"
+                  ]
+                },
+                {
+                  "eventType": "firstQuartile",
+                  "beaconUrls": [
+                    "https://adsrv/q1"
+                  ]
+                },
+                {
+                  "eventType": "complete",
+                  "beaconUrls": [
+                    "https://adsrv/c1"
+                  ]
+                }
+              ]
+            },
+            {
+              "adId": "ad2",
+              "startTimeInSeconds": 70,
+              "durationInSeconds": 10,
+              "trackingEvents": [
+                {
+                  "eventType": "impression",
+                  "beaconUrls": [
+                    "https://adsrv/i2"
+                  ]
+                }
+              ]
+            },
+            {
+              "adId": "ad3",
+              "startTimeInSeconds": 80,
+              "durationInSeconds": 10,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    },
+    "twoBreaks": {
+      "avails": [
+        {
+          "availId": "late",
+          "startTimeInSeconds": 300,
+          "durationInSeconds": 20,
+          "ads": [
+            {
+              "adId": "x",
+              "startTimeInSeconds": 300,
+              "durationInSeconds": 20,
+              "trackingEvents": []
+            }
+          ]
+        },
+        {
+          "availId": "pre",
+          "startTimeInSeconds": 0,
+          "durationInSeconds": 15,
+          "ads": [
+            {
+              "adId": "p",
+              "startTimeInSeconds": 0,
+              "durationInSeconds": 15,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    },
+    "noDurations": {
+      "avails": [
+        {
+          "availId": "a1",
+          "startTimeInSeconds": 10,
+          "ads": [
+            {
+              "adId": "good",
+              "startTimeInSeconds": 10,
+              "durationInSeconds": 12,
+              "trackingEvents": []
+            },
+            {
+              "adId": "broken",
+              "startTimeInSeconds": 22,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    },
+    "liveFirst": {
+      "avails": [
+        {
+          "availId": "a1",
+          "startTimeInSeconds": 100,
+          "durationInSeconds": 30,
+          "ads": [
+            {
+              "adId": "ad1",
+              "startTimeInSeconds": 100,
+              "durationInSeconds": 30,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    },
+    "liveLater": {
+      "avails": [
+        {
+          "availId": "a1",
+          "startTimeInSeconds": 101,
+          "durationInSeconds": 45,
+          "ads": [
+            {
+              "adId": "ad1",
+              "startTimeInSeconds": 100,
+              "durationInSeconds": 30,
+              "trackingEvents": []
+            },
+            {
+              "adId": "ad2",
+              "startTimeInSeconds": 130,
+              "durationInSeconds": 15,
+              "trackingEvents": []
+            }
+          ]
+        },
+        {
+          "availId": "a2",
+          "startTimeInSeconds": 400,
+          "durationInSeconds": 20,
+          "ads": [
+            {
+              "adId": "ad3",
+              "startTimeInSeconds": 400,
+              "durationInSeconds": 20,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    },
+    "liveSlid": {
+      "avails": [
+        {
+          "availId": "a2",
+          "startTimeInSeconds": 400,
+          "durationInSeconds": 20,
+          "ads": [
+            {
+              "adId": "ad3",
+              "startTimeInSeconds": 400,
+              "durationInSeconds": 20,
+              "trackingEvents": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "op": "parse",
+      "fixture": "pod",
+      "name": "an avail becomes one break carrying a numbered pod",
+      "why": "The break is what the timeline draws and what TimeBase converts through; the adverts inside it are what the badge counts. One concept each, and neither invented here - they are the shapes the player already had.",
+      "expect": {
+        "breaks": 1,
+        "at": 60,
+        "dur": 30,
+        "ads": 3,
+        "numbering": [
+          "1/3",
+          "2/3",
+          "3/3"
+        ]
+      }
+    },
+    {
+      "op": "parse",
+      "fixture": "twoBreaks",
+      "name": "breaks are sorted and indexed by position, not by document order",
+      "why": "A tracking document is not promised to be ordered, and the timeline, the badge and the seek rule all walk it in order. 'break 1 of 2' must mean the first one the viewer reaches.",
+      "expect": {
+        "breaks": 2,
+        "firstAvailId": "pre",
+        "indexes": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "op": "parse",
+      "fixture": "noDurations",
+      "name": "an advert with no duration is dropped and the pod still plays",
+      "why": "Every quartile of a zero-length advert lands at the same instant, so it would fire six beacons at once for something nobody saw. Dropping one advert is survivable; the break is not abandoned.",
+      "expect": {
+        "breaks": 1,
+        "ads": 1,
+        "dur": 12
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "pod",
+      "name": "impression and start fire as the first advert begins",
+      "from": 59,
+      "to": 61,
+      "fired": {},
+      "seeked": false,
+      "why": "The playhead crossing the advert's start is the moment it was seen. Driven by the playhead rather than a timer, so a pause or a stall fires nothing for free.",
+      "expect": {
+        "events": [
+          "impression",
+          "start"
+        ],
+        "urls": [
+          "https://adsrv/i1"
+        ]
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "pod",
+      "name": "quartiles are fractions of the ADVERT, not of the break",
+      "why": "A 30s pod of three 10s adverts has twelve quartile events, not four. Reporting the break's quartiles would bill three advertisers for one set of moments.",
+      "from": 62,
+      "to": 63,
+      "fired": {},
+      "seeked": false,
+      "expect": {
+        "events": [
+          "firstQuartile"
+        ],
+        "urls": [
+          "https://adsrv/q1"
+        ]
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "pod",
+      "name": "a beacon already fired never fires twice",
+      "why": "Re-entering a break after a rewind must not bill the advertiser again. The fired set is keyed by advert and event, not by position.",
+      "from": 59,
+      "to": 61,
+      "fired": {
+        "ad1/impression": true,
+        "ad1/start": true
+      },
+      "seeked": false,
+      "expect": {
+        "events": []
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "pod",
+      "name": "a seek fires nothing at all",
+      "why": "A jump from 10s to 400s did not watch the adverts in between. Reporting them as seen is the error that ends a contract, and it is indistinguishable from honest reporting at the server.",
+      "from": 10,
+      "to": 400,
+      "fired": {},
+      "seeked": true,
+      "expect": {
+        "events": []
+      }
+    },
+    {
+      "op": "beacons",
+      "fixture": "pod",
+      "name": "a pod boundary ends one advert and starts the next at the same instant",
+      "why": "The implementation was right and this case was wrong. At 80s ad2 completes and ad3 begins - the same instant, because a stitched pod has no gap between its adverts - so the window carries ad2's `complete` AND ad3's `impression`/`start`. Ordering matters: the advert that finished must be reported finished before the next is reported started, or a report reads as two overlapping adverts. ad2 declares no complete beacon and ad3 declares none at all, which is normal: the moment is still a lifecycle event the host needs, so it is reported with an empty url list rather than skipped.",
+      "from": 79,
+      "to": 81,
+      "fired": {},
+      "seeked": false,
+      "expect": {
+        "events": [
+          "complete",
+          "impression",
+          "start"
+        ],
+        "urls": []
+      }
+    },
+    {
+      "op": "state",
+      "fixture": "pod",
+      "at": 75,
+      "name": "the badge counts the advert within the pod",
+      "why": "contracts/demo-layout already draws this. MediaTailor supplies the same state rather than a second description of an advert.",
+      "expect": {
+        "podIndex": 2,
+        "podCount": 3,
+        "breakIndex": 1,
+        "breakCount": 1,
+        "remaining": 5
+      }
+    },
+    {
+      "op": "state",
+      "fixture": "pod",
+      "at": 120,
+      "name": "outside a break there is no badge",
+      "why": "Null is what the badge treats as 'draw nothing'. A badge that lingers over content is worse than none.",
+      "expect": null
+    },
+    {
+      "op": "seek",
+      "fixture": "twoBreaks",
+      "name": "seeking past an unwatched break lands at its start",
+      "from": 100,
+      "to": 400,
+      "watched": {},
+      "why": "The viewer meets the break rather than skipping it. Landing at the start, not refusing the seek, because a refused seek looks like a broken remote.",
+      "expect": 300
+    },
+    {
+      "op": "seek",
+      "fixture": "twoBreaks",
+      "name": "a break already watched is no longer a wall",
+      "from": 100,
+      "to": 400,
+      "watched": {
+        "late": true
+      },
+      "why": "A viewer who rewinds must not be held hostage by an advert they already sat through.",
+      "expect": 400
+    },
+    {
+      "op": "seek",
+      "fixture": "twoBreaks",
+      "name": "seeking backwards is always allowed",
+      "from": 400,
+      "to": 100,
+      "watched": {},
+      "why": "Rewinding has never been a way to avoid an advert, and blocking it is how a player feels broken.",
+      "expect": 100
+    },
+    {
+      "op": "seek",
+      "fixture": "twoBreaks",
+      "name": "a seek landing inside an unwatched break snaps to its start",
+      "from": 100,
+      "to": 310,
+      "watched": {},
+      "why": "The implementation was right and this case was wrong. 'You may not skip an unwatched break' has to mean you cannot skip INTO the middle of one either - landing at 310 would show half a pod, fire nothing (the jump was a seek), and let the viewer past the rest. Snapping to the start of the break is the same rule applied consistently.",
+      "expect": 300
+    },
+    {
+      "op": "merge",
+      "previous": "liveFirst",
+      "next": "liveLater",
+      "watching": null,
+      "name": "a live refresh adds new avails and fills a pod in",
+      "why": "MediaTailor only ever describes the window it can see. Avails appear as they are decided and pods fill in as each advert is chosen, so a refresh is normal traffic rather than a change of plan.",
+      "expect": {
+        "breaks": 2,
+        "firstAds": 2,
+        "firstAt": 101
+      }
+    },
+    {
+      "op": "merge",
+      "previous": "liveFirst",
+      "next": "liveLater",
+      "watching": "a1",
+      "name": "an avail being watched does not have its timing moved underneath the playhead",
+      "why": "The break the viewer is inside cannot start somewhere else mid-advert: the badge would jump, the countdown would lie and the seek wall would move. Its pod may still grow, because MediaTailor fills one in as it decides it.",
+      "expect": {
+        "breaks": 2,
+        "firstAds": 2,
+        "firstAt": 100,
+        "firstDur": 30
+      }
+    },
+    {
+      "op": "merge",
+      "previous": "liveLater",
+      "next": "liveSlid",
+      "watching": null,
+      "name": "an avail the window has slid past is gone",
+      "why": "Keeping it would leave a seek wall and a timeline block for adverts the server has forgotten. Newer data wins for what is present; what is absent stays absent.",
+      "expect": {
+        "breaks": 1,
+        "firstAvailId": "a2"
+      }
+    }
+  ]
+}

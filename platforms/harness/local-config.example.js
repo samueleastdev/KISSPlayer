@@ -26,6 +26,37 @@ window.KISS_LOCAL = {
     contentId: '6a70656a40f957eb6b2e16ed'    // sample: Jamiroquai - Love Foolosophy
   },
 
+  /* S3Bubble source. The harness asks the playback API for a document, which
+     gives it every protocol the asset has, the DRM block and the ad breaks.
+
+     There is no API key: access is controlled by an origin allowlist compiled
+     into the asset. So nothing here is a credential - the code is an asset
+     identifier and the base url is an address - and both are safe in this
+     committed example. That is the difference from the otnet block above, and
+     it changes when a key is introduced. */
+  s3bubble: {
+    baseUrl: 'http://localhost:8801',        // or the publisher's own delivery domain
+    code: null                               // e.g. 'x3TKqgxmC2tG'
+  },
+
+  /* AWS MediaTailor, SSAI with client-side reporting.
+     contracts/mediatailor.
+
+     `sessionUrl` is a SESSION INITIALISATION endpoint, not a manifest - the
+     player POSTs to it and plays the manifestUrl that comes back. Pointing
+     this at a content manifest gets the programme with no adverts in it,
+     which looks like success and is the commonest way to get this wrong.
+
+     Nothing here is a credential: the endpoint is an address and adParams
+     are targeting values a publisher chooses. It is still gitignored,
+     because a session prefix identifies somebody's AWS account and their
+     origin, and that is theirs to publish rather than ours. */
+  mediatailor: {
+    sessionUrl: null,     // e.g. 'https://<hash>.mediatailor.<region>.amazonaws.com/v1/session/<hash>/<origin>/<asset>.mpd'
+    adParams: {},         // e.g. { adsParams: { sectionId: 'news' } }
+    refreshMs: 15000      // live only: how often to re-read the tracking document
+  },
+
   drm: {
     /* Axinom public multi-DRM test vectors (the dash-drm-multidrm stream).
        Their licence servers want an X-AxDRM-Message JWT. Axinom publish a

@@ -18,6 +18,10 @@
   'use strict';
 
   var video, dispose = null, adBreaks = [], duration = 0;
+  /* The MediaTailor reporting tracker, when SSAI is the source. Null for
+     every other kind of playback, which is how standard HLS and DASH keep
+     behaving exactly as they did. contracts/mediatailor. */
+  var mtTracker = null, mtLastTime = 0;
   /* Sidecars, both keyed by SOURCE time and both converted before use. */
   var thumbs = null, chapters = [];
   var textTracks = null, subLangs = [], subIndex = -1, rendition = null;
@@ -249,6 +253,18 @@
       renderChunks();
     }
     var t = video.currentTime || 0;
+
+    /* Reporting is driven by the PLAYHEAD, never by a timer: a pause or a
+       stall advances no content time and so fires nothing, with no rule
+       needed to say so. A jump larger than one tick could reasonably cover
+       is a seek, and a seek did not watch what it skipped. */
+    if (mtTracker) {
+      var jumped = Math.abs(t - mtLastTime) > 2;
+      mtTracker.update(t, jumped);
+      mtLastTime = t;
+      sdkAd = mtTracker.state(t);
+    }
+
     $('t-now').textContent = clock(t);
     $('t-dur').textContent = clock(duration);
     $('btn-play').textContent = video.paused ? 'Play' : 'Pause';
@@ -355,6 +371,17 @@
     var target = (video.currentTime || 0) + delta;
     if (target < 0) target = 0;
     if (duration && target > duration) target = duration;
+    /* An unwatched advert break is a wall: the viewer meets it at its start
+       rather than skipping over it. Allowed to pass once watched, and
+       backwards is always free. contracts/mediatailor. */
+    if (mtTracker) {
+      var allowed = mtTracker.seekTarget(video.currentTime || 0, target);
+      if (allowed !== target) {
+        status('seeking into an advert break — playing it from the start');
+        target = allowed;
+      }
+    }
+
     if (!seekable(target)) {
       /* Say what is wrong rather than appearing to seek and freezing. The
          loader holds a window, not the programme. */
@@ -388,6 +415,8 @@
   function stop() {
     if (dispose) { try { dispose(); } catch (e) {} dispose = null; }
     try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
+    if (mtTracker) { try { mtTracker.stop(); } catch (e) {} mtTracker = null; }
+    mtLastTime = 0;
     adBreaks = []; duration = 0; currentAd = null; sdkAd = null;
     thumbs = null; chapters = [];
     renderChapterMarks(); renderChapterList(); hideScrubFrame();
@@ -480,6 +509,80 @@
       startDash({ url: r.url, drm: drm },
                 (r.title || 'OTNet') + ' — ' + adBreaks.length + ' ad break(s)' +
                 (r.drm ? ', encrypted' : ', clear'));
+    });
+  }
+
+  /* AWS MediaTailor, server-side insertion with CLIENT-SIDE REPORTING.
+   *
+   * THE SESSION URL REPLACES THE MANIFEST. Nothing here is handed a content
+   * manifest: it POSTs to a session initialisation endpoint and plays the
+   * manifestUrl that comes back, because that is the one MediaTailor has
+   * stitched the adverts into and bound to this viewer's session. Playing
+   * the original manifest would get the programme with no adverts in it,
+   * which looks like success.
+   *
+   * The adverts are IN the manifest, so this is the same shape as the OTNet
+   * path above: adBreaks is populated, the playhead is stitched time, and
+   * every indexed sidecar converts through TimeBase. The opposite of the
+   * client-side path below. contracts/client-side-ads has the inversion.
+   *
+   * What is different is who reports. With client-side reporting MediaTailor
+   * does not fire the advertisers' beacons - the player does, from the
+   * trackingUrl - so getting it wrong leaves a stream that plays perfectly
+   * and nobody paid for. contracts/mediatailor. */
+  function playMediaTailor(item) {
+    stop();
+    var cfg = (w.KISS_LOCAL && w.KISS_LOCAL.mediatailor) || {};
+    var sessionUrl = item.sessionUrl || cfg.sessionUrl;
+    if (!sessionUrl) {
+      status('no MediaTailor session url. Put mediatailor.sessionUrl in ' +
+             'platforms/harness/local-config.js (gitignored).');
+      return;
+    }
+    status('initialising MediaTailor session…');
+
+    w.KissMediaTailor.initSession(sessionUrl, item.adParams || cfg.adParams || {},
+                                  function (err, s) {
+      if (err) { status('MediaTailor session failed: ' + err); return; }
+
+      /* The harness's loader is DASH only. Saying so beats loading an HLS
+         manifest and reporting a parse failure that says nothing about
+         MediaTailor. */
+      if (/\.m3u8(\?|$)/i.test(s.manifestUrl) && !CAN_PLAY.hls) {
+        status('MediaTailor returned an HLS manifest and this stack plays DASH only');
+        return;
+      }
+
+      mtLastTime = 0;
+      mtTracker = w.KissMediaTailor.tracker({
+        trackingUrl: s.trackingUrl,
+        live: !!item.live,
+        refreshMs: cfg.refreshMs || 15000,
+        session: new w.KissScheduler.Session(),
+        onLog: function (line) { report(line); },
+        onEvent: function (e) {
+          if (e.type === 'breaksChanged') {
+            /* Blocks on the bar, and the conversion every sidecar lookup
+               goes through. Live refreshes change this mid-programme. */
+            adBreaks = mtTracker.timeBaseBreaks();
+            renderChunks();
+          } else if (e.type === 'trackingFailed') {
+            /* Reporting is lost; the programme is not. */
+            status('MediaTailor tracking unavailable — playing on without reporting');
+          } else if (e.type === 'impression') {
+            report('ad: break ' + e.breakIndex + '/' + e.breakCount +
+                   ', advert ' + e.adIndex + '/' + e.adCount +
+                   ' started (' + e.beacons + ' beacon(s))');
+          } else if (e.type === 'breakComplete') {
+            report('ad: break ' + e.breakIndex + '/' + e.breakCount + ' watched');
+          }
+        }
+      });
+
+      showPlayer();
+      startDash({ url: s.manifestUrl, drm: null },
+                (item.title || 'MediaTailor') + ' — SSAI' +
+                (s.trackingUrl ? ', client-side reporting' : ', server-side reporting'));
     });
   }
 
@@ -694,6 +797,16 @@
         out.push({ item: it, stream: null });
         continue;
       }
+      /* MediaTailor needs a session endpoint and nothing else - no mint, no
+         catalogue entry. The session URL replaces the manifest, so there is
+         no content url to check the protocol of until the session answers.
+         Absent config hides the item rather than offering one that fails. */
+      if (it.source === 'mediatailor') {
+        var mt = (w.KISS_LOCAL && w.KISS_LOCAL.mediatailor) || {};
+        if (!(it.sessionUrl || mt.sessionUrl)) continue;
+        out.push({ item: it, stream: null });
+        continue;
+      }
       if (it.source === 'otnet') {
         /* No protocol decision here: the mint makes it and we read it back.
            Only availability is ours to judge. */
@@ -734,6 +847,7 @@
           if (idx === null) return;
           var entry = entries[+idx];
           if (entry.item.source === 'csai') playCsai(entry.item);
+          else if (entry.item.source === 'mediatailor') playMediaTailor(entry.item);
           else if (entry.item.source === 'otnet') playOtnet(entry.item);
           else playCatalogue(entry.stream);
         };
@@ -850,6 +964,7 @@
       if (entries[i].item.id !== want) continue;
       status('autostart: ' + want);
       if (entries[i].item.source === 'csai') playCsai(entries[i].item);
+      else if (entries[i].item.source === 'mediatailor') playMediaTailor(entries[i].item);
       else if (entries[i].item.source === 'otnet') playOtnet(entries[i].item);
       else playCatalogue(entries[i].stream);
       return;

@@ -75,6 +75,7 @@ Utilities:
   scheduler     Check the one scheduler loop against contracts/scheduler.
   buffer        Check buffer targets against contracts/buffer.
   profile       Check the device profile against contracts/device-profile.
+  mediatailor   Check MediaTailor SSAI against contracts/mediatailor.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1425,6 +1426,165 @@ console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 6 invaria
 NODE
 }
 
+check_mediatailor() {
+    echo -e "${GREEN}MediaTailor${NC}"
+    echo -e "${DIM}contracts/mediatailor: server-side insertion with CLIENT-SIDE${NC}"
+    echo -e "${DIM}reporting - the player fires the beacons, so nobody gets paid${NC}"
+    echo -e "${DIM}if it gets them wrong and the stream still looks perfect.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/mediatailor/cases.json" \
+    IMPL="$BASE_DIR/src/web/mediatailor.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0;
+
+function fail(c, detail) {
+  failed++;
+  console.log(`  ${R}FAIL${N} ${c.name}`);
+  console.log(`       ${D}${detail}${N}`);
+  console.log(`       ${D}${c.why}${N}`);
+}
+function ok(c, detail) {
+  console.log(`  ${G}ok${N}   ${c.name} ${D}${detail}${N}`);
+}
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+for (const c of doc.cases) {
+  const breaks = impl.parseTracking(doc.fixtures[c.fixture]);
+
+  if (c.op === 'parse') {
+    const e = c.expect;
+    const got = {
+      breaks: breaks.length,
+      at: breaks[0] && breaks[0].at,
+      dur: breaks[0] && breaks[0].dur,
+      ads: breaks[0] && breaks[0].ads.length,
+      numbering: breaks[0] && breaks[0].ads.map(a => a.index + '/' + a.count),
+      firstAvailId: breaks[0] && breaks[0].availId,
+      indexes: breaks.map(b => b.index)
+    };
+    const bad = Object.keys(e).filter(k => !eq(got[k], e[k]));
+    if (bad.length) fail(c, bad.map(k => `${k}: expected ${JSON.stringify(e[k])}, got ${JSON.stringify(got[k])}`).join('; '));
+    else ok(c, `-> ${got.breaks} break(s)`);
+
+  } else if (c.op === 'beacons') {
+    const due = impl.beaconsDue(breaks, c.from, c.to, c.fired || {}, !!c.seeked);
+    const events = due.map(d => d.event);
+    const urls = [].concat.apply([], due.map(d => d.urls));
+    if (!eq(events, c.expect.events)) {
+      fail(c, `events: expected ${JSON.stringify(c.expect.events)}, got ${JSON.stringify(events)}`);
+    } else if (c.expect.urls !== undefined && !eq(urls, c.expect.urls)) {
+      fail(c, `urls: expected ${JSON.stringify(c.expect.urls)}, got ${JSON.stringify(urls)}`);
+    } else {
+      ok(c, `-> [${events.join(', ')}]`);
+    }
+
+  } else if (c.op === 'state') {
+    const got = impl.stateAt(breaks, c.at);
+    if (c.expect === null) {
+      if (got !== null) fail(c, `expected null, got ${JSON.stringify(got)}`);
+      else ok(c, '-> null');
+    } else {
+      const bad = Object.keys(c.expect).filter(k => got === null || got[k] !== c.expect[k]);
+      if (bad.length) fail(c, bad.map(k => `${k}: expected ${c.expect[k]}, got ${got && got[k]}`).join('; '));
+      else ok(c, `-> ad ${got.podIndex}/${got.podCount}, ${got.remaining}s left`);
+    }
+
+  } else if (c.op === 'seek') {
+    const got = impl.seekTarget(breaks, c.from, c.to, c.watched || {});
+    if (got !== c.expect) fail(c, `expected ${c.expect}, got ${got}`);
+    else ok(c, `-> ${got}`);
+
+  } else if (c.op === 'merge') {
+    const prev = impl.parseTracking(doc.fixtures[c.previous]);
+    if (c.watching) for (const b of prev) if (b.availId === c.watching) b.watched = true;
+    const got = impl.mergeBreaks(prev, impl.parseTracking(doc.fixtures[c.next]));
+    const shape = {
+      breaks: got.length,
+      firstAds: got[0] && got[0].ads.length,
+      firstAt: got[0] && got[0].at,
+      firstDur: got[0] && got[0].dur,
+      firstAvailId: got[0] && got[0].availId
+    };
+    const bad = Object.keys(c.expect).filter(k => !eq(shape[k], c.expect[k]));
+    if (bad.length) fail(c, bad.map(k => `${k}: expected ${JSON.stringify(c.expect[k])}, got ${JSON.stringify(shape[k])}`).join('; '));
+    else ok(c, `-> ${shape.breaks} break(s)`);
+
+  } else {
+    fail(c, `unknown op ${c.op}`);
+  }
+}
+
+// Properties the cases can only sample. These are the ones that cost money.
+function sweep() {
+  const bad = [];
+  const breaks = impl.parseTracking(doc.fixtures.pod);
+
+  // 1. EVERY BEACON FIRES AT MOST ONCE over a full linear playthrough.
+  //    Walked in small steps, as a real playhead arrives.
+  const fired = {};
+  let counts = {};
+  for (let t = 0; t < 120; t += 0.25) {
+    const due = impl.beaconsDue(breaks, t, t + 0.25, fired, false);
+    for (const d of due) {
+      fired[d.key] = true;
+      counts[d.key] = (counts[d.key] || 0) + 1;
+    }
+  }
+  for (const k of Object.keys(counts)) {
+    if (counts[k] !== 1) bad.push(`${k} fired ${counts[k]} times in one playthrough`);
+  }
+
+  // 2. A full playthrough fires every quartile of every advert that has a
+  //    duration. A missing 'complete' is revenue nobody can reclaim.
+  const want = [];
+  for (const b of breaks) for (const a of b.ads)
+    for (const q of impl.QUARTILES) want.push(a.adId + '/' + q.event);
+  for (const k of want) if (!fired[k]) bad.push(`${k} never fired in a full playthrough`);
+
+  // 3. REWINDING AND REWATCHING FIRES NOTHING NEW.
+  const again = impl.beaconsDue(breaks, 55, 95, fired, false);
+  if (again.length) bad.push(`rewatching the break fired ${again.length} more beacon(s)`);
+
+  // 4. seekTarget never lands later than asked, and never before where it
+  //    started - a seek that overshoots or goes backwards is a bug that
+  //    looks like a broken remote.
+  for (let from = 0; from < 350; from += 7) {
+    for (let to = 0; to < 350; to += 11) {
+      const got = impl.seekTarget(impl.parseTracking(doc.fixtures.twoBreaks), from, to, {});
+      if (to > from && (got > to || got < from)) {
+        bad.push(`seek ${from}->${to} landed at ${got}`);
+      }
+    }
+  }
+  return bad;
+}
+
+const problems = sweep();
+if (problems.length) {
+  failed += problems.length;
+  for (const p of problems.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
+  if (problems.length > 6) console.log(`       ${D}and ${problems.length - 6} more${N}`);
+} else {
+  console.log(`  ${G}ok${N}   properties: every beacon fires exactly once across a playthrough,`);
+  console.log(`       ${D}every quartile fires, rewatching fires nothing, and no seek overshoots${N}`);
+}
+
+console.log();
+if (failed) {
+  console.log(`${R}${failed} MediaTailor failure(s).${N}`);
+  process.exit(1);
+}
+console.log(`${G}MediaTailor holds: ${doc.cases.length} case(s) and 4 properties.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2219,6 +2379,7 @@ case "$TARGET" in
     scheduler)      check_scheduler ;;
     buffer)         check_buffer ;;
     profile)        check_profile ;;
+    mediatailor)    check_mediatailor ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

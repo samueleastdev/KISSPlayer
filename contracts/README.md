@@ -12,6 +12,7 @@ afterwards. Never just change the code.**
 | [subtitles](subtitles/SKILL.md) | Text tracks, and the timing rule that is the inverse of audio and video |
 | [thumbnail-scrubbing](thumbnail-scrubbing/SKILL.md) | Preview frames while scrubbing, and the time base they are indexed by |
 | [client-side-ads](client-side-ads/SKILL.md) | Client-side ad insertion with IMA, and the time-base rule it inverts |
+| [mediatailor](mediatailor/SKILL.md) | AWS MediaTailor SSAI with client-side reporting: the player fires the beacons. Gated |
 | [player-api](player-api/SKILL.md) | The surface an application sees. What the player may ask an embedder to know, and what it must derive |
 | [scheduler](scheduler/SKILL.md) | The one streaming loop, and the session that owns every request it starts. Gated |
 | [buffer](buffer/SKILL.md) | How deep to hold ahead of the playhead and how much to keep behind. Gated |
@@ -68,6 +69,7 @@ and documents drift.
 | What the loop fetches next | scheduler | `./build.sh scheduler` (decision logic; not that a client asks it) |
 | How deep to buffer | buffer | `./build.sh buffer` (targets; not that a client applies them) |
 | What a device taught us | device-profile | `./build.sh profile` (the fold; not that a client stores one) |
+| MediaTailor beacons and seeking | mediatailor | `./build.sh mediatailor` (logic; never run against AWS) |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

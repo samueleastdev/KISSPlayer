@@ -69,6 +69,23 @@
       "note": "THE SAME CONTENT AND THE SAME TAG as csai-demo bar one parameter - sample_ar is premidpostpod instead of premidpost - because the only thing under test here is the pod. Measured against Google's live response 2026-12-14: this returns FIVE vmap:AdBreak elements, not three, and three of them share the offset 00:00:15.000. That is how these samples express a pod, and it is not the shape contracts/client-side-ads assumed: the contract describes 'several ads in one break', while the tag delivers several breaks at one position. Which means the break counter is the one at risk, not the ad counter - KissAds.place(of:) finds a pod's break number by looking its offset up in adCuePoints, and three breaks at 15s cannot all be distinguished by an offset they share. MEASURED on avplayer 2026-12-14: IMA DEDUPES them - three cue points (0s, 15s, end), one pause and one resume for the whole pod, and the three ads reported as 'break 2, ad 1/2/3 of 3' through adPodInfo. So the wire shape and the SDK shape differ and the original pod rule holds. Still unverified on exoplayer and mse, which are the stacks that could normalise differently. premidpostlongpod is the same shape with five, for when this one is understood."
     },
     {
+      "id": "mediatailor-ssai",
+      "title": "MediaTailor SSAI, client-side reporting",
+      "subtitle": "A session endpoint instead of a manifest. AWS stitches the adverts; the player reports them.",
+      "source": "mediatailor",
+      "requiresLocalConfig": "mediatailor.sessionUrl",
+      "live": false,
+      "showcases": [
+        "ssai",
+        "mediatailor",
+        "ad-pods",
+        "ad-timeline",
+        "client-side-reporting",
+        "seek-restriction"
+      ],
+      "note": "THE SESSION URL REPLACES THE MANIFEST. The player POSTs to a MediaTailor session initialisation endpoint and plays the manifestUrl that comes back, because that is the one with this viewer's adverts stitched in; playing the original content manifest returns the programme with no adverts and looks like success. Server-side insertion, so the adverts are periods in the manifest, the playhead is STITCHED time and every indexed sidecar converts through TimeBase - the same shape as the OTNet items and the opposite of csai-demo. What is different is that MediaTailor does not fire the advertisers' beacons under client-side reporting: the player reads trackingUrl and fires impression and quartile beacons itself, so a stream can play perfectly while nobody gets paid. Needs mediatailor.sessionUrl in platforms/harness/local-config.js, which is gitignored; the item is hidden rather than offered-and-failing when it is absent. Set live true for a channel, which also turns on tracking refresh. contracts/mediatailor."
+    },
+    {
       "id": "dash-ads-xlink",
       "title": "Ad break resolved at load",
       "subtitle": "Content, ad, content. The middle period arrives as a remote xlink when the manifest loads.",

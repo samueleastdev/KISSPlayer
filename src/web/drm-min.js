@@ -87,11 +87,25 @@
     }
     if (!out.length) return null;
     out.sort();
-    return 'kid:' + out.join('|');
+    return out;
+  }
+
+  /* The joined form, for identity comparisons. Compared, never logged. */
+  function keyIdFingerprint(buf) {
+    var list = keyIds(buf);
+    return list ? 'kid:' + list.join('|') : null;
+  }
+
+  /* An ArrayBuffer key id as lower-case hex, to match keyIds() above so the
+     two can be compared. Never logged. */
+  function hexOf(buf) {
+    var u8 = new Uint8Array(buf), h = '', i;
+    for (i = 0; i < u8.length; i++) h += (u8[i] < 16 ? '0' : '') + u8[i].toString(16);
+    return h;
   }
 
   function fingerprint(buf) {
-    var byKey = keyIds(buf);
+    var byKey = keyIdFingerprint(buf);
     if (byKey) return byKey;
     /* Cheap identity for an ArrayBuffer: length plus a few sampled bytes.
        Deliberately not the bytes themselves -- this value is only ever
@@ -156,6 +170,22 @@
        same pssh in every period's init segment, and asking the CDM for a new
        session each time is both wasteful and, on some devices, fatal. */
     var seen = {};
+    /* Which keys the CDM already holds, so an advert break does not buy a
+       licence we already own. contracts/drm-continuity. */
+    var continuity = w.KissDrmContinuity.create();
+    /* Init data already reported as "not needed", so a stream that re-fires
+       on every segment says it once rather than every two seconds. */
+    var quiet = {};
+
+    /* Structured telemetry alongside the prose log. A line is for a human
+       reading a television's console; an event is for a harness counting
+       licence requests across an advert break, which is the number that
+       actually says whether a splice was cheap. Never carries a key id, a
+       licence payload or a url. */
+    function emit(ev) {
+      if (!opts.onTelemetry) return;
+      try { opts.onTelemetry(ev); } catch (e) {}
+    }
 
 
     function licence(session, message) {
@@ -172,6 +202,7 @@
         }
         log('DRM licence ' + x.response.byteLength + ' bytes, updating session');
         try {
+          emit({ type: 'drm.licenceReceived', bytes: x.response.byteLength });
           session.update(new Uint8Array(x.response)).then(function () {
             log('DRM session updated, keys usable');
           })['catch'](function (e) {
@@ -192,27 +223,68 @@
       if (!e.initData) { log('DRM encrypted event with no initData'); return; }
 
       var fp = fingerprint(e.initData);
-      if (seen[fp]) return;
-      seen[fp] = true;
+      var kids = keyIds(e.initData);
 
-      log('DRM encrypted: ' + e.initDataType + ', ' + e.initData.byteLength + ' bytes init data');
+      /* THE DECISION THAT KEEPS A SPLICE CHEAP.
+       *
+       * Coming back from a clear advert into encrypted programme re-fires
+       * this event with init data for keys the CDM already holds. Answering
+       * it with a fresh session and a licence round trip is what stalls a
+       * hardware decoder in the middle of the most valuable inventory of the
+       * day. contracts/drm-continuity. */
+      var verdict = w.KissDrmContinuity.decide(continuity, kids, fp);
+      if (!verdict.request) {
+        /* Said once per distinct init data, not once per event, or a stream
+           that re-fires on every segment fills the log with it. */
+        if (!quiet[fp]) {
+          quiet[fp] = true;
+          log('DRM licence not needed: ' + verdict.reason);
+          emit({ type: 'drm.licenceSkipped', reason: verdict.reason,
+                 keyCount: kids ? kids.length : 0 });
+        }
+        return;
+      }
+      if (seen[fp] && verdict.reason.indexOf('expired') < 0) return;
+      seen[fp] = true;
+      continuity = w.KissDrmContinuity.requested(continuity, fp);
+
+      log('DRM encrypted: ' + e.initDataType + ', ' + e.initData.byteLength +
+          ' bytes init data (' + verdict.reason + ')');
+      emit({ type: 'drm.sessionCreating', reason: verdict.reason,
+             initDataType: e.initDataType, keyCount: kids ? kids.length : 0 });
 
       var session;
       try { session = mediaKeys.createSession(); }
-      catch (err) { log('DRM createSession threw: ' + (err && err.name ? err.name : err)); return; }
+      catch (err) {
+        log('DRM createSession threw: ' + (err && err.name ? err.name : err));
+        emit({ type: 'drm.sessionFailed', error: (err && err.name) || 'threw' });
+        return;
+      }
       sessions.push(session);
+      emit({ type: 'drm.sessionCreated', sessions: sessions.length });
 
       session.addEventListener('message', function (ev) {
         log('DRM challenge ' + ev.message.byteLength + ' bytes -> licence server');
+        emit({ type: 'drm.licenceRequested', bytes: ev.message.byteLength,
+               sessions: sessions.length });
         licence(session, ev.message);
       }, false);
       session.addEventListener('keystatuseschange', function () {
-        /* Statuses only. Never the key ids they are keyed by. */
-        var states = [];
+        /* Statuses AND the key they belong to - fed to the continuity state
+           so the next splice can answer "already held". The ids are compared
+           and never logged; only the statuses are printed. */
+        var states = [], entries = [];
         try {
-          session.keyStatuses.forEach(function (status) { states.push(status); });
+          session.keyStatuses.forEach(function (status, keyId) {
+            states.push(status);
+            if (keyId) entries.push({ kid: hexOf(keyId), status: status });
+          });
         } catch (err2) {}
-        if (states.length) log('DRM key status: ' + states.join(', '));
+        if (entries.length) continuity = w.KissDrmContinuity.observe(continuity, entries);
+        if (states.length) {
+          log('DRM key status: ' + states.join(', '));
+          emit({ type: 'drm.keyStatus', statuses: states });
+        }
       }, false);
 
       try {

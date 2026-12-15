@@ -1,0 +1,131 @@
+{
+  "note": "Whether an advert break costs a DRM licence. Each case plays a sequence of events against src/web/drm-continuity.js and expects a verdict at the end. `observe` folds key statuses as the CDM reports them; `requested` records that a licence was actually asked for. Key ids here are short strings standing in for 16-byte ids - the module compares them and never logs them, so their shape is irrelevant. contracts/drm-continuity/SKILL.md is the prose.",
+  "schema": "kiss-drm-continuity/1",
+  "cases": [
+    {
+      "name": "the first encrypted segment needs a licence",
+      "why": "Nothing is held yet. This is the only licence a well-packaged programme should need.",
+      "events": [],
+      "decide": { "kids": ["k1", "k2"], "fp": "fpA" },
+      "expect": { "request": true, "reason": "no keys held for this init data" }
+    },
+    {
+      "name": "returning from a clear advert needs NO licence",
+      "why": "THE CASE THIS MODULE EXISTS FOR. The programme resumes, the browser re-fires `encrypted` for keys the CDM already holds, and answering with a fresh session stalls a hardware decoder in the middle of the most valuable inventory of the day.",
+      "events": [
+        { "requested": "fpA" },
+        { "observe": [ { "kid": "k1", "status": "usable" }, { "kid": "k2", "status": "usable" } ] }
+      ],
+      "decide": { "kids": ["k1", "k2"], "fp": "fpA" },
+      "expect": { "request": false, "reason": "all keys already held" }
+    },
+    {
+      "name": "different init data naming the same keys still needs no licence",
+      "why": "A packager may serialise pssh differently either side of a splice - a different box order, or only one system's box. The keys are what matter, not the bytes that described them.",
+      "events": [
+        { "requested": "fpA" },
+        { "observe": [ { "kid": "k1", "status": "usable" }, { "kid": "k2", "status": "usable" } ] }
+      ],
+      "decide": { "kids": ["k2", "k1"], "fp": "COMPLETELY-DIFFERENT" },
+      "expect": { "request": false, "reason": "all keys already held" }
+    },
+    {
+      "name": "key rotation asks again, and says it is rotation",
+      "why": "Some keys are new and some are held. It needs a licence either way, but a rotation mid-programme is expected where a wholly unknown set at a splice is not, and telemetry that cannot tell them apart cannot tell a healthy stream from a misconfigured one.",
+      "events": [
+        { "requested": "fpA" },
+        { "observe": [ { "kid": "k1", "status": "usable" } ] }
+      ],
+      "decide": { "kids": ["k1", "k9"], "fp": "fpB" },
+      "expect": { "request": true, "reason": "key rotation: some keys are new" }
+    },
+    {
+      "name": "an expired key is asked for again",
+      "why": "Expiry is the one state a fresh licence genuinely fixes. Refusing to retry would turn a recoverable stream into a dead one.",
+      "events": [
+        { "requested": "fpA" },
+        { "observe": [ { "kid": "k1", "status": "usable" }, { "kid": "k2", "status": "usable" } ] },
+        { "observe": [ { "kid": "k1", "status": "expired" } ] }
+      ],
+      "decide": { "kids": ["k1", "k2"], "fp": "fpA" },
+      "expect": { "request": true, "reason": "a held key expired or errored" }
+    },
+    {
+      "name": "output-restricted does NOT buy another licence",
+      "why": "The key is fine and the display is the problem. Asking again burns a round trip and a decoder stall to receive the same answer, which on a constrained set is the whole cost with none of the benefit.",
+      "events": [
+        { "requested": "fpA" },
+        { "observe": [ { "kid": "k1", "status": "output-restricted" } ] }
+      ],
+      "decide": { "kids": ["k1"], "fp": "fpA" },
+      "expect": { "request": false, "reason": "all keys already held" }
+    },
+    {
+      "name": "unreadable init data falls back to byte identity",
+      "why": "A v0 pssh we cannot parse, or a format we do not know. The old behaviour - one session per distinct init data - is still the right answer when there is nothing better to reason about.",
+      "events": [ { "requested": "fpZ" } ],
+      "decide": { "kids": null, "fp": "fpZ" },
+      "expect": { "request": false, "reason": "this init data was already answered" }
+    },
+    {
+      "name": "unreadable init data never seen before does ask",
+      "why": "Falling back must not mean refusing. A stream whose pssh we cannot read still has to play.",
+      "events": [],
+      "decide": { "kids": null, "fp": "fpNEW" },
+      "expect": { "request": true, "reason": "no key ids could be read; treating as new" }
+    },
+    {
+      "name": "a broken licence server is not asked once per break all match",
+      "why": "Each attempt costs a decoder stall on the sets this is written for. After enough failures the honest answer is to stop paying that cost for an answer that is not coming.",
+      "events": [
+        { "requestedTimes": 32, "fp": "fpA" }
+      ],
+      "decide": { "kids": ["k1"], "fp": "fpNEW" },
+      "expect": { "request": false, "reason": "licence request budget exhausted" }
+    }
+  ],
+  "spliceCases": [
+    {
+      "name": "a clean splice has no risk",
+      "why": "The packager normalised the creative to the live ladder, which is what it is supposed to do. Nothing to report.",
+      "from": { "codec": "avc1.640028", "sampleRate": 48000, "channels": 2, "scheme": "cenc" },
+      "to": { "codec": "avc1.640028", "sampleRate": 48000, "channels": 2, "scheme": "cenc" },
+      "expect": []
+    },
+    {
+      "name": "a codec profile change is reported even within one family",
+      "why": "An ad server rarely matches the live encoder's exact profile, and many sets reconfigure the decoder for a profile change alone. This is the commonest real mismatch and the easiest to miss.",
+      "from": { "codec": "avc1.640028" },
+      "to": { "codec": "avc1.4d401f" },
+      "expect": ["codec profile changes (avc1.640028 -> avc1.4d401f)"]
+    },
+    {
+      "name": "a codec family change is reported as such",
+      "why": "A different decoder entirely, not a reconfiguration of the same one.",
+      "from": { "codec": "avc1.640028" },
+      "to": { "codec": "hvc1.1.6.L93.B0" },
+      "expect": ["codec changes (avc1 -> hvc1)"]
+    },
+    {
+      "name": "audio mismatches are reported separately from video",
+      "why": "A sample rate change resets the audio decoder on its own, and it is invisible in any video-only check. Both are named so a log says which.",
+      "from": { "codec": "avc1.640028", "sampleRate": 48000, "channels": 2 },
+      "to": { "codec": "avc1.640028", "sampleRate": 44100, "channels": 6 },
+      "expect": ["audio sample rate changes (48000 -> 44100)", "audio channel count changes (2 -> 6)"]
+    },
+    {
+      "name": "cenc to cbcs is reported, and it is the expensive one",
+      "why": "Not a key change but a different decryption mode, and a CDM configured for one is not necessarily configured for the other.",
+      "from": { "scheme": "cenc" },
+      "to": { "scheme": "cbcs" },
+      "expect": ["encryption scheme changes (cenc -> cbcs)"]
+    },
+    {
+      "name": "a clear advert is not a mismatch",
+      "why": "MediaTailor makes no promise that adverts are encrypted and most are not. Absent fields mean 'not stated', and treating that as a change would warn on every ordinary break.",
+      "from": { "codec": "avc1.640028", "scheme": "cenc" },
+      "to": { "codec": "avc1.640028" },
+      "expect": []
+    }
+  ]
+}

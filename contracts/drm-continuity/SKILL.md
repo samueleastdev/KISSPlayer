@@ -1,0 +1,145 @@
+---
+name: drm-continuity
+description: >
+  Keeping one DRM session alive across an advert break. Read this before
+  touching an `encrypted` handler, before calling createSession or
+  generateRequest, before adding a licence retry, and before assuming an
+  SSAI advert is encrypted. Also read it when a television freezes at an ad
+  splice, when licence requests multiply during a live event, and when
+  `./build.sh drm-continuity` fails.
+---
+
+# DRM continuity across a splice
+
+SSAI stitches adverts into an encrypted programme, and **the adverts are very
+often clear**. MediaTailor promises nothing either way, so nothing here may
+assume they are encrypted. The sequence a television actually sees is:
+
+```
+encrypted programme  ->  clear advert  ->  encrypted programme
+```
+
+> **An advert break must not buy a licence we already own.**
+
+The second encrypted stretch frequently re-fires `encrypted` with init data
+describing keys the CDM already holds. Answering that with a fresh session and
+a licence round trip is the expensive mistake: on constrained Tizen and webOS
+sets a mid-break renegotiation stalls the hardware decoder, and the stall
+lands in the middle of the most valuable inventory of the day.
+
+## What was already right
+
+`drm-min.js` has always deduplicated `encrypted` events by a **fingerprint of
+the sorted key ids**, falling back to init-data byte identity when no key id
+can be parsed. So a re-fire with identical init data was already free. That is
+the foundation this builds on rather than replaces.
+
+## What was missing
+
+It tracked *"have I seen this init data"*, not *"do I hold a usable key"*.
+Those differ exactly where it matters:
+
+- A packager may serialise pssh **differently either side of a splice** — a
+  different box order, or only one system's box. Same keys, different bytes,
+  new session, new licence.
+- A session whose licence **failed** was marked seen and never retried.
+- An **expired** key could not be distinguished from a healthy one.
+
+## The rules
+
+| Situation | Licence? |
+|---|---|
+| No keys held for these ids | **yes** |
+| Every id already `usable` | **no** — the headline |
+| Same keys, different init data bytes | **no** |
+| Some ids new, some held | **yes**, reported as *key rotation* |
+| A held key `expired` / `released` / `internal-error` | **yes** |
+| A held key `output-restricted` | **no** |
+| Key ids unparseable, this init data seen before | **no** |
+| Key ids unparseable, never seen | **yes** |
+| Request budget exhausted | **no** |
+
+**`output-restricted` deliberately does not retry.** The key is fine and the
+display is the problem; asking again buys a round trip and a decoder stall to
+receive the same answer.
+
+**A broken licence server is not asked once per break for a whole match.**
+Each attempt costs a stall on the sets this is written for, so after enough
+failures the honest answer is to stop paying for an answer that is not coming.
+
+**Key ids are compared and never logged.** Every reason string names a
+situation, never a key — the same rule as a licence payload in
+[CLAUDE.md](../../CLAUDE.md#non-negotiables).
+
+## What would reset the decoder anyway
+
+Key continuity is not the only thing that stalls a set at a splice. A creative
+that does not match the programme makes the television tear down and
+re-initialise its hardware decoder, whatever the keys are doing.
+
+The packager is supposed to normalise creatives to the live ladder. **A player
+cannot stop it when they have not** — but one that *says which mismatch it is
+about to hit* turns a mystery freeze into a line in a log, which is the
+difference between a support call and a fix. `spliceRisk()` reports:
+
+- a codec **family** change — a different decoder entirely
+- a codec **profile** change within one family — the commonest real mismatch,
+  because an ad server rarely matches the live encoder's exact profile, and
+  still a reconfiguration on many sets
+- audio **sample rate** or **channel count** changes — these reset the audio
+  decoder on their own and are invisible in any video-only check
+- **cenc ↔ cbcs** — not a key change but a different decryption mode, and the
+  most expensive transition in the list
+
+**Absent fields mean "not stated", never "changed".** A clear advert states no
+scheme and no keys, and treating that as a mismatch would warn on every
+ordinary break.
+
+## Telemetry
+
+Prose lines are for a human reading a television's console. **Events are for
+counting**, and the count that matters is licence requests per advert break:
+
+| Event | Says |
+|---|---|
+| `drm.licenceSkipped` | a break cost nothing, and why |
+| `drm.sessionCreating` / `drm.sessionCreated` / `drm.sessionFailed` | a session was needed |
+| `drm.licenceRequested` / `drm.licenceReceived` | a round trip happened, with sizes |
+| `drm.keyStatus` | statuses only, never the ids |
+| `breakStarted` / `breakComplete` (MediaTailor) | the splice boundaries to count between |
+
+None carries a key id, a licence payload or a URL.
+
+## Enforcement
+
+| Check | Enforces | Command |
+|---|---|---|
+| 9 decision fixtures | the table above | `./build.sh drm-continuity` |
+| 6 splice fixtures | what counts as a decoder risk | same |
+| 4 properties | **twelve advert breaks cost one licence request**, no key id reaches a reason string, `decide()` is pure, and a clear advert is not a mismatch | same |
+
+The first property is the whole point expressed as a number, and it is the
+number the mid-break stall gets multiplied by during a live event.
+
+## What is NOT done
+
+- **Never run against a real encrypted SSAI stream.** Everything above is
+  checked against fixtures. There is no test stream here that is encrypted
+  *and* has advert breaks, so the decision logic is verified and the
+  integration is not. Until a dated run says otherwise this is a client that
+  should work rather than one that does.
+- **`spliceRisk` is not called by the loader yet.** It needs the codec and
+  audio parameters of both sides of a splice, and the DASH path currently
+  reads them for the content only. The function is checked and the wiring is
+  honest about being absent.
+- **HLS is not covered at all.** `EXT-X-KEY`, `METHOD=NONE` and
+  `EXT-X-DISCONTINUITY` are the HLS spelling of everything above, and the
+  `mse` stack has no HLS loader — see
+  [playback-negotiation](../playback-negotiation/SKILL.md). Apple's stack
+  gets this from AVFoundation and has never been asked whether it keeps a
+  session across a splice.
+- **No `changeType()` use.** A codec change at a splice would need it, the
+  conformance panel probes whether it exists, and nothing calls it.
+- **`avplayer`, `exoplayer` and `roku` are unreviewed against this.** Their
+  frameworks own the key session, and whether they renegotiate at a splice is
+  exactly the kind of thing that differs per platform and has not been asked.

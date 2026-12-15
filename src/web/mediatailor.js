@@ -442,6 +442,16 @@
           beacons: report ? d.urls.length : 0,
           reported: report
         });
+        /* THE SPLICE BOUNDARIES, named. A decoder reset or a licence
+           request during an advert break is the expensive failure
+           (contracts/drm-continuity), and it is invisible unless something
+           says precisely when the break began and ended. These two events
+           are what a harness counts between. */
+        if (d.event === 'impression' && d.adIndex === 1) {
+          emit({ type: 'breakStarted', availId: d.availId,
+                 breakIndex: d.breakIndex, breakCount: d.breakCount,
+                 ads: d.adCount });
+        }
         if (d.event === 'complete' && d.adIndex === d.adCount) {
           /* The last advert of the pod finished, so this break has been
              watched and stops being a wall. Marked on the break too, so a

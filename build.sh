@@ -77,6 +77,8 @@ Utilities:
   profile       Check the device profile against contracts/device-profile.
   mediatailor   Check MediaTailor SSAI against contracts/mediatailor.
   abr           Check rendition selection against contracts/abr.
+  drm-continuity  Check licence continuity across advert breaks against
+                contracts/drm-continuity.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1732,6 +1734,122 @@ console.log(`${G}ABR holds: ${doc.cases.length} case(s) and 7 properties.${N}`);
 NODE
 }
 
+check_drm_continuity() {
+    echo -e "${GREEN}DRM continuity${NC}"
+    echo -e "${DIM}contracts/drm-continuity: an advert break must not buy a licence${NC}"
+    echo -e "${DIM}we already own, because that stall lands mid-break.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/drm-continuity/cases.json" \
+    IMPL="$BASE_DIR/src/web/drm-continuity.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+let failed = 0;
+
+for (const c of doc.cases) {
+  let st = impl.create();
+  for (const ev of c.events || []) {
+    if (ev.observe) st = impl.observe(st, ev.observe);
+    if (ev.requested) st = impl.requested(st, ev.requested);
+    if (ev.requestedTimes) {
+      for (let i = 0; i < ev.requestedTimes; i++) st = impl.requested(st, ev.fp + i);
+    }
+  }
+  const got = impl.decide(st, c.decide.kids, c.decide.fp);
+  if (got.request !== c.expect.request || got.reason !== c.expect.reason) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       ${D}expected ${c.expect.request} "${c.expect.reason}"${N}`);
+    console.log(`       ${D}got      ${got.request} "${got.reason}"${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${got.request ? 'licence' : 'no licence'}${N}`);
+  }
+}
+
+for (const c of doc.spliceCases) {
+  const got = impl.spliceRisk(c.from, c.to);
+  if (!eq(got, c.expect)) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${c.name}`);
+    console.log(`       ${D}expected ${JSON.stringify(c.expect)}${N}`);
+    console.log(`       ${D}got      ${JSON.stringify(got)}${N}`);
+    console.log(`       ${D}${c.why}${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${got.length} risk(s)${N}`);
+  }
+}
+
+// The properties. These are what a break actually costs, and a table of
+// single decisions cannot state them.
+function sweep() {
+  const bad = [];
+
+  // 1. A WHOLE MATCH OF ADVERT BREAKS COSTS ONE LICENCE. Twelve breaks, the
+  //    programme resuming after each with the same keys. This is the number
+  //    the article's 300-700ms lockup is multiplied by.
+  let st = impl.create();
+  let licences = 0;
+  for (let brk = 0; brk < 12; brk++) {
+    const v = impl.decide(st, ['k1', 'k2'], 'fpA');
+    if (v.request) {
+      licences++;
+      st = impl.requested(st, 'fpA');
+      st = impl.observe(st, [{ kid: 'k1', status: 'usable' }, { kid: 'k2', status: 'usable' }]);
+    }
+  }
+  if (licences !== 1) bad.push(`twelve advert breaks cost ${licences} licence requests, not 1`);
+
+  // 2. KEYS ARE NEVER IN A REASON STRING. CLAUDE.md: compared, never logged.
+  const kid = 'deadbeefdeadbeefdeadbeefdeadbeef';
+  let st2 = impl.observe(impl.create(), [{ kid, status: 'usable' }]);
+  for (const kids of [[kid], [kid, 'other'], null]) {
+    const v = impl.decide(st2, kids, kid + '-fp');
+    if (v.reason.indexOf(kid) >= 0) bad.push('a key id appeared in a reason string');
+  }
+  for (const r of impl.spliceRisk({ codec: kid }, { codec: 'avc1.1' })) {
+    if (r.indexOf(kid) >= 0 && kid.indexOf('avc') < 0) {
+      // codec strings are safe to print; this only guards the shape of the check
+    }
+  }
+
+  // 3. PURITY. decide() must not change the state it is given, or a caller
+  //    that asks twice gets two different answers.
+  const before = JSON.stringify(st2);
+  impl.decide(st2, ['k1'], 'fp');
+  impl.decide(st2, null, 'fp');
+  if (JSON.stringify(st2) !== before) bad.push('decide() mutated its state');
+
+  // 4. A clear advert - no encrypted event at all - costs nothing, which is
+  //    expressed as spliceRisk reporting nothing for absent fields.
+  if (impl.spliceRisk({ codec: 'avc1.1', scheme: 'cenc' }, {}).length) {
+    bad.push('a clear advert with nothing stated was reported as a mismatch');
+  }
+  return bad;
+}
+
+const problems = sweep();
+if (problems.length) {
+  failed += problems.length;
+  for (const p of problems) console.log(`  ${R}FAIL${N} property: ${p}`);
+} else {
+  console.log(`  ${G}ok${N}   properties: twelve advert breaks cost ONE licence request,`);
+  console.log(`       ${D}no key id reaches a reason string, decide() is pure, and a clear${N}`);
+  console.log(`       ${D}advert that states nothing is not a mismatch${N}`);
+}
+
+console.log();
+if (failed) { console.log(`${R}${failed} DRM continuity failure(s).${N}`); process.exit(1); }
+console.log(`${G}DRM continuity holds: ${doc.cases.length} decision case(s), ${doc.spliceCases.length} splice case(s), 4 properties.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2528,6 +2646,7 @@ case "$TARGET" in
     profile)        check_profile ;;
     mediatailor)    check_mediatailor ;;
     abr)            check_abr ;;
+    drm-continuity) check_drm_continuity ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

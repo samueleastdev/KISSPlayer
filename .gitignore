@@ -81,3 +81,8 @@ platforms/exoplayer/.gradle/
 # Roku channel staging. The staged copy carries local-config.json with a real
 # OTNet key, same as every other packaged target.
 platforms/build/roku/
+
+# Background reading and vendor claims kept for context, never published.
+# Someone else's marketing is not this repository's documentation, and the
+# numbers in it are unverified by anything here.
+/research/

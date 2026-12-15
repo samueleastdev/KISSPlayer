@@ -205,6 +205,32 @@ that admits it is not:
   played anyway, so nothing complained. Absent is `null` now; zero is an
   answer.
 
+- **Live now JOINS at the edge, on single-period streams.** A `$Number$`
+  stream started at `startNumber` — segment zero, the first the channel ever
+  produced — and livesim2 correctly answers **HTTP 410 Gone**, so the player
+  reported a broken stream that was working perfectly. `SegmentTimeline`
+  streams never showed it, because their manifests only list segments that
+  still exist. Fixed by starting at
+  `now - availabilityStartTime - periodStart`, pulled back by
+  `suggestedPresentationDelay` or three segments.
+
+  Scoped to **single-period** live deliberately. A multi-period live manifest
+  needs the period *containing* the edge chosen first; applying an offset
+  inside period zero just seeks into a period that ended. Tried on
+  `dash-live-multiperiod-scte35`: eight segments fetched and no frame, where
+  before the change it played. Scoped back rather than shipped — a stream
+  that worked yesterday matters more than one that did not. **Period
+  selection at the edge is the missing piece.**
+
+  Measured 2026-12-15, all four live streams in the catalogue:
+
+  | | before | after |
+  |---|---|---|
+  | `dash-live-scte35` | 0 segments, 410 | **plays** |
+  | `dash-live-lowlatency` | 0 segments | **plays** |
+  | `dash-live-multiperiod-scte35` | plays | plays |
+  | `dash-live-segtimeline` | plays | plays |
+
 - **Live does not continue past the manifest snapshot.** `availableIn`
   answers *"is this listed segment published yet"*. It does not answer *"are
   there more segments than the manifest listed"* — for a live

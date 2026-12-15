@@ -131,7 +131,17 @@
 
   /* Expand a template into a bounded segment list. Capped, because an
      unbounded list is exactly the memory failure the design avoids. */
-  function expand(tmpl, periodDuration, cap) {
+  /* `liveEdge` is where a dynamic $Number$ stream should BEGIN, as seconds of
+   * media since the period start. Ignored for VOD and for SegmentTimeline,
+   * which lists only what exists.
+   *
+   * Without it a live $Number$ stream starts at startNumber - segment zero,
+   * the first segment the channel ever produced. livesim2 answers HTTP 410
+   * Gone, which is correct of it, and the player reports a failed segment
+   * and gives up on a stream that is working perfectly. Measured on
+   * dash-live-scte35, 2026-12-15. SegmentTimeline streams never showed it
+   * because their manifest only ever lists segments that still exist. */
+  function expand(tmpl, periodDuration, cap, liveEdge) {
     var out = [], i, j, n = tmpl.startNumber, time, count;
     cap = cap || 400;
 
@@ -148,8 +158,17 @@
       var segDur = tmpl.duration / tmpl.timescale;
       count = periodDuration ? Math.ceil(periodDuration / segDur) : cap;
       if (count > cap) count = cap;
+      /* Start at the edge rather than at the beginning of time. The offset is
+         in whole segments, because a $Number$ template can only address whole
+         segments. */
+      var skip = 0;
+      if (liveEdge > 0 && segDur > 0) {
+        skip = Math.floor(liveEdge / segDur);
+        if (skip < 0) skip = 0;
+      }
       for (i = 0; i < count; i++) {
-        out.push({ number: n + i, time: (n + i - tmpl.startNumber) * tmpl.duration, dur: segDur });
+        var k = skip + i;
+        out.push({ number: n + k, time: k * tmpl.duration, dur: segDur });
       }
     }
     return out;
@@ -1472,7 +1491,8 @@
             ctx.push({
               track: tr, rep: rep, tmpl: tmpl,
               trueOffset: (period.start || 0) - pto,
-              segs: expand(tmpl, period.duration, opts.maxSegmentsPerPeriod || 4)
+              segs: expand(tmpl, period.duration, opts.maxSegmentsPerPeriod || 4,
+                           liveEdgeOffset(period))
             });
           }
           if (!ctx.length || !ctx[0].segs.length) {
@@ -1550,6 +1570,58 @@
               onStat(stat);
               next();
             });
+          }
+
+          /* Where a live stream should START, in seconds of media since the
+           * period began.
+           *
+           * Live is a window, not a programme. Joining at segment zero asks
+           * for media the channel produced when it launched, which the origin
+           * has long since dropped - livesim2 answers 410 Gone and the player
+           * reports a broken stream that is working perfectly.
+           *
+           * The edge is `now - availabilityStartTime - periodStart`, pulled
+           * back by a presentation delay so the player is not fetching
+           * segments the packager is still writing.
+           * suggestedPresentationDelay when the manifest states one, three
+           * segments otherwise - the usual safe default, and far enough back
+           * that availableIn rarely has to decline anything.
+           *
+           * 0 for VOD, and for any live stream whose manifest did not say
+           * when media time zero was, where guessing would be worse than
+           * starting at the beginning. */
+          function liveEdgeOffset(period) {
+            if (!isLive) return 0;
+
+            /* SINGLE-PERIOD LIVE ONLY, deliberately.
+             *
+             * A multi-period live manifest needs the period CONTAINING the
+             * edge to be chosen first; applying an offset inside period
+             * zero just seeks into a period that ended. Tried it on
+             * dash-live-multiperiod-scte35, 2026-12-15: it fetched eight
+             * segments and never produced a frame, where before the change
+             * the stream played. Scoped back rather than shipped, because a
+             * stream that worked yesterday mattering more than a stream that
+             * did not is the whole point of a regression sweep. Period
+             * selection at the edge is the piece this wants and it is not
+             * written. */
+            if (!mpd.periods || mpd.periods.length !== 1) return 0;
+
+            var ast = mpd.availabilityStartTime;
+            if (ast === null || ast === undefined) return 0;
+            var elapsed = (Date.now() / 1000) - ast - (period.start || 0);
+            if (!(elapsed > 0)) return 0;
+            var delay = mpd.suggestedPresentationDelay > 0
+              ? mpd.suggestedPresentationDelay
+              : 3 * (segSecondsOf(period) || 2);
+            var at = elapsed - delay;
+            return at > 0 ? at : 0;
+          }
+
+          function segSecondsOf(p) {
+            var t = p.video && p.video.tmpl;
+            if (!t || !t.duration || !t.timescale) return 0;
+            return t.duration / t.timescale;
           }
 
           /* When a segment becomes fetchable, in seconds from now.

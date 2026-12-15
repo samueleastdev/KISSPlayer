@@ -28,6 +28,24 @@
     try { x.send(); } catch (e) { cb('send threw: ' + e.message); }
   }
 
+  /* ISO 8601 -> epoch seconds, or NULL when absent or unparseable.
+   *
+   * NULL AND NOT ZERO, because zero is a real answer. livesim2 publishes
+   * `availabilityStartTime="1970-01-01T00:00:00Z"`, and so does any
+   * deployment that numbers segments from the epoch - a perfectly ordinary
+   * choice. Treating that as "not stated" silently disables the live-edge
+   * rule for exactly the streams most likely to need it, and the stream
+   * plays anyway, so nothing complains. Caught on the first real live
+   * manifest this was pointed at, 2026-12-15.
+   *
+   * Date.parse returns NaN rather than throwing on a malformed value, and a
+   * NaN availability start makes every segment look unavailable forever. */
+  function epoch(iso) {
+    if (!iso) return null;
+    var ms = Date.parse(iso);
+    return isFinite(ms) ? ms / 1000 : null;
+  }
+
   function baseOf(url) { return url.substring(0, url.lastIndexOf('/') + 1); }
 
   function resolve(base, ref) {
@@ -244,6 +262,18 @@
       live: attr(mpd, 'type', 'static') === 'dynamic',
       duration: dur(attr(mpd, 'mediaPresentationDuration', null)),
       minimumUpdatePeriod: dur(attr(mpd, 'minimumUpdatePeriod', null)),
+      /* WHEN MEDIA TIME ZERO HAPPENED, as a wall clock. Everything about a
+         live edge is derived from it: a segment covering media [t, t+d)
+         cannot exist before availabilityStartTime + periodStart + t + d,
+         and asking for it earlier returns a 404 that a client then has to
+         tell apart from a real failure. Absent on VOD, where everything is
+         available and the question does not arise.
+         contracts/scheduler's availableIn. */
+      availabilityStartTime: epoch(attr(mpd, 'availabilityStartTime', null)),
+      /* How far back the window reaches. contracts/buffer uses it to stop
+         keeping more behind the playhead than the server still has. */
+      timeShiftBufferDepth: dur(attr(mpd, 'timeShiftBufferDepth', null)),
+      suggestedPresentationDelay: dur(attr(mpd, 'suggestedPresentationDelay', null)),
       periods: [],
       notes: []
     };
@@ -1082,6 +1112,9 @@
             started: playbackStarted(),
             segmentSeconds: segSeconds,
             live: isLive,
+            /* The window the server still has. contracts/buffer uses it to
+               stop keeping more behind the playhead than exists. */
+            dvrSeconds: mpd.timeShiftBufferDepth || 0,
             /* An explicit option still wins, for the probe. Otherwise the
                cap comes from what this device has already done to us. */
             /* The learned ceiling is in BYTES, so it only becomes a number
@@ -1520,6 +1553,36 @@
             });
           }
 
+          /* When a segment becomes fetchable, in seconds from now.
+           *
+           * DASH says a segment covering media [t, t+d) of a period starting
+           * at `periodStart` is available from
+           *
+           *     availabilityStartTime + periodStart + t + d
+           *
+           * because the packager cannot publish it until the media has
+           * happened. THIS LIVES HERE AND NOT IN THE SCHEDULER: it is
+           * protocol knowledge, and Decision 1 says that stops at the parser.
+           * The scheduler is handed a number of seconds and has never heard
+           * of a Period.
+           *
+           * 0 whenever the question does not arise - VOD, a manifest with no
+           * availabilityStartTime, a segment with no timing - so the
+           * scheduler treats it as available, which is the old behaviour. */
+          function availableIn(c, seg, nowEpoch) {
+            if (!isLive || !seg) return 0;
+            var ast = mpd.availabilityStartTime;
+            /* Null is "the manifest did not say"; zero is the epoch and is a
+               real answer. See epoch() above. */
+            if (ast === null || ast === undefined) return 0;
+            var scale = (c.tmpl && c.tmpl.timescale) || 1;
+            var mediaStart = typeof seg.time === 'number' ? seg.time / scale : null;
+            if (mediaStart === null) return 0;
+            var ready = ast + (period.start || 0) + mediaStart + (seg.dur || 0);
+            var wait = ready - nowEpoch;
+            return wait > 0 ? wait : 0;
+          }
+
           /* Step 3: the rest, scheduled rather than walked.
            *
            * This used to march one segment INDEX at a time across every
@@ -1575,7 +1638,9 @@
               }
 
               var streams = [], i;
+              var nowEpoch = Date.now() / 1000;
               for (i = 0; i < ctx.length; i++) {
+                var nextSeg = ctx[i].segs[ctx[i].next] || null;
                 streams.push({
                   /* The index is the id, so the answer maps straight back to
                      a ctx entry with no lookup and no name collisions between
@@ -1584,7 +1649,13 @@
                   kind: ctx[i].track.kind,
                   bufferedAhead: trackAhead(ctx[i].track),
                   target: target,
-                  nextSegment: ctx[i].segs[ctx[i].next] || null
+                  nextSegment: nextSeg,
+                  /* Seconds until this segment exists at the live edge.
+                     contracts/scheduler declines a stream whose next segment
+                     has not been published yet rather than fetching a 404 and
+                     having to tell it apart from a real failure. Zero on VOD,
+                     where nothing is pending. */
+                  availableIn: availableIn(ctx[i], nextSeg, nowEpoch)
                 });
               }
 
@@ -1596,9 +1667,27 @@
                 streams: streams, inFlight: 0, maxConcurrent: 1
               });
 
-              /* null here means every track has run out of segments, because
-                 the target is effectively unbounded. The period is done. */
-              if (id === null) { endPeriod(); return; }
+              if (id === null) {
+                /* TWO DIFFERENT NULLS, and treating them the same ends a
+                   live stream the moment it catches up with the edge.
+                   
+                   Every track out of segments means the period really is
+                   done. Every track merely WAITING for its next segment to
+                   be published means the player has caught up with live,
+                   which is the healthiest possible state and must not be
+                   mistaken for the end of anything. */
+                var waiting = false, wi;
+                for (wi = 0; wi < streams.length; wi++) {
+                  if (streams[wi].nextSegment && streams[wi].availableIn > 0) waiting = true;
+                }
+                if (waiting) {
+                  /* Re-tick on the session, so catching up with the edge
+                     cannot keep a superseded load alive. */
+                  session.setTimeout(tick, 500);
+                  return;
+                }
+                endPeriod(); return;
+              }
 
               var c = ctx[+id];
               var seg = c.segs[c.next++];

@@ -176,5 +176,32 @@ that admits it is not:
 - **There is no ABR.** `pick()` chooses a *stream*, never a *rendition*. The
   estimator and controller in the component map are still unwritten, and the
   learning amendment (2026-12-14) describes what they must not become.
-- **`availableIn` is accepted and never supplied.** The live-edge rule is
-  implemented and gated, and the loader does not yet compute the number.
+- ~~**`availableIn` is accepted and never supplied.**~~ Supplied as of
+  2026-12-15: `dash-min.js` parses `availabilityStartTime` and computes
+  `availabilityStartTime + periodStart + segmentTime + segmentDuration`. The
+  computation lives in the parser and never in the scheduler, by Decision 1 -
+  the scheduler is handed a number of seconds and has never heard of a Period.
+
+  It forced a second rule out into the open: **there are two different
+  `null`s**. Every track out of segments means the period is done; every
+  track merely *waiting* for its next segment means the player has caught up
+  with live, which is the healthiest possible state. Treating them the same
+  ends a live stream the moment it catches the edge.
+
+  **A real live manifest also found a parsing bug**: livesim2 publishes
+  `availabilityStartTime="1970-01-01T00:00:00Z"`, and the parser treated the
+  resulting `0` as "not stated". Zero is the epoch and a perfectly ordinary
+  choice for an epoch-numbered deployment, so the live rule was silently
+  disabled for exactly the streams most likely to need it — and the stream
+  played anyway, so nothing complained. Absent is `null` now; zero is an
+  answer.
+
+- **Live does not continue past the manifest snapshot.** `availableIn`
+  answers *"is this listed segment published yet"*. It does not answer *"are
+  there more segments than the manifest listed"* — for a live
+  `SegmentTimeline` those appear only when the MPD is refetched, and
+  **manifest refresh is not implemented**. Measured on
+  `dash-live-segtimeline` 2026-12-15: plays cleanly, holds the buffer target,
+  and stops after 62s with "all periods appended" because the snapshot ran
+  out. The edge rule is correct and necessary; it is not sufficient, and
+  `minimumUpdatePeriod` is parsed and unused.

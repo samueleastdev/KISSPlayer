@@ -151,13 +151,55 @@ None carries a key id, a licence payload or a URL.
 The first property is the whole point expressed as a number, and it is the
 number the mid-break stall gets multiplied by during a live event.
 
+## Measured on a real encrypted SSAI stream, 2026-12-16
+
+Chrome, Widevine, the OTNet `otnet-ssai` title: DASH, encrypted, **four
+advert breaks** of 79s at 0s, 155s, 308s and 463s. Played from the start
+through the preroll and into content, 106s of playback, 68 segments.
+
+```
+DRM manifest declares cenc
+DRM priming from the manifest (82 byte pssh for widevine)
+DRM encrypted: cenc, 82 bytes init data (no keys held for this init data)
+DRM challenge 2 bytes    -> licence server   (service certificate)
+DRM challenge 3932 bytes -> licence server   (the licence)
+DRM key status: usable
+...
+DRM licence not needed: all keys already held     <- at the splice
+```
+
+| | |
+|---|---|
+| DRM sessions created | **1** |
+| licence requests | **2**, both at startup — a Widevine service certificate exchange and then the licence |
+| licence requests at a splice | **0** |
+| `drm.licenceSkipped` | **1**, reason *all keys already held* |
+| periods appended | 3 — two boundaries crossed in the pipeline |
+| breaks crossed by the playhead | 1 of 4 |
+| errors, stalls | none |
+
+**This is the rule working on real media rather than on a fixture built to
+exercise it.** The player was asked again at the splice, looked at what it
+already held, and declined — which is the whole claim.
+
+Two things the measurement itself taught:
+
+- **Two licence POSTs at startup is correct, not a retry.** Widevine asks for
+  a service certificate first; a 2-byte challenge followed by a 3932-byte one
+  is that exchange, not a failure. A count of licence requests that does not
+  know this will report every healthy startup as a double.
+- **The ads in this stitch are encrypted under the same key as the
+  programme.** So the measurement proves *no renegotiation at a period
+  boundary*; it does **not** exercise the encrypted → **clear** → encrypted
+  path, which is the shape MediaTailor usually produces and is still
+  unmeasured.
+
 ## What is NOT done
 
-- **Never run against a real encrypted SSAI stream.** Everything above is
-  checked against fixtures. There is no test stream here that is encrypted
-  *and* has advert breaks, so the decision logic is verified and the
-  integration is not. Until a dated run says otherwise this is a client that
-  should work rather than one that does.
+- **The clear-advert path is still unmeasured.** No stream available here
+  stitches *clear* adverts into *encrypted* content, which is the case
+  `contracts/mediatailor` says is normal and the one the splice rules were
+  written for.
 - **`spliceRisk` is not called by the loader yet.** It needs the codec and
   audio parameters of both sides of a splice, and the DASH path currently
   reads them for the content only. The function is checked and the wiring is

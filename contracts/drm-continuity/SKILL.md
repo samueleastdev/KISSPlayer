@@ -95,6 +95,36 @@ difference between a support call and a fix. `spliceRisk()` reports:
 scheme and no keys, and treating that as a mismatch would warn on every
 ordinary break.
 
+## Protection is declared in two places, and both must be read
+
+A stream can signal its protection in the **init segment** — which the
+browser surfaces as an `encrypted` event — or in the **manifest**, as
+`cenc:pssh` under a `ContentProtection` element. Usually both. Sometimes only
+the manifest.
+
+**This loader read only the first, and for a manifest-only stream that meant
+DRM never started at all.** Measured on Axinom's `Manifest_1080p.mpd`,
+2026-12-16: twenty `cenc:pssh` elements present, MediaKeys attached, Widevine
+access granted, 32 seconds buffered, `readyState 1`, and **zero `encrypted`
+events**. The stream simply never played and nothing said why.
+
+`parseMpd` now reads `ContentProtection`:
+
+- the `mp4protection` entry gives the **scheme** (`cenc` or `cbcs`) and
+  `cenc:default_KID`
+- each `urn:uuid:…` entry gives that system's `cenc:pssh`
+
+and the loader **primes** the exchange with it as soon as a key system is
+chosen, routed through the same handler as an `encrypted` event so there is
+one code path and one set of rules.
+
+**It also starts the licence exchange earlier** on streams that would have
+fired the event anyway — at manifest parse rather than after the first init
+segment appends — which is the cheapest startup latency there is to remove.
+If the event later fires naming the same keys, the rule above answers *all
+keys already held* and nothing is asked twice. The dedupe written for advert
+breaks does this for free.
+
 ## Telemetry
 
 Prose lines are for a human reading a television's console. **Events are for

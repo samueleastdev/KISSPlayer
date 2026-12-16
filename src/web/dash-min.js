@@ -74,6 +74,83 @@
     var v = el.getAttribute(n);
     return (v === null || v === '') ? dflt : v;
   }
+  /* ---- ContentProtection: the licence exchange the manifest describes ----
+   *
+   * A stream can declare its protection in TWO places and a player has to
+   * read both. The init segment carries a `pssh` box, which the browser
+   * surfaces as an `encrypted` event; the MANIFEST carries `cenc:pssh` under
+   * a ContentProtection element.
+   *
+   * THIS LOADER ONLY EVER READ THE FIRST, and for a stream that signals only
+   * in the manifest that means DRM never starts at all. Measured on Axinom's
+   * Manifest_1080p.mpd, 2026-12-16: twenty cenc:pssh elements in the
+   * manifest, MediaKeys attached, Widevine granted, 32 seconds buffered,
+   * readyState 1, and ZERO encrypted events. The stream simply never played
+   * and nothing said why.
+   *
+   * Reading it here also makes the licence exchange start EARLIER - at
+   * manifest parse rather than after the first init segment appends - which
+   * is the cheapest startup latency there is to remove. */
+  var DRM_SYSTEMS = {
+    'edef8ba9-79d6-4ace-a3c8-27dcd51d21ed': 'widevine',
+    '9a04f079-9840-4286-ab92-e65be0885f95': 'playready',
+    '94ce86fb-07ff-4f43-adb8-93d2fa968ca2': 'fairplay',
+    '1077efec-c0b2-4d02-ace3-3c1e52e2fb4b': 'clearkey'
+  };
+
+  /* base64 -> Uint8Array. atob exists on every engine this targets,
+     including the 2016 television browsers; a hand-rolled decoder would be
+     bytes spent on a problem nobody has. */
+  function b64(text) {
+    try {
+      var raw = w.atob(String(text).replace(/\s+/g, ''));
+      var u8 = new Uint8Array(raw.length), i;
+      for (i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
+      return u8;
+    } catch (e) { return null; }
+  }
+
+  /* Every ContentProtection on an element, folded into one description.
+   *
+   * `scheme` comes from the mp4protection entry and is cenc or cbcs - not a
+   * key difference but a different decryption mode, and the costliest
+   * transition at a splice. contracts/drm-continuity. */
+  function protectionIn(el) {
+    var list = kids(el, 'ContentProtection'), i, out = null;
+    for (i = 0; i < list.length; i++) {
+      var cp = list[i];
+      var scheme = attr(cp, 'schemeIdUri', '');
+      if (!out) out = { scheme: null, defaultKid: null, pssh: {} };
+
+      if (/mp4protection/i.test(scheme)) {
+        out.scheme = attr(cp, 'value', null);
+        /* Dashes stripped so it compares with the ids parsed out of a pssh
+           box. Compared, never logged. */
+        var kid = attr(cp, 'cenc:default_KID', null) || attr(cp, 'default_KID', null);
+        if (kid) out.defaultKid = String(kid).replace(/-/g, '').toLowerCase();
+        continue;
+      }
+
+      var m = /urn:uuid:([0-9a-f-]+)/i.exec(scheme);
+      if (!m) continue;
+      var system = DRM_SYSTEMS[m[1].toLowerCase()];
+      if (!system) continue;
+
+      var psshEls = kids(cp, 'pssh');
+      if (psshEls.length) {
+        var data = b64(psshEls[0].textContent || '');
+        if (data && data.length) out.pssh[system] = data;
+      }
+    }
+    return out && (out.scheme || out.defaultKid || keysOf(out.pssh).length) ? out : null;
+  }
+
+  function keysOf(o) {
+    var k = [], n;
+    for (n in o) if (o.hasOwnProperty(n)) k.push(n);
+    return k;
+  }
+
   function baseUrlIn(el) {
     var b = kids(el, 'BaseURL');
     return b.length ? (b[0].textContent || '').replace(/^\s+|\s+$/g, '') : null;
@@ -233,6 +310,9 @@
 
       var reps = kids(as, 'Representation'), best = null;
       var ladder = [];
+      /* Usually declared once on the AdaptationSet. A Representation may
+         restate it, and when it does the Representation wins. */
+      var asProtection = protectionIn(as);
       for (k = 0; k < reps.length; k++) {
         var r = reps[k];
         var bw = +attr(r, 'bandwidth', 0);
@@ -250,6 +330,7 @@
           tmpl: parseTemplate(tmplEl, attr(r, 'id', 'R' + k), bw)
         };
         if (!cand.tmpl) continue;
+        cand.protection = protectionIn(r) || asProtection;
         ladder.push(cand);
         /* The lowest is still what a period STARTS on when nothing has been
            measured: fastest to fetch, and the only thing between a viewer and
@@ -825,6 +906,17 @@
       });
     });
 
+    /* The protection description of the first period that has one. A single
+       programme does not change key system mid-stream; a key ROTATION is a
+       different thing and arrives as its own encrypted event. */
+    function firstProtection(periods) {
+      var i;
+      for (i = 0; i < periods.length; i++) {
+        if (periods[i].video && periods[i].video.protection) return periods[i].video.protection;
+      }
+      return null;
+    }
+
     function startMse(mpd, periods) {
       /* Either constructor will do; the accessor below picks one. An
          iPhone has only ManagedMediaSource, and this guard used to turn
@@ -897,6 +989,32 @@
         }, function (err, chosen) {
           if (err) { fail(err); return; }
           if (chosen && chosen.system) stat.keySystem = chosen.system;
+
+          /* PRIME FROM THE MANIFEST, when it said anything.
+           *
+           * A stream that declares protection only in its MPD never produces
+           * an `encrypted` event, so without this the licence exchange never
+           * starts and the stream never plays - with MediaKeys attached and
+           * nothing to say why. Measured on Axinom's vectors 2026-12-16.
+           *
+           * It also starts the exchange EARLIER on streams that would have
+           * produced the event anyway: at manifest parse rather than after
+           * the first init segment appends. If the event does fire later
+           * naming the same keys, contracts/drm-continuity answers "all keys
+           * already held" and nothing is asked twice. */
+          var prot = firstProtection(periods);
+          if (chosen && chosen.prime && prot) {
+            if (prot.scheme) log('DRM manifest declares ' + prot.scheme);
+            var data = chosen.system && prot.pssh[chosen.system];
+            if (data) {
+              log('DRM priming from the manifest (' + data.length + ' byte pssh for ' +
+                  chosen.system + ')');
+              chosen.prime(data, 'cenc');
+            } else if (keysOf(prot.pssh).length) {
+              log('DRM manifest carries pssh for ' + keysOf(prot.pssh).join(', ') +
+                  ' but not for ' + chosen.system + '; waiting for the segments');
+            }
+          }
           next();
         });
       }

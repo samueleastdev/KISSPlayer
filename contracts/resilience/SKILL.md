@@ -153,19 +153,20 @@ a quarter of them.
   that session and does not expire between attempts; generating a fresh one
   would mean another `generateRequest` and the decoder stall this is avoiding.
 
-  **Not verified end to end, and the reason is a separate finding.** No
-  encrypted stream available here produces an `encrypted` event:
-  `Manifest_1080p.mpd` from the Axinom test vectors carries **20
-  `cenc:pssh` elements in the manifest** (Widevine `edef8ba9…` and PlayReady
-  `9a04f079…`) and the loader never reads them — `parseMpd` ignores
-  `ContentProtection` entirely and waits for an `encrypted` event the init
-  segment does not trigger in Chrome. Measured: MediaKeys attached, Widevine
-  granted, 32s buffered, `readyState 1`, **zero `encrypted` events**, zero
-  licence requests.
+  **Verified end to end 2026-12-16**, once manifest `cenc:pssh` reading
+  landed and made a real licence exchange possible at all:
 
-  So the retry is gated by `contracts/resilience` and has never carried a
-  real licence. **Reading `cenc:pssh` from the manifest is the next piece**,
-  and it unblocks testing all of this.
+  ```
+  DRM priming from the manifest (52 byte pssh for widevine)
+  DRM challenge 2 bytes -> licence server
+  DRM licence attempt 1 failed (HTTP 503 is transient); again in 476ms
+  DRM licence failed: HTTP 503 after 2 attempt(s)
+  ```
+
+  Two real POSTs to a licence server made to answer 503, a jittered wait of
+  476ms rather than a flat 250, and the budget respected exactly. The
+  telemetry chain fired in full: `sessionCreating`, `sessionCreated`,
+  `licenceRequested`, `licenceRetry #1`, `licenceFailed after 2`.
 - **`rejoinLive` ends the period instead of rejoining.** Rejoining at the
   edge needs manifest refresh, which is not written — see
   [scheduler](../scheduler/SKILL.md).

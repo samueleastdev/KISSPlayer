@@ -144,7 +144,12 @@
       settled = true;
       /* Which system won is reported back: the caller shows it, and on a
          device whose first choice failed it is the only way to know. */
-      cb(err || null, err ? null : { system: systemName, keySystem: keySystem });
+      cb(err || null, err ? null : {
+        system: systemName, keySystem: keySystem,
+        /* So the loader can start the exchange from init data the MANIFEST
+           carried rather than waiting for a segment to produce one. */
+        prime: prime
+      });
     }
 
     if (!navigator.requestMediaKeySystemAccess) {
@@ -345,6 +350,23 @@
       } catch (err4) {
         log('DRM generateRequest threw: ' + (err4 && err4.name ? err4.name : err4));
       }
+    }
+
+    /* Start the licence exchange from init data the MANIFEST carried,
+     * rather than waiting for the browser to find a pssh box in a segment.
+     *
+     * Routed through exactly the same handler as the `encrypted` event, so
+     * there is one code path and one set of rules. If the event later fires
+     * naming the same keys, contracts/drm-continuity answers "all keys
+     * already held" and no second session or licence happens - the dedupe
+     * that exists for advert breaks does this for free.
+     *
+     * Called with a cenc pssh box; `initDataType` is 'cenc' because that is
+     * what a manifest cenc:pssh is. */
+    function prime(initData, initDataType) {
+      if (!initData) return;
+      onEncrypted({ initData: initData.buffer || initData,
+                    initDataType: initDataType || 'cenc' });
     }
 
     /* Each step logged separately. One combined "DRM setup failed" message

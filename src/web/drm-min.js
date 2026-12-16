@@ -188,34 +188,85 @@
     }
 
 
+    /* The licence request, with the retry policy applied.
+     *
+     * This gave up on its FIRST network failure, which is precisely the
+     * moment it must not: a kickoff concentrates every viewer's entitlement
+     * and licence call into the same few seconds, and a control plane under
+     * that load answers slowly or not at all before the media path feels
+     * anything. One dropped connection there was a viewer who never started.
+     *
+     * contracts/resilience gives a licence only TWO attempts, which is fewer
+     * than a segment gets even though it matters more: each attempt costs a
+     * decoder stall on a constrained set (contracts/drm-continuity), and
+     * asking a saturated service a third time does not make it answer.
+     *
+     * THE SAME CHALLENGE IS RE-SENT. It is the CDM's message for this
+     * session and it does not expire between attempts; generating a fresh
+     * one would mean a new generateRequest and the stall this is avoiding.
+     *
+     * Jitter matters more here than anywhere else in the player. Three
+     * million televisions failing a licence call at the same whistle and
+     * retrying in lockstep is how a slow service becomes a dead one. */
     function licence(session, message) {
-      var x = new XMLHttpRequest();
-      x.open('POST', licenceUrl, true);
-      x.responseType = 'arraybuffer';
-      x.setRequestHeader('Content-Type', 'application/octet-stream');
-      x.timeout = 20000;
-      x.onload = function () {
-        if (x.status < 200 || x.status >= 300) {
-          log('DRM licence HTTP ' + x.status);
-          done('licence HTTP ' + x.status);
+      var attempt = 0;
+
+      function go() {
+        attempt++;
+        var x = new XMLHttpRequest();
+        x.open('POST', licenceUrl, true);
+        x.responseType = 'arraybuffer';
+        x.setRequestHeader('Content-Type', 'application/octet-stream');
+        /* Bounded, and shorter than the old 20s: waiting longer does not
+           make a saturated licence service answer, and every second spent
+           waiting is a second the viewer has no picture. */
+        x.timeout = w.KissRetry.timeoutMs({ what: 'licence' });
+
+        x.onload = function () {
+          if (x.status < 200 || x.status >= 300) {
+            /* Shaped so contracts/resilience can classify it: a 503 is worth
+               another try, a 403 is an entitlement problem no retry fixes. */
+            retryOrGiveUp('HTTP ' + x.status);
+            return;
+          }
+          log('DRM licence ' + x.response.byteLength + ' bytes, updating session' +
+              (attempt > 1 ? ' (attempt ' + attempt + ')' : ''));
+          try {
+            emit({ type: 'drm.licenceReceived', bytes: x.response.byteLength,
+                   attempts: attempt });
+            session.update(new Uint8Array(x.response)).then(function () {
+              log('DRM session updated, keys usable');
+            })['catch'](function (e) {
+              log('DRM session.update rejected: ' + (e && e.name ? e.name : e));
+            });
+          } catch (e) {
+            log('DRM session.update threw: ' + (e && e.name ? e.name : e));
+          }
+        };
+        /* No url in any of these. The licence url carries a session token. */
+        x.onerror = function () { retryOrGiveUp('network/CORS error: licence'); };
+        x.ontimeout = function () { retryOrGiveUp('timeout: licence'); };
+        try { x.send(message); }
+        catch (e) { retryOrGiveUp('send threw: ' + (e.message || 'licence')); }
+      }
+
+      function retryOrGiveUp(err) {
+        var p = w.KissRetry.plan(err, { what: 'licence', attempt: attempt });
+        if (!p.retry) {
+          log('DRM licence failed: ' + err + ' after ' + attempt + ' attempt(s)');
+          emit({ type: 'drm.licenceFailed', attempts: attempt, kind: p.kind });
+          done('licence ' + err);
           return;
         }
-        log('DRM licence ' + x.response.byteLength + ' bytes, updating session');
-        try {
-          emit({ type: 'drm.licenceReceived', bytes: x.response.byteLength });
-          session.update(new Uint8Array(x.response)).then(function () {
-            log('DRM session updated, keys usable');
-          })['catch'](function (e) {
-            log('DRM session.update rejected: ' + (e && e.name ? e.name : e));
-          });
-        } catch (e) {
-          log('DRM session.update threw: ' + (e && e.name ? e.name : e));
-        }
-      };
-      x.onerror = function () { log('DRM licence network error'); done('licence network error'); };
-      x.ontimeout = function () { log('DRM licence timed out'); done('licence timeout'); };
-      try { x.send(message); }
-      catch (e) { log('DRM licence send threw: ' + e.message); done('licence send threw'); }
+        var wait = p.delayMs + Math.random() * (p.jitterMs || 0);
+        log('DRM licence attempt ' + attempt + ' failed (' + p.reason +
+            '); again in ' + Math.round(wait) + 'ms');
+        emit({ type: 'drm.licenceRetry', attempt: attempt, kind: p.kind,
+               waitMs: Math.round(wait) });
+        setTimeout(go, wait);
+      }
+
+      go();
     }
 
     function onEncrypted(e) {

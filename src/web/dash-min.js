@@ -888,7 +888,12 @@
           system: opts.drm.system,
           systems: opts.drm.systems,
           videoMime: vMime,
-          onLog: log
+          onLog: log,
+          /* Licence retries, session creation and key statuses are the
+             events a harness counts across an advert break; they were being
+             emitted and dropped on the floor here. contracts/resilience,
+             contracts/drm-continuity. */
+          onTelemetry: opts.onTelemetry
         }, function (err, chosen) {
           if (err) { fail(err); return; }
           if (chosen && chosen.system) stat.keySystem = chosen.system;

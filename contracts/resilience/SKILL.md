@@ -146,10 +146,26 @@ a quarter of them.
 
 ## What is NOT done
 
-- **No HTTP-level recovery for the licence request.** `drm-min.js` still
-  gives up on its first network failure. The policy knows a licence gets two
-  attempts and nothing applies it — and a kickoff is exactly when that
-  matters.
+- ~~**No HTTP-level recovery for the licence request.**~~ Applied
+  2026-12-16. `drm-min.js` now classifies, backs off with jitter and retries
+  within the two-attempt budget, with the timeout cut from 20s to the
+  bounded 8s. **The same challenge is re-sent** — it is the CDM's message for
+  that session and does not expire between attempts; generating a fresh one
+  would mean another `generateRequest` and the decoder stall this is avoiding.
+
+  **Not verified end to end, and the reason is a separate finding.** No
+  encrypted stream available here produces an `encrypted` event:
+  `Manifest_1080p.mpd` from the Axinom test vectors carries **20
+  `cenc:pssh` elements in the manifest** (Widevine `edef8ba9…` and PlayReady
+  `9a04f079…`) and the loader never reads them — `parseMpd` ignores
+  `ContentProtection` entirely and waits for an `encrypted` event the init
+  segment does not trigger in Chrome. Measured: MediaKeys attached, Widevine
+  granted, 32s buffered, `readyState 1`, **zero `encrypted` events**, zero
+  licence requests.
+
+  So the retry is gated by `contracts/resilience` and has never carried a
+  real licence. **Reading `cenc:pssh` from the manifest is the next piece**,
+  and it unblocks testing all of this.
 - **`rejoinLive` ends the period instead of rejoining.** Rejoining at the
   edge needs manifest refresh, which is not written — see
   [scheduler](../scheduler/SKILL.md).

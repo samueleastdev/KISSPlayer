@@ -14,11 +14,15 @@
 (function (w) {
   'use strict';
 
-  function get(url, type, cb) {
+  function get(url, type, cb, timeoutMs) {
     var x = new XMLHttpRequest();
     x.open('GET', url, true);
     if (type) x.responseType = type;
-    x.timeout = 25000;
+    /* BOUNDED BY WHAT IS BEING FETCHED. A flat 25 seconds meant a two-second
+       live segment was waited on for twenty-five of them before a retry was
+       even considered, by which time it had left the availability window and
+       the answer no longer mattered. contracts/resilience. */
+    x.timeout = timeoutMs > 0 ? timeoutMs : 25000;
     x.onload = function () {
       if (x.status >= 200 && x.status < 300) cb(null, type === 'arraybuffer' ? x.response : x.responseText);
       else cb('HTTP ' + x.status + ' ' + url.split('?')[0]);
@@ -728,6 +732,49 @@
     /* Measured throughput, folded one completed segment at a time.
        contracts/abr. Lives for the load, like everything else here. */
     var estimate = w.KissAbr.emptyEstimate();
+
+    /* Fetch with the retry policy applied. contracts/resilience decides
+       whether a failure is worth asking about again, how long to wait, and
+       the caller adds the jitter - a pure function cannot produce a random
+       number, and three million clients backing off by exactly the same
+       250ms is a retry storm rather than a retry policy.
+       
+       `rctx` carries what changes the answer: what is being fetched, whether
+       the stream is live, how long its segments are. */
+    function fetchRetry(url, type, rctx, cb) {
+      var attempt = 0;
+      function go() {
+        attempt++;
+        get(url, type, function (err, data) {
+          if (!session.alive) return;
+          if (!err) { cb(null, data, attempt); return; }
+          /* Everything that changes the answer comes in through rctx:
+             this function is defined before the manifest is parsed, so it
+             cannot close over whether the stream is live. */
+          var ctx = {
+            what: rctx.what, attempt: attempt, live: !!rctx.live,
+            atLiveEdge: !!rctx.atLiveEdge, segmentSeconds: rctx.segmentSeconds || 0
+          };
+          var p = w.KissRetry.plan(err, ctx);
+          if (!p.retry) { cb(err, null, attempt, p); return; }
+          var wait = p.delayMs + Math.random() * (p.jitterMs || 0);
+          log('retry: ' + rctx.what + ' attempt ' + attempt + ' failed (' +
+              p.reason + '); again in ' + Math.round(wait) + 'ms');
+          emitTel({ type: 'fetch.retry', what: rctx.what, attempt: attempt,
+                    kind: p.kind, waitMs: Math.round(wait) });
+          session.setTimeout(go, wait);
+        }, w.KissRetry.timeoutMs({ what: rctx.what, live: !!rctx.live,
+                                   segmentSeconds: rctx.segmentSeconds || 0 }));
+      }
+      go();
+    }
+
+    /* Structured telemetry, for counting what a failure cost rather than
+       reading that one happened. Never carries a url's query string. */
+    function emitTel(ev) {
+      if (!opts.onTelemetry) return;
+      try { opts.onTelemetry(ev); } catch (e) {}
+    }
     var profile = opts.profile || null;
     var platform = opts.platform || {};
     function observe(o) {
@@ -748,9 +795,9 @@
       onStat(stat);
     }
 
-    get(url, '', function (err, text) {
+    fetchRetry(url, '', { what: 'manifest' }, function (err, text, attempts) {
       if (!session.alive) return;
-      if (err) { fail('manifest: ' + err); return; }
+      if (err) { fail('manifest: ' + err + ' (after ' + attempts + ' attempt(s))'); return; }
       log('manifest ' + text.length + ' bytes');
 
       parseMpd(text, url, function (pe, mpd) {
@@ -1122,6 +1169,10 @@
            Explicit options still win, because the probe sets them
            deliberately to reproduce a specific buffer state. */
         var segSeconds = 0;        /* filled in once a period's segments exist */
+        /* Set when a failure says the network cannot carry this rendition.
+           Mid-period switching is not supported here, so it is spent at the
+           next period boundary. contracts/abr, contracts/resilience. */
+        var abrPenalty = false;
         var streamBitrate = 0;     /* of the rendition actually being played */
         var isLive = !!mpd.live;
 
@@ -1462,6 +1513,15 @@
                    seconds correction. contracts/device-profile. */
                 deviceByteCap: (profile && profile.quotaBytes) || 0
               });
+              if (abrPenalty && pick > 0) {
+                /* A segment failed its retries on the rendition ABR wants.
+                   Believing the failure over the throughput estimate is the
+                   point: the estimate says what arrived, the failure says
+                   what did not. */
+                log('abr: taking one rung lower after a failed segment');
+                pick--;
+                abrPenalty = false;
+              }
               if (pick >= 0 && rep.ladder[pick] && rep.ladder[pick] !== rep) {
                 var was = rep;
                 rep = rep.ladder[pick];
@@ -1765,8 +1825,20 @@
               room(session.guard(function () {
                 var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
                 var t0 = Date.now();
-                get(su, 'arraybuffer', session.guard(function (se2, sd2) {
-                  if (se2) { log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2); endPeriod(); return; }
+                fetchRetry(su, 'arraybuffer',
+                           { what: 'segment', live: isLive, segmentSeconds: segSeconds,
+                             atLiveEdge: (c.segs.length - c.next) <= 2 },
+                           session.guard(function (se2, sd2, attempts, verdict) {
+                  if (se2) {
+                    log('WARN ' + c.track.kind + ' segment ' + seg.number + ': ' + se2 +
+                        ' (after ' + attempts + ' attempt(s))');
+                    /* NOT endPeriod(). That abandoned the rest of the
+                       programme for one bad segment, which was the most
+                       destructive option available and was the only one.
+                       contracts/resilience has cheaper ones. */
+                    recover(c, seg, verdict, false);
+                    return;
+                  }
                   /* Weighted by the MEDIA it carries, so a four-second
                      segment counts for twice a two-second one and a cached
                      one that resolved instantly is ignored rather than
@@ -1776,6 +1848,44 @@
                   appendSeg(c, seg, sd2, function () { evict(session.guard(tick)); });
                 }));
               }));
+            }
+
+            /* What is left when retries are spent. contracts/resilience
+               chooses; this carries it out with what the loader already has:
+               a gap jumper that handles holes, an ABR that can be told to
+               aim lower, and a track list it can shorten. */
+            function recover(c, seg, verdict, isInit) {
+              var lower = !!(c.rep && c.rep.ladder && c.rep.ladder.length > 1);
+              var step = w.KissRetry.nextStep({
+                kind: (verdict && verdict.kind) || 'unknown',
+                track: c.track.kind,
+                hasLowerRendition: lower,
+                isInitSegment: !!isInit
+              });
+              log('recover: ' + step.action + ' - ' + step.reason);
+              emitTel({ type: 'recover', action: step.action, track: c.track.kind,
+                        kind: (verdict && verdict.kind) || 'unknown' });
+
+              if (step.action === 'dropTrack') {
+                /* Out of the rotation. The scheduler stops offering it a
+                   turn because it no longer has a next segment. */
+                c.segs = [];
+                c.next = 0;
+                tick();
+                return;
+              }
+              if (step.action === 'downshift' || step.action === 'skipSegment') {
+                /* A hole, which this player already jumps - gapJumper is
+                   measured. A downshift cannot take effect until the next
+                   period boundary on this loader, so it is recorded for ABR
+                   and the segment is skipped either way. */
+                if (step.action === 'downshift') abrPenalty = true;
+                tick();
+                return;
+              }
+              /* rejoinLive and fail both end this period. Rejoining at the
+                 edge needs manifest refresh, which is not written. */
+              endPeriod();
             }
 
             tick();
@@ -1792,9 +1902,16 @@
               var s0 = c.segs[0];
               if (!s0) { nextFirst(); return; }
               var u0 = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, s0.number, s0.time));
-              get(u0, 'arraybuffer', function (se, sd) {
+              fetchRetry(u0, 'arraybuffer',
+                         { what: 'segment', live: isLive, segmentSeconds: segSeconds },
+                         function (se, sd, attempts, verdict) {
                 if (!session.alive) return;
-                if (se) { log('WARN ' + c.track.kind + ' segment ' + s0.number + ': ' + se); endPeriod(); return; }
+                if (se) {
+                  log('WARN ' + c.track.kind + ' segment ' + s0.number + ': ' + se +
+                      ' (after ' + attempts + ' attempt(s))');
+                  recover(c, s0, verdict, false);
+                  return;
+                }
 
                 var baseTime = tfdtBaseTime(sd);
                 var scale = c.track.timescale || c.tmpl.timescale || 1;
@@ -1866,9 +1983,19 @@
             if (ci >= ctx.length) { firstSegments(); return; }
             var c = ctx[ci++];
             var initUrl = resolve(c.rep.base, c.tmpl.subst(c.tmpl.initTpl, 0, 0));
-            get(initUrl, 'arraybuffer', function (e, data) {
+            fetchRetry(initUrl, 'arraybuffer',
+                       { what: 'segment', live: isLive, segmentSeconds: segSeconds },
+                       function (e, data, attempts, verdict) {
               if (!session.alive) return;
-              if (e) { log('WARN ' + c.track.kind + ' init failed: ' + e); endPeriod(); return; }
+              if (e) {
+                log('WARN ' + c.track.kind + ' init failed: ' + e +
+                    ' (after ' + attempts + ' attempt(s))');
+                /* AN INIT SEGMENT IS NOT OPTIONAL FOR ITS TRACK. Video
+                   without one is fatal; audio or text without one carries on
+                   without that track. contracts/resilience. */
+                recover(c, null, verdict, true);
+                return;
+              }
               stat.bytes += data.byteLength;
               var ts = mdhdTimescale(data);
               if (ts) c.track.timescale = ts;

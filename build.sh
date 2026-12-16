@@ -79,6 +79,7 @@ Utilities:
   abr           Check rendition selection against contracts/abr.
   drm-continuity  Check licence continuity across advert breaks against
                 contracts/drm-continuity.
+  resilience    Check retry and recovery against contracts/resilience.
   catalogue     Check every client is reading the ONE demo catalogue.
   conformance   Run the contract conformance cases.
 
@@ -1850,6 +1851,146 @@ console.log(`${G}DRM continuity holds: ${doc.cases.length} decision case(s), ${d
 NODE
 }
 
+check_resilience() {
+    echo -e "${GREEN}Resilience${NC}"
+    echo -e "${DIM}contracts/resilience: whether a failure is worth asking about${DIM}"
+    echo -e "${DIM}again, how often, and what is left when it is not.${NC}"
+    echo
+    command -v node >/dev/null 2>&1 || {
+        echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
+        return 1
+    }
+    CASES="$BASE_DIR/contracts/resilience/cases.json" \
+    IMPL="$BASE_DIR/src/web/retry.js" node - <<'NODE'
+const fs = require('fs');
+const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+const impl = require(process.env.IMPL);
+const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
+let failed = 0;
+
+function check(name, why, bad, detail) {
+  if (bad) {
+    failed++;
+    console.log(`  ${R}FAIL${N} ${name}`);
+    console.log(`       ${D}${detail}${N}`);
+    console.log(`       ${D}${why}${N}`);
+  } else {
+    console.log(`  ${G}ok${N}   ${name} ${D}${detail}${N}`);
+  }
+}
+
+for (const c of doc.classify) {
+  const got = impl.classify(c.failure, c.ctx);
+  const bad = got.retryable !== c.expect.retryable || got.kind !== c.expect.kind;
+  check(c.name, c.why, bad,
+        `-> ${got.retryable ? 'retry' : 'fatal'} / ${got.kind}` +
+        (bad ? ` (wanted ${c.expect.retryable ? 'retry' : 'fatal'} / ${c.expect.kind})` : ''));
+}
+
+for (const c of doc.plan) {
+  const got = impl.plan(c.failure, c.ctx);
+  let bad = got.retry !== c.expect.retry;
+  if (!bad && c.expect.delayMs !== undefined) bad = got.delayMs !== c.expect.delayMs;
+  check(c.name, c.why, bad,
+        `-> ${got.retry ? 'retry in ' + got.delayMs + 'ms' : 'no retry'}`);
+}
+
+for (const c of doc.nextStep) {
+  const got = impl.nextStep(c.ctx);
+  check(c.name, c.why, got.action !== c.expect, `-> ${got.action}`);
+}
+
+// The properties. A retry policy is a fleet behaviour, and a table of single
+// decisions cannot say anything about a fleet.
+function sweep() {
+  const bad = [];
+
+  // 1. THE RETRY STORM. Three thousand clients that all failed at the same
+  //    instant. Without jitter every one of them returns at the same
+  //    millisecond and the service that was merely slow becomes a service
+  //    that is down. This is the property the whole jitterMs field exists
+  //    for, and the article that prompted it called it retry amplification.
+  const CLIENTS = 3000;
+  function peakPerBucket(useJitter) {
+    const buckets = {};
+    for (let i = 0; i < CLIENTS; i++) {
+      const p = impl.plan('HTTP 503', { what: 'licence', attempt: 1 });
+      const wait = p.delayMs + (useJitter ? Math.random() * p.jitterMs : 0);
+      const b = Math.floor(wait / 25);
+      buckets[b] = (buckets[b] || 0) + 1;
+    }
+    return Math.max.apply(null, Object.keys(buckets).map(k => buckets[k]));
+  }
+  const synced = peakPerBucket(false);
+  const spread = peakPerBucket(true);
+  if (synced !== CLIENTS) bad.push(`without jitter the fleet should arrive together, got ${synced}`);
+  if (spread > CLIENTS / 4) {
+    bad.push(`jitter left ${spread} of ${CLIENTS} clients in one 25ms bucket; it is not spreading them`);
+  }
+
+  // 2. EVERY RETRY SEQUENCE TERMINATES. A policy that can loop forever is
+  //    worse than one that gives up immediately.
+  for (const what of ['segment', 'manifest', 'licence']) {
+    let attempt = 1, guard = 0;
+    while (impl.plan('HTTP 503', { what, attempt }).retry) {
+      attempt++;
+      if (++guard > 100) { bad.push(`${what} retries never terminate`); break; }
+    }
+  }
+
+  // 3. A FATAL CLASSIFICATION IS NEVER RETRIED, at any attempt number.
+  for (const f of ['HTTP 404', 'HTTP 403', 'HTTP 410', 'send threw: x']) {
+    for (let a = 1; a <= 10; a++) {
+      if (impl.plan(f, { what: 'segment', attempt: a }).retry) {
+        bad.push(`${f} was retried at attempt ${a}`);
+      }
+    }
+  }
+
+  // 4. nextStep ALWAYS has an answer. "Nothing to do" is not one of the
+  //    options, because the caller has to do something.
+  const actions = {};
+  for (const kind of ['transient', 'missing', 'network', 'auth', 'behindWindow', 'local', 'unknown']) {
+    for (const track of ['video', 'audio', 'text']) {
+      for (const lower of [true, false]) {
+        for (const init of [true, false]) {
+          const a = impl.nextStep({ kind, track, hasLowerRendition: lower, isInitSegment: init });
+          if (!a || !a.action) bad.push(`no action for ${kind}/${track}`);
+          else actions[a.action] = true;
+        }
+      }
+    }
+  }
+
+  // 5. TIMEOUTS ARE BOUNDED AND ORDERED. A flat 25s for a 2s live segment is
+  //    waiting past the point where the answer matters.
+  const liveSeg = impl.timeoutMs({ what: 'segment', segmentSeconds: 2, live: true });
+  const vodSeg = impl.timeoutMs({ what: 'segment', segmentSeconds: 4 });
+  if (!(liveSeg < vodSeg)) bad.push('a live segment should time out sooner than a VOD one');
+  for (const t of [liveSeg, vodSeg, impl.timeoutMs({ what: 'licence' }), impl.timeoutMs({ what: 'manifest' })]) {
+    if (!(t >= 3000 && t <= 20000)) bad.push(`timeout ${t}ms is outside the bounded range`);
+  }
+
+  return { bad, actions: Object.keys(actions).sort() };
+}
+
+const res = sweep();
+if (res.bad.length) {
+  failed += res.bad.length;
+  for (const p of res.bad.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
+} else {
+  console.log(`  ${G}ok${N}   properties: jitter spreads a 3000-client fleet that failed together,`);
+  console.log(`       ${D}every sequence terminates, fatals are never retried, timeouts are${N}`);
+  console.log(`       ${D}bounded, and nextStep always answers (${res.actions.join(', ')})${N}`);
+}
+
+console.log();
+if (failed) { console.log(`${R}${failed} resilience failure(s).${N}`); process.exit(1); }
+const total = doc.classify.length + doc.plan.length + doc.nextStep.length;
+console.log(`${G}Resilience holds: ${total} case(s) and 5 properties.${N}`);
+NODE
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -2647,6 +2788,7 @@ case "$TARGET" in
     mediatailor)    check_mediatailor ;;
     abr)            check_abr ;;
     drm-continuity) check_drm_continuity ;;
+    resilience)     check_resilience ;;
     catalogue)      check_catalogue ;;
     conformance)    run_conformance ;;
     exoplayer)  build_exoplayer ;;

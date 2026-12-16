@@ -1,0 +1,162 @@
+{
+  "note": "What to do when a request fails. classify() decides whether asking again is worth anything, plan() decides how many times and how far apart, nextStep() decides what is left when retries are spent. All pure. The classification is the hard part: the same 404 is permanent on VOD and means 'not published yet' at the live edge. contracts/resilience/SKILL.md is the prose.",
+  "schema": "kiss-resilience/1",
+  "classify": [
+    {
+      "name": "503 is the server having a bad moment",
+      "why": "The ordinary case during a live event, and it recovers. Giving up here abandons a healthy stream over a blip.",
+      "failure": "HTTP 503 https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": true, "kind": "transient" }
+    },
+    {
+      "name": "429 is the server asking to be asked again later",
+      "why": "Explicitly a rate limit, not a failure. Backing off is the correct and only response.",
+      "failure": "HTTP 429 https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": true, "kind": "transient" }
+    },
+    {
+      "name": "404 on VOD is permanent",
+      "why": "The segment does not exist and never will. Retrying is a server hammered for nothing and a viewer kept waiting for an answer that is already known.",
+      "failure": "HTTP 404 https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": false, "kind": "missing" }
+    },
+    {
+      "name": "404 at the live edge means not published yet",
+      "why": "THE CLASSIFICATION THAT MATTERS MOST. The same status, the opposite answer: the packager has not written it yet and it will exist in a moment. Getting this backwards either gives up on a healthy live stream or hammers a server for a segment that will never exist.",
+      "failure": "HTTP 404 https://cdn/seg.m4s", "ctx": { "live": true, "atLiveEdge": true },
+      "expect": { "retryable": true, "kind": "notYet" }
+    },
+    {
+      "name": "410 on live means we have fallen behind the window",
+      "why": "The server is stating the segment WAS written and is gone. No amount of retrying brings it back and rejoining the edge does. A distinct kind, because it has a distinct cure.",
+      "failure": "HTTP 410 https://cdn/seg.m4s", "ctx": { "live": true },
+      "expect": { "retryable": false, "kind": "behindWindow" }
+    },
+    {
+      "name": "403 is a token problem, not a network one",
+      "why": "Retrying an expired entitlement produces the same answer more expensively. The host owns the renewal.",
+      "failure": "HTTP 403 https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": false, "kind": "auth" }
+    },
+    {
+      "name": "a timeout is worth one more try",
+      "why": "The commonest transient failure on a living-room network, and the one most likely to succeed on the next attempt.",
+      "failure": "timeout: https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": true, "kind": "transient" }
+    },
+    {
+      "name": "a network error is retried even though it might be CORS",
+      "why": "XHR cannot tell them apart - both arrive as status 0 - and they want opposite answers. A dropped connection is the common case and recovers; a CORS misconfiguration simply spends its two retries quickly and then reports itself. Guessing in favour of the common case is cheaper than guessing against it.",
+      "failure": "network/CORS error: https://cdn/seg.m4s", "ctx": {},
+      "expect": { "retryable": true, "kind": "network" }
+    },
+    {
+      "name": "a local throw is this code being wrong",
+      "why": "Not the network. Retrying a programming error just runs it again.",
+      "failure": "send threw: bad url", "ctx": {},
+      "expect": { "retryable": false, "kind": "local" }
+    }
+  ],
+  "plan": [
+    {
+      "name": "the first retry is soon",
+      "why": "Most transient failures clear immediately, and a long first wait is latency the viewer sees for nothing.",
+      "failure": "HTTP 503", "ctx": { "what": "segment", "attempt": 1 },
+      "expect": { "retry": true, "delayMs": 250 }
+    },
+    {
+      "name": "waits double",
+      "why": "If the first retry did not clear it, something is actually wrong and asking at the same rate makes it worse.",
+      "failure": "HTTP 503", "ctx": { "what": "segment", "attempt": 2 },
+      "expect": { "retry": true, "delayMs": 500 }
+    },
+    {
+      "name": "a segment gets three attempts and no more",
+      "why": "Each attempt is latency the viewer sees. Past this the honest move is to try something else, which is what nextStep is for.",
+      "failure": "HTTP 503", "ctx": { "what": "segment", "attempt": 3 },
+      "expect": { "retry": false }
+    },
+    {
+      "name": "a manifest gets more, because everything depends on it",
+      "why": "It is one small request and nothing else can proceed without it. Giving up on a manifest gives up on the stream.",
+      "failure": "HTTP 503", "ctx": { "what": "manifest", "attempt": 3 },
+      "expect": { "retry": true }
+    },
+    {
+      "name": "a licence gets fewer, because each attempt costs a stall",
+      "why": "On a constrained set a licence round trip stalls the decoder, so the budget is tighter than a segment's even though it matters more. contracts/drm-continuity.",
+      "failure": "HTTP 503", "ctx": { "what": "licence", "attempt": 2 },
+      "expect": { "retry": false }
+    },
+    {
+      "name": "a live segment is never waited on longer than it lasts",
+      "why": "Waiting four seconds for a two-second segment means the playhead has moved past wanting it. The wait buys a stall and then a useless segment.",
+      "failure": "HTTP 503",
+      "ctx": { "what": "segment", "attempt": 3, "live": true, "segmentSeconds": 2 },
+      "expect": { "retry": false }
+    },
+    {
+      "name": "nothing is retried past a deadline",
+      "why": "A channel change or the live edge arriving makes the answer irrelevant however good it would have been.",
+      "failure": "HTTP 503",
+      "ctx": { "what": "segment", "attempt": 2, "deadlineMs": 100 },
+      "expect": { "retry": false }
+    },
+    {
+      "name": "a fatal failure is never retried however early it is",
+      "why": "Attempt counting must not override classification. A 404 on VOD on the first attempt is still a 404.",
+      "failure": "HTTP 404", "ctx": { "what": "segment", "attempt": 1 },
+      "expect": { "retry": false }
+    }
+  ],
+  "nextStep": [
+    {
+      "name": "a cheaper rendition is the first thing to try",
+      "why": "If the network is the problem, asking for less of it is the most likely thing to work - and contracts/abr already knows how to choose one.",
+      "ctx": { "kind": "transient", "track": "video", "hasLowerRendition": true },
+      "expect": "downshift"
+    },
+    {
+      "name": "video with nowhere cheaper to go skips ONE segment",
+      "why": "The loader used to abandon the rest of the period, which is the most destructive option available and was the only one. A hole is survivable - gapJumper already jumps them and is measured - and the rest of the programme is not worth throwing away for a few seconds.",
+      "ctx": { "kind": "missing", "track": "video", "hasLowerRendition": false },
+      "expect": "skipSegment"
+    },
+    {
+      "name": "audio failing must not kill video",
+      "why": "A programme with no sound is a degraded programme. A black screen is not a programme.",
+      "ctx": { "kind": "missing", "track": "audio", "hasLowerRendition": false },
+      "expect": "dropTrack"
+    },
+    {
+      "name": "subtitles failing must not kill anything",
+      "why": "The least important track, and the one most likely to be absent from a stitched advert.",
+      "ctx": { "kind": "missing", "track": "text", "hasLowerRendition": false },
+      "expect": "dropTrack"
+    },
+    {
+      "name": "behind the live window means rejoin, not retry",
+      "why": "A distinct failure with a distinct cure. Downshifting or skipping leaves the player exactly as far behind as it was.",
+      "ctx": { "kind": "behindWindow", "track": "video", "hasLowerRendition": true },
+      "expect": "rejoinLive"
+    },
+    {
+      "name": "an authorisation failure is the host's to fix",
+      "why": "No rendition, no skip and no rejoin changes an expired entitlement. Pretending otherwise hides the real problem behind degraded playback.",
+      "ctx": { "kind": "auth", "track": "video", "hasLowerRendition": true },
+      "expect": "fail"
+    },
+    {
+      "name": "a failed video init segment is fatal",
+      "why": "Without it nothing in the track can be decoded, so there is no skipping it and carrying on.",
+      "ctx": { "kind": "transient", "track": "video", "isInitSegment": true, "hasLowerRendition": true },
+      "expect": "fail"
+    },
+    {
+      "name": "a failed audio init segment drops audio and plays on",
+      "why": "Same reasoning as a failed audio segment, applied to the thing without which audio cannot start at all.",
+      "ctx": { "kind": "transient", "track": "audio", "isInitSegment": true },
+      "expect": "dropTrack"
+    }
+  ]
+}

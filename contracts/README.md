@@ -14,6 +14,7 @@ afterwards. Never just change the code.**
 | [client-side-ads](client-side-ads/SKILL.md) | Client-side ad insertion with IMA, and the time-base rule it inverts |
 | [mediatailor](mediatailor/SKILL.md) | AWS MediaTailor SSAI with client-side reporting: the player fires the beacons. Gated |
 | [drm-continuity](drm-continuity/SKILL.md) | Keeping one DRM session alive across an advert break. Gated |
+| [resilience](resilience/SKILL.md) | What to do when a request fails: classify, back off with jitter, then degrade. Gated |
 | [player-api](player-api/SKILL.md) | The surface an application sees. What the player may ask an embedder to know, and what it must derive |
 | [scheduler](scheduler/SKILL.md) | The one streaming loop, and the session that owns every request it starts. Gated |
 | [buffer](buffer/SKILL.md) | How deep to hold ahead of the playhead and how much to keep behind. Gated |
@@ -74,6 +75,7 @@ and documents drift.
 | What a device taught us | device-profile | `./build.sh profile` (the fold; not that a client stores one) |
 | MediaTailor beacons and seeking | mediatailor | `./build.sh mediatailor` (logic; never run against AWS) |
 | Licences across a splice | drm-continuity | `./build.sh drm-continuity` (logic; never run against an encrypted SSAI stream) |
+| Failure and recovery | resilience | `./build.sh resilience` (mse only; the other three are unreviewed) |
 
 The two gaps are real and named in their own contracts rather than left
 implied. The next gate worth building is one that fails when a client decides

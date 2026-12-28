@@ -541,6 +541,30 @@
       }
     },
     {
+      "name": "an event's own frame rate beats the session's",
+      "why": "Media3 hands over a Format per rendition change, with its own frameRate and height; an AVFoundation access-log event carries neither. A client that knows per rendition is more precise than one that knows per session, and the shape is shared so one set of fixtures holds both.",
+      "nominalFrameRate": 25,
+      "events": [
+        { "durationWatched": 10, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 3000000, "frameRate": 50, "height": 1080 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 3000000,
+        "decodeDropHeight": 1080
+      }
+    },
+    {
+      "name": "a per-event frame rate also gates the observation away",
+      "why": "The gate is the rate that will actually be used. 10 seconds at the session's 25fps would clear the 120-frame floor; this event declares no rate of its own and the session has none either, so there is no denominator and nothing is recorded.",
+      "nominalFrameRate": 0,
+      "events": [
+        { "durationWatched": 10, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 3000000, "height": 1080 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0,
+        "decodeDropHeight": 0
+      }
+    },
+    {
       "name": "a clean session teaches nothing it should not",
       "why": "No drops, no stalls, and a throughput figure. The decode confidence must say clean-so-far rather than measured: a success is soft evidence and must never read as a ceiling.",
       "nominalFrameRate": 30,

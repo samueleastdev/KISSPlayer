@@ -1527,6 +1527,7 @@ NODE
         if "$jdk/bin/javac" -d "$jout" \
                 "$BASE_DIR/contracts/JsonFixture.java" \
                 "$BASE_DIR/src/exoplayer/com/kissplayer/player/DeviceProfile.java" \
+                "$BASE_DIR/src/exoplayer/com/kissplayer/player/DeviceProfileObserver.java" \
                 "$BASE_DIR/contracts/device-profile/DeviceProfileCases.java" 2>/dev/null; then
             "$jdk/bin/java" -cp "$jout" DeviceProfileCases \
                 "$BASE_DIR/contracts/device-profile/cases.json" || return 1

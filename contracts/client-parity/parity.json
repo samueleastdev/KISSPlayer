@@ -167,7 +167,10 @@
         "csai.pods",
         "csai.sourceTimeBase",
         "audio.discover",
-        "demo.trackMenu"
+        "demo.trackMenu",
+        "profile.store",
+        "profile.observe",
+        "abr.decodeCeiling"
       ],
       "cannot": {
         "drm.keyIdentity": "Not implemented here, delegated. ExoPlayer owns DRM session management and never hands this client init data to identify. It is built with multiSession=false, which is one session for the whole playback - correct for this stitch, whose seven periods declare one key id, and WRONG for a stream that genuinely rotates keys, where it would reuse a session for a key it does not hold. Claiming the capability would mean claiming behaviour nobody wrote.",
@@ -181,11 +184,8 @@
         "csai.cuePoints": "Not drawn. The ad tag resolves and the breaks play, but this client draws NO mark for them on the content bar - it deliberately keeps an empty break list for a client-side title so the segmented timeline cannot draw blocks, and never grew the cue marks that should take their place. The honest picture is missing rather than wrong. contracts/client-side-ads.",
         "csai.postroll": "UNVERIFIED. media3 signals content completion to IMA itself, so this may already work, and nobody has watched a postroll fire on this stack - the preroll and the 15s midroll were measured on an SM-A156E on 2026-12-08 and the postroll was not. Unmeasured is not implemented.",
         "audio.select": "WIRED BUT NEVER EXERCISED. selectAudio() is there and the picker opens, and every asset in the demo catalogue this stack can reach carries ONE audio track, so the button correctly hides and the selection path has never run on hardware. It is claimed again when a multi-audio title plays here.",
-        "abr.strategy": "DEFERRED, and this is the one stack with a real seam. Media3 owns rendition selection through its own AdaptiveTrackSelection and bandwidth meter, and the equivalent hook is a TrackSelection.Factory; this client sets TrackSelectionParameters only, which pins and caps tracks rather than choosing between them. docs/architecture/portable-learning.md argues for constraining Media3's own choice instead of hand-porting a policy whose safety is a property over 15,120 states.",
-        "abr.decodeCeiling": "DEFERRED, and now only one step away. The fold is ported and gated (DeviceProfile.java) and facts() computes the ceiling identically to the other two; setMaxVideoBitrate and setMaxVideoSize both exist on TrackSelectionParameters.Builder, verified against media3-common 1.11.0 on 2026-12-28. What is missing is the middle: nothing collects observations and nothing stores a profile, so there is nothing to apply. docs/architecture/portable-learning.md phase 2B.",
-        "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here.",
-        "profile.store": "DEFERRED. SharedPreferences is the obvious adapter and nothing writes one yet; the fold itself is ported and gated (DeviceProfile.java). docs/architecture/portable-learning.md phase 2B.",
-        "profile.observe": "DEFERRED. Media3 reports dropped frames through AnalyticsListener, so the evidence is as available here as on the web, and nothing collects it."
+        "abr.strategy": "DEFERRED, and still the one stack with a real seam. Media3 owns rendition selection through its own AdaptiveTrackSelection and bandwidth meter, and the equivalent hook is a TrackSelection.Factory; this client sets TrackSelectionParameters only, which pins and CAPS tracks rather than choosing between them. As of 2026-12-28 it does cap them from a learned decode ceiling - see abr.decodeCeiling - which is contracts/abr's restriction half. The strategy half stays deferred: docs/architecture/portable-learning.md argues for constraining Media3's own choice rather than hand-porting a policy whose safety is a property over 15,120 states.",
+        "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here."
       }
     },
     "roku": {

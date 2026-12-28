@@ -1,6 +1,7 @@
 import com.kissplayer.player.DeviceProfile;
 import com.kissplayer.player.DeviceProfile.Observation;
 import com.kissplayer.player.DeviceProfile.Platform;
+import com.kissplayer.player.DeviceProfileObserver;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -25,9 +26,12 @@ public final class DeviceProfileCases {
     private static final String G = "\u001B[0;32m", R = "\u001B[0;31m",
                                 D = "\u001B[2m", N = "\u001B[0m";
 
+    /** The fixture, so the per-section runners below do not each re-read it. */
+    private static Map<String, Object> doc;
+
     public static void main(String[] args) throws Exception {
         String text = new String(Files.readAllBytes(Paths.get(args[0])), "UTF-8");
-        Map<String, Object> doc = JsonFixture.asMap(new JsonFixture(text).value());
+        doc = JsonFixture.asMap(new JsonFixture(text).value());
 
         Platform plat = platform(JsonFixture.asMap(doc.get("platform")));
         int failed = 0;
@@ -75,6 +79,8 @@ public final class DeviceProfileCases {
             }
         }
 
+        failed += runObserverCases(plat);
+
         List<String> problems = sweep(plat);
         if (!problems.isEmpty()) {
             failed += problems.size();
@@ -98,8 +104,73 @@ public final class DeviceProfileCases {
             System.out.println(R + failed + " Java device-profile failure(s)." + N);
             System.exit(1);
         }
-        System.out.println(G + "The Java port holds: " + cases.size()
-                + " case(s) and 8 invariants." + N);
+        System.out.println(G + "The Java port holds: " + cases.size() + " case(s), "
+                + JsonFixture.asList(doc.get("observerCases")).size()
+                + " access-log case(s) and 8 invariants." + N);
+    }
+
+    // ---- the framework translation --------------------------------------
+    //
+    // THE SAME observerCases THE SWIFT RUNNER CHECKS. The frameworks know
+    // different amounts about the same thing - Media3 names a frame rate and
+    // a height per rendition where AVFoundation names neither, and
+    // AVFoundation attributes a drop to a rendition where Media3 makes the
+    // client do it - so the Event shape is shared deliberately, and these
+    // cases are what proves the two translations agree about the rules even
+    // though they cannot agree about the mechanisms.
+    private static int runObserverCases(Platform plat) {
+        int bad = 0;
+        for (Object co : JsonFixture.asList(doc.get("observerCases"))) {
+            Map<String, Object> c = JsonFixture.asMap(co);
+            String name = JsonFixture.str(c.get("name"), "(unnamed)");
+            double fps = JsonFixture.num(c.get("nominalFrameRate"));
+            double height = JsonFixture.num(c.get("height"));
+
+            List<DeviceProfileObserver.Event> events =
+                    new ArrayList<DeviceProfileObserver.Event>();
+            for (Object eo : JsonFixture.asList(c.get("events"))) {
+                Map<String, Object> d = JsonFixture.asMap(eo);
+                DeviceProfileObserver.Event e = new DeviceProfileObserver.Event();
+                e.durationWatched = JsonFixture.num(d.get("durationWatched"));
+                e.numberOfStalls = (int) JsonFixture.num(d.get("numberOfStalls"));
+                e.numberOfDroppedVideoFrames =
+                        (int) JsonFixture.num(d.get("numberOfDroppedVideoFrames"));
+                e.indicatedBitrate = JsonFixture.num(d.get("indicatedBitrate"));
+                e.observedBitrate = JsonFixture.num(d.get("observedBitrate"));
+                e.frameRate = JsonFixture.num(d.get("frameRate"));
+                e.height = JsonFixture.num(d.get("height"));
+                events.add(e);
+            }
+
+            DeviceProfile p = DeviceProfileObserver.learn(null, events, fps, height, plat);
+            DeviceProfile.Facts got = DeviceProfile.facts(p, plat, 0);
+
+            List<String> problems = new ArrayList<String>();
+            for (Map.Entry<String, Object> en
+                    : JsonFixture.asMap(c.get("facts")).entrySet()) {
+                Object mine = fact(got, en.getKey());
+                if (mine == null) {
+                    problems.add(en.getKey() + ": the Java port has no such fact");
+                } else if (!same(mine, en.getValue())) {
+                    problems.add(en.getKey() + ": expected "
+                            + JsonFixture.show(en.getValue())
+                            + ", got " + JsonFixture.show(mine));
+                }
+            }
+
+            if (problems.isEmpty()) {
+                int n = DeviceProfileObserver.observations(events, fps, height).size();
+                System.out.println("  " + G + "ok" + N + "   " + name + " " + D
+                        + "-> " + n + " observation(s)" + N);
+            } else {
+                bad += problems.size();
+                System.out.println("  " + R + "FAIL" + N + " " + name);
+                for (String pr : problems) System.out.println("       " + D + pr + N);
+                Object why = c.get("why");
+                if (why != null) System.out.println("       " + D + why + N);
+            }
+        }
+        return bad;
     }
 
     // ---- the invariants a table can only sample ------------------------

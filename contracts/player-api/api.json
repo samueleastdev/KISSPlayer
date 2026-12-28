@@ -48,19 +48,22 @@
       "language": "Java (media3)",
       "surface": "src/exoplayer/com/kissplayer/player/KissPlayer.java",
       "conforms": [
-        "oneCall"
+        "oneCall",
+        "hostHoldsStorage"
       ],
       "requires": {
         "oneCall": [
           "public void loadWithAds("
+        ],
+        "hostHoldsStorage": [
+          "public void setDeviceProfile"
         ]
       },
       "forbids": {},
       "notYet": {
         "adsAsData": "A SEPARATE ENTRY POINT per mode rather than one argument: loadWithAds(url, adTag, view) beside the plain load. It cannot express a wrong combination, which is the point of the rule, so this is a shape difference rather than a hazard - but an application written against two stacks still writes two different call sites for one decision. Port when the Ads type lands here.",
         "noDependentFlag": "UNVERIFIED rather than claimed. media3's AdsMediaSource owns the start decision internally, so there may be no flag to get wrong on this stack at all - nobody has read the surface closely enough to say, and a claim nobody checked is the thing parity.json exists to refuse.",
-        "staticCapability": "Not exposed. The IMA extension is a compile-time dependency here too, so the same silent-adless build is possible and nothing would say so.",
-        "hostHoldsStorage": "Nothing to hold yet. DeviceProfile.java is ported and gated and no observation source feeds it, so there is no profile for a host to supply - docs/architecture/portable-learning.md phase 2B. The rule is recorded now rather than when the code arrives, because the shape of the hook is the thing worth deciding before three clients invent three of them."
+        "staticCapability": "Not exposed. The IMA extension is a compile-time dependency here too, so the same silent-adless build is possible and nothing would say so."
       }
     },
     "mse": {

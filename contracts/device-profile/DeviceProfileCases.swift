@@ -51,7 +51,9 @@ func observerEvent(_ d: [String: Any]) -> DeviceProfileObserver.Event {
         numberOfStalls: Int(n("numberOfStalls")),
         numberOfDroppedVideoFrames: Int(n("numberOfDroppedVideoFrames")),
         indicatedBitrate: n("indicatedBitrate"),
-        observedBitrate: n("observedBitrate"))
+        observedBitrate: n("observedBitrate"),
+        frameRate: n("frameRate"),
+        height: n("height"))
 }
 
 func observation(_ d: [String: Any]) -> P.Observation? {

@@ -35,6 +35,8 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.ui.PlayerView;
 
 import com.kissplayer.player.KissControlsView;
+import com.kissplayer.player.DeviceProfile;
+import com.kissplayer.player.DeviceProfileObserver;
 import com.kissplayer.player.KissPlayer;
 import com.kissplayer.player.ThumbnailIndex;
 import com.kissplayer.player.TimeBase;
@@ -329,6 +331,7 @@ public class MainActivity extends Activity {
         controls.poke();
 
         kiss = new KissPlayer(this, MainActivity::log);
+        kiss.setDeviceProfile(loadDeviceProfile());
         // The PlayerView is handed over as the AdViewProvider: IMA renders
         // into it and reports its own obstructions to the viewability
         // measurement. That is the media3 way, and the reason this stack
@@ -659,14 +662,68 @@ public class MainActivity extends Activity {
         controls.poke();
 
         kiss = new KissPlayer(this, MainActivity::log);
+        kiss.setDeviceProfile(loadDeviceProfile());
         kiss.load(s.url, licence);
         view.setPlayer(kiss.player());
         startProgress();
         loadSidecars(s);
     }
 
+    /**
+     * WHAT THIS DEVICE HAS ALREADY TAUGHT THE PLAYER, loaded before the item
+     * exists - the ceiling is applied to the track selector as the player is
+     * built and cannot be applied retrospectively to one already playing.
+     *
+     * The host holds storage and the player does not, which is
+     * contracts/player-api's hostHoldsStorage rule. Null is the supported
+     * state: a set nobody has measured gets no ceiling, which is correct
+     * rather than cautious.
+     */
+    private DeviceProfile loadDeviceProfile() {
+        return DeviceProfileStore.load(this, DeviceProfileStore.platform());
+    }
+
+    /**
+     * FOLD WHAT THIS SESSION OBSERVED AND KEEP IT.
+     *
+     * The spans come from the player, the fold is pure, and the storage is
+     * this app's - three separations that exist so contracts/device-profile
+     * can check the middle one. Called wherever the player is torn down,
+     * because a span is only closed when something asks for it.
+     */
+    private void rememberWhatWeLearned() {
+        if (kiss == null) return;
+        DeviceProfile.Platform platform = DeviceProfileStore.platform();
+        DeviceProfile before = DeviceProfileStore.load(this, platform);
+        /* No session-level fallbacks: every span Media3 produces carries its
+           own frame rate and height from the Format, so passing a session
+           figure would only ever override nothing - or, worse, paper over a
+           Format that declared no rate, which must produce no observation at
+           all rather than a guessed one. */
+        DeviceProfile after = DeviceProfileObserver.learn(
+                before, kiss.playbackSpans(), 0, 0, platform);
+        if (after == null || after == before) return;
+        DeviceProfileStore.save(this, after, platform);
+
+        DeviceProfile.Facts f = DeviceProfile.facts(after, platform, 0);
+        StringBuilder line = new StringBuilder("device: learned from ")
+                .append(kiss.playbackSpans().size()).append(" rendition span(s)");
+        if (f.decodeDropBitrateBps > 0) {
+            line.append("; drops at ")
+                .append(Math.round(f.decodeDropBitrateBps / 1000.0)).append("kbps and above");
+        }
+        if (f.stalls > 0) line.append("; ").append(f.stalls).append(" stall(s) remembered");
+        if (f.startupBps > 0) {
+            line.append("; startup estimate ")
+                .append(Math.round(f.startupBps / 1000.0)).append("kbps from ")
+                .append(f.sessions).append(" session(s)");
+        }
+        log(line.toString());
+    }
+
     @Override
     protected void onDestroy() {
+        rememberWhatWeLearned();
         if (kiss != null) { kiss.stop(); kiss = null; }
         super.onDestroy();
     }

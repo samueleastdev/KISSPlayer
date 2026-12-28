@@ -8,11 +8,11 @@
 >
 > | | Status |
 > |---|---|
-> | §4 Phase 0 — verify five SDK claims | **both Apple ones answered from the SDK header, 2026-12-28.** Media3 and Roku still open |
+> | §4 Phase 0 — verify five SDK claims | **four of five answered from the SDKs, 2026-12-28.** Only the two Roku ones are open |
 > | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
 > | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku deliberately held** |
-> | §4 Phase 2 — observation sources | **2A (Apple) done and gated. 2B, 2C not started** |
-> | §4 Phase 3 — applying the ceiling | **Apple done and shipping in both targets. Media3 waits on 2B; Roku has no lever** |
+> | §4 Phase 2 — observation sources | **2A (Apple) and 2B (Media3) done and gated. 2C not started** |
+> | §4 Phase 3 — applying the ceiling | **Apple and Media3 both done. Roku has no lever** |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
 
 ## 1. One player, one rule set, four ports
@@ -139,12 +139,25 @@ remain.
    than a guarantee — which is a real divergence from the `mse` restrictions
    and belongs in contracts/abr when phase 3 lands.
 2. Does `preferredPeakBitRate` actually bind on tvOS, or is it advisory?
-3. **Does Media3's analytics event carry the `Format` the drops belong to?**
-   Still open, and it is the one that gates phase 2B. The *application* end is
-   answered though: `setMaxVideoBitrate` and `setMaxVideoSize` are both on
-   `TrackSelectionParameters.Builder`, verified against media3-common 1.11.0 on
-   this machine, 2026-12-28 — so the far end of that stack is ready and the
-   near end is not.
+3. ~~**Does Media3's analytics event carry the `Format` the drops belong to?**~~
+   **NO, and that is the answer rather than a blocker.**
+   `onDroppedVideoFrames(EventTime, count, elapsedMs)` carries no `Format`, so
+   **the client has to attribute the drop itself** — hold what
+   `onVideoInputFormatChanged` last reported and close the span when it
+   changes. The same thing the web client does by resetting its baseline at a
+   switch, in a different idiom. AVFoundation is the odd one out here: it is
+   the only stack that attributes for you.
+
+   The consequence is worth stating rather than discovering: **on Media3 the
+   attribution is only as good as the listener.** A span left open across a
+   format change credits one rendition's drops to another, which is the
+   mistake a sum makes by a different route.
+
+   What Media3 knows *better*: `Format` carries `frameRate`, `height` and
+   `bitrate`, so a span names its own frame rate rather than borrowing the
+   session's. And `setMaxVideoBitrate`/`setMaxVideoSize` are both on
+   `TrackSelectionParameters.Builder` (media3-common 1.11.0), so the
+   application end was ready before the collection end existed.
 4. Does Roku expose any per-rendition decode signal at all? (The measured
    `streamInfo` says no; this is asking whether anything else does.)
 5. Does Roku expose a decode or bitrate ceiling the channel can set?
@@ -304,6 +317,31 @@ mapped into an `Event` struct at the boundary — which is the only reason
 the ceiling is not fed to `preferredPeakBitRate`. That is phase 3, and
 `contracts/client-parity` says so against `abr.decodeCeiling`.
 
+#### 2B — Media3 — **DONE, 2026-12-28**
+
+| | |
+|---|---|
+| Translation | [`DeviceProfileObserver.java`](../../src/exoplayer/com/kissplayer/player/DeviceProfileObserver.java) — **the same ten fixtures as the Swift one** |
+| Storage | [`DeviceProfileStore.java`](../../platforms/exoplayer/app/src/main/java/com/kissplayer/exo/DeviceProfileStore.java) — `SharedPreferences`, flat keys, no JSON library |
+| Collection | an `AnalyticsListener` in `KissPlayer.java`, one span per rendition |
+| Wiring | `MainActivity` hands the profile in before load and folds the spans on teardown |
+
+**One `Event` shape, two frameworks that know different amounts.** The shared
+struct carries per-event `frameRate` and `height` that default to the
+session-level arguments: Media3 fills them from `Format`, AVFoundation leaves
+them zero because an access-log event has neither. That is the whole reason
+**ten fixtures hold both translations** rather than two sets drifting apart,
+and two of the ten exist specifically to check the override.
+
+**The storage adapter writes flat preference keys rather than a document**,
+because the repo has no JSON library and the fold's shape is small and fixed.
+A field added to `DeviceProfile` and forgotten here reads back as zero — which
+is the safe direction: *unknown* rather than *wrong*.
+
+**A startup buffer is not a stall.** `STATE_BUFFERING` before anything has
+played is every stream filling up for the first time; the listener only counts
+it once the span has media in it.
+
 ### Phase 3 — applying what was learned — **Apple DONE, 2026-12-28**
 
 **A learned number is worth nothing until something acts on it.** Until this,
@@ -346,14 +384,16 @@ to be discovered by someone comparing two televisions.
   clients invent three of them, which is the same argument this whole document
   is built on.
 
-#### What is still open
+#### Media3 too, once 2B filled in the middle
 
-`exoplayer` is one step away: the fold is ported, `facts()` computes the
-ceiling, and `setMaxVideoBitrate`/`setMaxVideoSize` both exist (verified
-against media3-common 1.11.0). **The missing part is the middle** — nothing
-collects observations and nothing stores a profile, so there is nothing to
-apply. Phase 2B. `roku` still has no lever anybody has found, which is
-Phase 0 Q5.
+`KissPlayer.applyDecodeCeiling()` sets `setMaxVideoBitrate` and
+`setMaxVideoSize` from the same `facts()` numbers, at both player-construction
+sites — the plain one and the client-side-ads one, because a ceiling that
+applies to only one of two load paths is a ceiling nobody can reason about.
+
+**So three of four stacks now learn, store and apply**, by three different
+mechanisms held to one set of rules. `roku` has no lever anybody has found,
+which is Phase 0 Q5 and the last open question in §3's table.
 
 ### Phase 4 — strategies, only where there is a seam
 

@@ -128,12 +128,31 @@ The six kinds above are the shared vocabulary. **How a client fills them in is
 per-framework and cannot be shared, because the APIs disagree** — so the
 mechanisms differ and the rules must not.
 
-| | Source | Denominator for a drop ratio |
-|---|---|---|
-| `mse` | `getVideoPlaybackQuality()` deltas since the last rendition change | **reported directly** — `totalVideoFrames` |
-| `avplayer` | `AVPlayerItemAccessLog`, one observation **per event** | **derived**: `durationWatched × nominalFrameRate` |
-| `exoplayer` | `AnalyticsListener` — not collected | — |
-| `roku` | nothing per-rendition exists (**measured**) | — |
+| | Source | Denominator | Who attributes the drop |
+|---|---|---|---|
+| `mse` | `getVideoPlaybackQuality()` deltas | **reported** — `totalVideoFrames` | the client, by resetting at each switch |
+| `avplayer` | `AVPlayerItemAccessLog`, per event | **derived**: `durationWatched × nominalFrameRate` | **the framework** — `indicatedBitrate` is on the event |
+| `exoplayer` | `AnalyticsListener`, per rendition span | **derived**: `elapsedMs × Format.frameRate` | **the client** — see below |
+| `roku` | nothing per-rendition exists (**measured**) | — | — |
+
+**The third column is the one that bites.** `onDroppedVideoFrames(EventTime,
+count, elapsedMs)` says how many frames were lost and over how long, and
+**not which rendition lost them** — verified against media3-exoplayer 1.11.0,
+2026-12-28. AVFoundation attributes it for you; Media3 makes the client hold
+the `Format` that `onVideoInputFormatChanged` last reported and close the span
+when it changes.
+
+So **on that stack the attribution is only as good as the listener**. A span
+left open across a format change credits one rendition's drops to another —
+which is exactly the mistake a sum makes, arrived at by a different route, and
+the reason the span is opened and closed in one place.
+
+Media3 does know more about the rendition once attributed: `Format` carries
+`frameRate`, `height` and `bitrate`, so a span names its own frame rate rather
+than borrowing the session's. The shared `Event` shape carries **per-event
+overrides** for exactly that, defaulting to the session-level figures the
+Apple stack has to use — which is how **ten fixtures hold both translations**
+even though the two frameworks know different amounts about the same thing.
 
 Two rules hold on every stack regardless:
 

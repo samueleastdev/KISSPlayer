@@ -382,16 +382,16 @@ Every other framework owns the ladder and offers a **ceiling** instead:
 |---|---|---|
 | `mse` | the `decode` restriction | **a filter**: excludes a rendition and leaves the rest |
 | `avplayer` | `preferredPeakBitRate` + `preferredMaximumResolution` | **two inclusive ceilings**, and a *request* |
-| `exoplayer` | `setMaxVideoBitrate` + `setMaxVideoSize` | inclusive ceilings *(unverified in a real build)* |
+| `exoplayer` | `setMaxVideoBitrate` + `setMaxVideoSize` | **two inclusive ceilings**, applied |
 | `roku` | none found | — |
 
 **So the stacks are not equivalent and the contract says so rather than
 leaving it to be discovered by someone comparing two televisions.** A ceiling
 cannot admit a 3Mbps 720p rendition while refusing a 3Mbps 1080p one; a filter
-can. Where a drop was observed at a known height, the Apple client applies
-*both* ceilings, which gets closer to the exact rule than a bitrate limit
-alone — a 2016 set does not fail at 3Mbps, it fails at 1080p50, and the two
-only correlate on a well-behaved ladder.
+can. Where a drop was observed at a known height, **both the Apple and the Media3
+clients apply both ceilings**, which gets closer to the exact rule than a
+bitrate limit alone — a 2016 set does not fail at 3Mbps, it fails at 1080p50,
+and the two only correlate on a well-behaved ladder.
 
 **AVFoundation's is explicitly a request**, in the SDK header's own words:
 *"if network bandwidth consumption cannot be lowered to meet the

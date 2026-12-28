@@ -54,14 +54,29 @@ public enum DeviceProfileObserver {
         /// What the line actually delivered during the event.
         public var observedBitrate: Double = 0
 
+        /// PER-EVENT OVERRIDES, zero meaning "use the session-level argument".
+        ///
+        /// AVFoundation never fills these in: an access-log event carries no
+        /// frame rate and no resolution, so on this stack they stay zero and
+        /// the session-level values apply. Media3 DOES — every
+        /// `onVideoInputFormatChanged` hands over a `Format` with its own
+        /// `frameRate`, `height` and `bitrate` — so the field exists here to
+        /// keep ONE shape, and therefore one set of fixtures, across two
+        /// frameworks that know different amounts about the same thing.
+        public var frameRate: Double = 0
+        public var height: Double = 0
+
         public init(durationWatched: Double = 0, numberOfStalls: Int = 0,
                     numberOfDroppedVideoFrames: Int = 0,
-                    indicatedBitrate: Double = 0, observedBitrate: Double = 0) {
+                    indicatedBitrate: Double = 0, observedBitrate: Double = 0,
+                    frameRate: Double = 0, height: Double = 0) {
             self.durationWatched = durationWatched
             self.numberOfStalls = numberOfStalls
             self.numberOfDroppedVideoFrames = numberOfDroppedVideoFrames
             self.indicatedBitrate = indicatedBitrate
             self.observedBitrate = observedBitrate
+            self.frameRate = frameRate
+            self.height = height
         }
     }
 
@@ -82,13 +97,20 @@ public enum DeviceProfileObserver {
             /// rendition. The profile applies the 120-frame floor and discards
             /// anything built from too few; nothing is filtered here, so the
             /// two rules live in one place.
-            if nominalFrameRate > 0 && e.durationWatched > 0 && e.indicatedBitrate > 0 {
+            ///
+            /// The event's own frame rate and height win where it has them,
+            /// and the session-level ones apply where it does not. A client
+            /// that knows per rendition is more precise than one that knows
+            /// per session, and neither is allowed to guess.
+            let fps = e.frameRate > 0 ? e.frameRate : nominalFrameRate
+            let h = e.height > 0 ? e.height : height
+            if fps > 0 && e.durationWatched > 0 && e.indicatedBitrate > 0 {
                 out.append(DeviceProfile.Observation(
                     kind: .decode,
                     bitrateBps: e.indicatedBitrate,
                     droppedFrames: Double(max(0, e.numberOfDroppedVideoFrames)),
-                    totalFrames: e.durationWatched * nominalFrameRate,
-                    height: height))
+                    totalFrames: e.durationWatched * fps,
+                    height: h))
             }
 
             /// ONE OBSERVATION PER STALL, because the fold counts calls rather

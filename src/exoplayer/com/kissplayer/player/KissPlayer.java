@@ -11,8 +11,11 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Format;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DecoderReuseEvaluation;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.dash.DashMediaSource;
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
@@ -51,6 +54,37 @@ public final class KissPlayer {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private ExoPlayer player;
+
+    /**
+     * WHAT THIS DEVICE HAS ALREADY TAUGHT US, SUPPLIED BY THE HOST.
+     *
+     * The player never touches storage - SharedPreferences here, UserDefaults
+     * on Apple, localStorage on the web - so the host loads a profile and
+     * hands it over, which contracts/player-api's hostHoldsStorage rule
+     * permits and nothing else. Null is the supported state and means a set
+     * nobody has measured: no ceiling is applied, which is correct rather
+     * than cautious.
+     */
+    private DeviceProfile deviceProfile;
+
+    /**
+     * ONE SPAN PER RENDITION, because Media3 will not attribute a drop.
+     *
+     * onDroppedVideoFrames(EventTime, count, elapsedMs) says how many frames
+     * were lost and over how long, and NOT which rendition lost them -
+     * verified against media3-exoplayer 1.11.0, and the question that gated
+     * this work. AVFoundation attributes it for you; here the client has to,
+     * by holding the Format that onVideoInputFormatChanged last reported and
+     * closing the span when it changes.
+     *
+     * That makes the attribution only as good as this listener. A span left
+     * open across a format change credits one rendition's drops to another -
+     * which is exactly the mistake a sum makes, arrived at by a different
+     * route, and the reason the span is closed in one place.
+     */
+    private final List<DeviceProfileObserver.Event> playbackSpans =
+            new ArrayList<>();
+    private DeviceProfileObserver.Event openSpan;
     private Runnable beat;
 
     public KissPlayer(Context context, Listener listener) {
@@ -62,6 +96,27 @@ public final class KissPlayer {
     private ImaAdsLoader adsLoader;
 
     public ExoPlayer player() { return player; }
+
+    /**
+     * Hand over what the host loaded, BEFORE load(). The ceiling is applied to
+     * the track selector as soon as the player exists, and a profile supplied
+     * after that has missed the decision it was for.
+     */
+    public void setDeviceProfile(DeviceProfile profile) {
+        this.deviceProfile = profile;
+    }
+
+    /**
+     * What this session observed, for the host to fold and store. Returned
+     * rather than folded here for the same reason the profile is handed in
+     * rather than loaded: the fold is pure and the storage is the host's, and
+     * keeping both out of the player is what lets contracts/device-profile
+     * check the fold at all.
+     */
+    public List<DeviceProfileObserver.Event> playbackSpans() {
+        closeSpan();
+        return new ArrayList<>(playbackSpans);
+    }
 
     private void log(String s) { if (listener != null) listener.onLog(s); }
 
@@ -95,6 +150,7 @@ public final class KissPlayer {
                 .createMediaSource(MediaItem.fromUri(url));
 
         player = new ExoPlayer.Builder(context).build();
+        applyDecodeCeiling();
         attachListeners();
 
         player.setMediaSource(source);
@@ -103,9 +159,127 @@ public final class KissPlayer {
         startHeartbeat();
     }
 
+    /**
+     * ACT ON WHAT THE SET HAS ALREADY FAILED TO DECODE.
+     *
+     * A learned number is worth nothing until something acts on it, and until
+     * this the ceiling was learned, stored, and then the television was asked
+     * the same question again.
+     *
+     * A CEILING IS NOT A FILTER. contracts/abr excludes a rendition AT OR
+     * ABOVE the one that dropped frames, which is exact and needs the ladder;
+     * Media3 owns the ladder and takes two inclusive ceilings instead. So this
+     * stack cannot admit a 3Mbps 720p rendition while refusing a 3Mbps 1080p
+     * one, and contracts/abr carries that divergence as a table.
+     *
+     * BOTH CEILINGS, because a decoder fails at a frame size. A 2016 set does
+     * not fail at 3Mbps, it fails at 1080p50, and a bitrate limit only catches
+     * that because the two correlate on a well-behaved ladder. setMaxVideoSize
+     * caps a box, so the width is set wide and the height does the work -
+     * inventing an aspect ratio to cap the width properly would be inventing a
+     * measurement.
+     *
+     * The conversion from the exact rule to the inclusive number happens in
+     * DeviceProfile.facts(), identically in three languages and checked by six
+     * shared fixtures, so three clients cannot each get it subtly wrong.
+     */
+    private void applyDecodeCeiling() {
+        if (player == null || deviceProfile == null) return;
+        DeviceProfile.Facts facts = DeviceProfile.facts(deviceProfile, null, 0);
+        if (facts.decodePeakBitRate <= 0 && facts.decodeMaxHeight <= 0) return;
+
+        TrackSelectionParameters.Builder b =
+                player.getTrackSelectionParameters().buildUpon();
+        if (facts.decodePeakBitRate > 0) {
+            b.setMaxVideoBitrate((int) facts.decodePeakBitRate);
+        }
+        if (facts.decodeMaxHeight > 0) {
+            b.setMaxVideoSize(100000, (int) facts.decodeMaxHeight);
+        }
+        player.setTrackSelectionParameters(b.build());
+
+        log("device: applying a learned decode ceiling of "
+                + Math.round(facts.decodePeakBitRate / 1000.0) + "kbps"
+                + (facts.decodeMaxHeight > 0
+                   ? " and " + (int) facts.decodeMaxHeight + "p" : "")
+                + " - this set dropped frames above it before");
+    }
+
+    /**
+     * Close the span for the rendition being left and open one for the
+     * rendition being entered. Called on every format change and once at the
+     * end, which is the only way drops land against the right rendition.
+     */
+    private void beginSpan(Format format) {
+        closeSpan();
+        if (format == null) return;
+        DeviceProfileObserver.Event e = new DeviceProfileObserver.Event();
+        /* Format.NO_VALUE is Integer.MIN_VALUE, so a plain > 0 test is the
+           guard - an absent bitrate must not become a negative one. */
+        e.indicatedBitrate = format.bitrate > 0 ? format.bitrate : 0;
+        e.height = format.height > 0 ? format.height : 0;
+        e.frameRate = format.frameRate > 0 ? format.frameRate : 0;
+        openSpan = e;
+    }
+
+    private void closeSpan() {
+        if (openSpan == null) return;
+        /* A span with no media watched taught nothing. The observer would
+           discard it anyway; dropping it here keeps playbackSpans() readable
+           on a stream that changed rendition twice in a second. */
+        if (openSpan.durationWatched > 0) playbackSpans.add(openSpan);
+        openSpan = null;
+    }
+
     /** The same listeners on both load paths, so a clear stream, a stitched
      *  one and a client-side-ads one all report in one column. */
     private void attachListeners() {
+        /* WHAT THE DECODER AND THE LINE ACTUALLY DID, which is the evidence
+           contracts/device-profile folds and nothing on this stack collected.
+           Media3 reports all of it and this client was discarding all of it -
+           the same loop the memory cliff closed on the web and the access log
+           closed on Apple. */
+        player.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onVideoInputFormatChanged(EventTime t, Format format,
+                                                  DecoderReuseEvaluation unused) {
+                beginSpan(format);
+            }
+
+            @Override
+            public void onDroppedVideoFrames(EventTime t, int dropped, long elapsedMs) {
+                if (openSpan == null) return;
+                openSpan.numberOfDroppedVideoFrames += Math.max(0, dropped);
+                /* elapsedMs is the window these drops happened over, and the
+                   only duration Media3 offers against a drop count. It
+                   accumulates into the span so the denominator covers the
+                   same media the numerator does. */
+                openSpan.durationWatched += Math.max(0, elapsedMs) / 1000.0;
+            }
+
+            @Override
+            public void onBandwidthEstimate(EventTime t, int totalLoadTimeMs,
+                                            long totalBytesLoaded, long bitrateEstimate) {
+                /* The LAST estimate wins rather than a mean: the observer
+                   takes the final span's figure, and within a span the latest
+                   is where adaptation had got to. */
+                if (openSpan != null && bitrateEstimate > 0) {
+                    openSpan.observedBitrate = bitrateEstimate;
+                }
+            }
+
+            @Override
+            public void onPlaybackStateChanged(EventTime t, int state) {
+                /* A rebuffer, not a startup buffer. STATE_BUFFERING before
+                   anything has played is the player filling up for the first
+                   time, which every stream does and which is not a stall. */
+                if (state == Player.STATE_BUFFERING && openSpan != null
+                        && openSpan.durationWatched > 0) {
+                    openSpan.numberOfStalls++;
+                }
+            }
+        });
+
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -243,6 +417,7 @@ public final class KissPlayer {
 
         player = new ExoPlayer.Builder(context).setMediaSourceFactory(factory).build();
         adsLoader.setPlayer(player);
+        applyDecodeCeiling();
         attachListeners();
 
         MediaItem item = new MediaItem.Builder()

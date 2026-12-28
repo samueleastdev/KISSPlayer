@@ -42,6 +42,18 @@ func profile(_ d: [String: Any]?) -> P? {
              observations: Int(n("observations")))
 }
 
+/// One access-log event as the fixture writes it. Every field defaults to
+/// zero, which is what an absent field means on a real event too.
+func observerEvent(_ d: [String: Any]) -> DeviceProfileObserver.Event {
+    func n(_ k: String) -> Double { (d[k] as? NSNumber)?.doubleValue ?? 0 }
+    return DeviceProfileObserver.Event(
+        durationWatched: n("durationWatched"),
+        numberOfStalls: Int(n("numberOfStalls")),
+        numberOfDroppedVideoFrames: Int(n("numberOfDroppedVideoFrames")),
+        indicatedBitrate: n("indicatedBitrate"),
+        observedBitrate: n("observedBitrate"))
+}
+
 func observation(_ d: [String: Any]) -> P.Observation? {
     guard let raw = d["kind"] as? String, let kind = P.Observation.Kind(rawValue: raw) else {
         return nil
@@ -127,6 +139,47 @@ for c in cases {
         for b in bad { print("       \(D)\(b)\(N)") }
         if let why = c["why"] as? String { print("       \(D)\(why)\(N)") }
     }
+}
+
+// ---- the framework translation ----------------------------------------
+//
+// AVFoundation hands this stack an access log; these cases are the rules for
+// reading one. Swift only, because the translation is per-framework: the web
+// client reads getVideoPlaybackQuality deltas and needs no derivation at all.
+// The RULES are shared even though the mechanisms cannot be.
+func runObserverCases(_ plat: P.Platform) -> Int {
+    var bad = 0
+    for c in (doc["observerCases"] as? [[String: Any]] ?? []) {
+        let name = c["name"] as? String ?? "(unnamed)"
+        let fps = (c["nominalFrameRate"] as? NSNumber)?.doubleValue ?? 0
+        let height = (c["height"] as? NSNumber)?.doubleValue ?? 0
+        let events = (c["events"] as? [[String: Any]] ?? []).map(observerEvent)
+
+        let p = DeviceProfileObserver.learn(nil, from: events, nominalFrameRate: fps,
+                                            height: height, platform: plat)
+        let got = P.facts(p, plat)
+
+        var problems: [String] = []
+        for (k, want) in (c["facts"] as? [String: Any] ?? [:]) {
+            guard let mine = fact(got, k) else {
+                problems.append("\(k): the Swift port has no such fact")
+                continue
+            }
+            if mine != show(want) { problems.append("\(k): expected \(show(want)), got \(mine)") }
+        }
+
+        if problems.isEmpty {
+            let obs = DeviceProfileObserver.observations(from: events,
+                                                         nominalFrameRate: fps, height: height)
+            print("  \(G)ok\(N)   \(name) \(D)-> \(obs.count) observation(s)\(N)")
+        } else {
+            bad += problems.count
+            print("  \(R)FAIL\(N) \(name)")
+            for pr in problems { print("       \(D)\(pr)\(N)") }
+            if let why = c["why"] as? String { print("       \(D)\(why)\(N)") }
+        }
+    }
+    return bad
 }
 
 // The invariants that a table can only sample. Four of the reference's eight
@@ -249,6 +302,9 @@ func sweep(_ plat: P.Platform) -> [String] {
     return bad
 }
 
+print()
+failed += runObserverCases(plat)
+
 let problems = sweep(plat)
 if !problems.isEmpty {
     failed += problems.count
@@ -265,6 +321,8 @@ if failed > 0 {
     print("\(R)\(failed) Swift device-profile failure(s).\(N)")
     exit(1)
 }
-print("\(G)The Swift port holds: \(cases.count) case(s) and 8 invariants.\(N)")
+let observerCount = (doc["observerCases"] as? [[String: Any]] ?? []).count
+print("\(G)The Swift port holds: \(cases.count) case(s), \(observerCount) access-log"
+      + " case(s) and 8 invariants.\(N)")
 }
 }

@@ -69,6 +69,8 @@ Utilities:
   collect       Run a throwaway report collector for the 'POST' button.
   streams       Re-verify every URL in platforms/streams.json.
   validate-reports  Check committed reports against the probe contract.
+  secrets       Scan every tracked file for credential shapes and device
+                addresses. A floor, not a guarantee.
   parity        Check every client against contracts/client-parity.
   api-shape     Check every client's embedder-facing API against
                 contracts/player-api.
@@ -357,7 +359,7 @@ build_tizen() {
 spawn tizen package -t wgt -s devportal -- '"$out"'
 expect {
     "Author password:" { send "'"$author_pw"'\r"; exp_continue }
-    "Distributor1 password:" { send "tizenpkcs12passfordsigner\r"; exp_continue }
+    "Distributor1 password:" { send "tizenpkcs12passfordsigner\r"; exp_continue } # not-a-secret: Tizen ships this exact distributor-certificate password in every SDK install and publishes it; it is a fixed constant of the tooling, identical for every developer, and protects nothing belonging to anybody here. The AUTHOR password next to it is the real credential and lives in KISS_TIZEN_AUTHOR_PW.
     "password:" { send "'"$author_pw"'\r"; exp_continue }
     "Yes: (Y), No: (N)" { send "N\r"; exp_continue }
     eof
@@ -1499,6 +1501,7 @@ NODE
         mkdir -p "$sout"
         if swiftc -O -o "$sout/DeviceProfileCases" \
                 "$BASE_DIR/src/apple/KissPlayerKit/DeviceProfile.swift" \
+                "$BASE_DIR/src/apple/KissPlayerKit/DeviceProfileObserver.swift" \
                 "$BASE_DIR/contracts/device-profile/DeviceProfileCases.swift" 2>/dev/null; then
             "$sout/DeviceProfileCases" "$BASE_DIR/contracts/device-profile/cases.json" || return 1
         else
@@ -2355,6 +2358,132 @@ NODE
 
 }
 
+check_secrets() {
+    echo -e "${GREEN}Secrets${NC}"
+    echo -e "${DIM}The non-negotiable: no secrets, ever - not even a 'public'${NC}"
+    echo -e "${DIM}vendor test token. And a device's LAN address is not${NC}"
+    echo -e "${DIM}documentation either.${NC}"
+    echo
+    command -v python3 >/dev/null 2>&1 || {
+        echo -e "${RED}python3 is not on PATH; cannot scan.${NC}"
+        return 1
+    }
+    ( cd "$BASE_DIR" && python3 - <<'PYS'
+import re, subprocess, sys
+
+# WHAT A GATE CAN AND CANNOT DO. This finds the SHAPES of credentials, which
+# is the class of mistake that actually happens - a key pasted into a doc, a
+# token left in an example, a TV's address in a report. It cannot find a
+# secret that looks like ordinary prose, so it is a floor rather than a
+# guarantee, and the rule in CLAUDE.md is still the thing that matters.
+#
+# Scans TRACKED FILES ONLY. An untracked local-config.js is the supported way
+# to hold a real key, and flagging it would teach people to ignore this.
+PATTERNS = [
+    (r'AKIA[0-9A-Z]{16}',                         'an AWS access key id'),
+    (r'ASIA[0-9A-Z]{16}',                         'an AWS temporary key id'),
+    (r'aws_secret_access_key\s*[:=]',             'an AWS secret'),
+    (r'-----BEGIN [A-Z ]*PRIVATE KEY-----',       'a private key'),
+    (r'ssh-rsa AAAA[0-9A-Za-z+/]{20,}',           'an ssh public key'),
+    (r'gh[pousr]_[A-Za-z0-9]{20,}',               'a GitHub token'),
+    (r'github_pat_[A-Za-z0-9_]{20,}',             'a GitHub fine-grained token'),
+    (r'xox[baprs]-[A-Za-z0-9-]{10,}',             'a Slack token'),
+    (r'sk-[A-Za-z0-9]{20,}',                      'an OpenAI-shaped key'),
+    (r'sk_live_[A-Za-z0-9]{20,}',                 'a Stripe live key'),
+    (r'AIza[0-9A-Za-z_-]{30,}',                   'a Google API key'),
+    (r'ya29\.[0-9A-Za-z_-]{20,}',                 'a Google OAuth token'),
+    (r'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}', 'a JWT'),
+    (r'otn_[A-Za-z0-9]{8,}',                      'an OTNet API key'),
+    # Split so the pattern list does not match itself - the first thing this
+    # gate found was its own source, which is funny once.
+    (r'Key-Pair-' + r'Id=',                       'a CloudFront signed url'),
+    (r'[?&](token|key|apikey|api_key|access_token|auth|sig|signature)=[A-Za-z0-9._%-]{8,}',
+                                                  'a credential in a query string'),
+    # An assigned LITERAL only: the quote has to follow the separator
+    # immediately, and the value may not contain an interpolation. So
+    #   password = "hunter2"        fires        not-a-secret: this comment is the gate's own worked example, and it firing on itself is the marker below doing its job
+    #   password: "$author_pw"      does not - that is the correct shape, and
+    #                               build.sh uses it for the Tizen author key
+    #   "password:" { send "..." }  does not - a prompt, not an assignment,
+    #                               which is a real blind spot of shape
+    #                               matching and why the note below says so
+    (r'(?i)(passphrase|password|passwd)["\']?\s*[:=]\s*["\'][A-Za-z0-9._/+-]{6,}["\']',
+                                                  'an assigned password'),
+
+    # A DEVICE ADDRESS IS NOT DOCUMENTATION. It says which network the
+    # maintainer was on and which box answered, and it is useless to anybody
+    # else - 192.0.2.0/24 is the range reserved for exactly this (RFC 5737)
+    # and every example in this repo uses it.
+    (r'\b192\.168\.\d{1,3}\.\d{1,3}\b',           'a private LAN address'),
+    (r'\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b',        'a private LAN address'),
+    (r'\b172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b', 'a private LAN address'),
+]
+
+# Loopback is not a LAN address: it names this machine and travels nowhere.
+# 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 are the ranges RFC 5737
+# reserves for documentation, and every example in this repo uses them.
+ALLOW = re.compile(r'127\.0\.0\.1|0\.0\.0\.0|::1|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.')
+
+# AN EXEMPTION IS A COMMENT, NOT A HOLE IN THE PATTERN LIST. A line ending
+# `not-a-secret: <why>` is skipped and COUNTED, so every exception is visible
+# in the gate's own output and has to carry a reason somebody can argue with.
+# Removing a pattern instead would make the next exception invisible.
+EXEMPT = re.compile(r'not-a-secret:\s*\S')
+
+files = subprocess.run(['git', 'ls-files', '-z'], capture_output=True, text=True)
+hits = []
+exempted = []
+scanned = 0
+
+for path in files.stdout.split('\0'):
+    if not path:
+        continue
+    try:
+        with open(path, 'rb') as fh:
+            raw = fh.read()
+    except OSError:
+        continue
+    if b'\0' in raw[:8192]:
+        continue                      # binary: an icon has no secrets in it
+    scanned += 1
+    text = raw.decode('utf-8', 'replace')
+    for n, line in enumerate(text.split('\n'), 1):
+        if ALLOW.search(line):
+            continue
+        for pat, what in PATTERNS:
+            if not re.search(pat, line):
+                continue
+            # MATCHED FIRST, EXEMPTED SECOND. Testing the marker before the
+            # patterns made the gate report its own documentation as an
+            # exemption, which is a count nobody can read: an exemption is
+            # only worth listing when something would otherwise have fired.
+            if EXEMPT.search(line):
+                exempted.append((path, n, what, line.strip()[:110]))
+            else:
+                hits.append((path, n, what, line.strip()[:110]))
+            break
+
+G, R, D, N = '\033[0;32m', '\033[0;31m', '\033[2m', '\033[0m'
+for path, n, what, line in hits:
+    print('  %sFAIL%s %s:%d looks like %s' % (R, N, path, n, what))
+    print('       %s%s%s' % (D, line, N))
+
+for path, n, what, line in exempted:
+    print('  %sexempt%s %s:%d would read as %s' % (G, N, path, n, what))
+    print('       %s%s%s' % (D, line, N))
+
+print()
+if hits:
+    print('%s%d possible secret(s) in tracked files.%s' % (R, len(hits), N))
+    sys.exit(1)
+print('%sNo secret shapes in %d tracked text file(s)%s' % (G, scanned, N)
+      + ('%s, %d exempted above.%s' % (G, len(exempted), N) if exempted else '.'))
+print('%sA shape check is a floor, not a guarantee: a secret that reads like%s' % (D, N))
+print('%sprose still gets through, and the rule in CLAUDE.md is what matters.%s' % (D, N))
+PYS
+    )
+}
+
 validate_reports() {
     echo -e "${GREEN}Validating committed reports against the probe contract${NC}"
     SCHEMA="$BASE_DIR/contracts/probe-contract/probe-report.schema.json" REPORTS="$PLAT/reports" python3 - <<'PYV'
@@ -3144,6 +3273,7 @@ case "$TARGET" in
     ios|iphone|ipad) build_apple ios ;;
     vega)           build_vega ;;
     validate-reports) validate_reports ;;
+    secrets)        check_secrets ;;
     parity)         check_parity ;;
     api-shape)      check_api_shape ;;
     scheduler)      check_scheduler ;;

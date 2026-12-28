@@ -108,13 +108,27 @@ final class StreamProbeRunner {
         var bitrate: Double? = nil
         var discontinuities: Int? = nil
 
-        if let events = item?.accessLog()?.events, !events.isEmpty {
+        if let log = item?.accessLog(), !log.events.isEmpty {
+            let events = log.events
             stalls = events.reduce(0) { $0 + max(0, $1.numberOfStalls) }
             dropped = events.reduce(0) { $0 + max(0, $1.numberOfDroppedVideoFrames) }
             // Last event's observed bitrate is the one that reflects where ABR
             // settled, rather than an average across the ramp-up.
             let observed = events.last?.observedBitrate ?? -1
             bitrate = observed > 0 ? observed : nil
+
+            // AND NOW THE SAME NUMBERS ARE KEPT, not only printed.
+            //
+            // Three of the fields summed above were reported and then thrown
+            // away every run. contracts/device-profile closed exactly this
+            // loop for the memory cliff and recorded the rest as not done;
+            // this is the Apple half of closing it.
+            //
+            // NOT the sums. DeviceProfileObserver takes the events
+            // individually, because each one names its own rendition through
+            // indicatedBitrate and a sum destroys the attribution that makes
+            // a decode ceiling possible at all.
+            learnFromPlayback(log, onLog: onLog)
         } else {
             notes.append("no access log events; stall and dropped-frame counts unavailable")
         }
@@ -158,6 +172,71 @@ final class StreamProbeRunner {
         ))
 
         teardown()
+    }
+
+    /// Fold this session into the stored device profile.
+    ///
+    /// The frame rate is the asset's declared one and it is the gate on the
+    /// decode half: without it there is no denominator for a dropped-frame
+    /// ratio, and DeviceProfileObserver omits those observations rather than
+    /// assuming 30fps — a guessed ratio becomes a ceiling nothing can raise
+    /// again, which is the same reason contracts/device-profile forbids
+    /// deriving bytes from a default bitrate.
+    private func learnFromPlayback(_ log: AVPlayerItemAccessLog,
+                                   onLog: @escaping (String) -> Void) {
+        let platform = DeviceProfileStore.platform()
+        let before = DeviceProfileStore.load(platform)
+
+        let fps = nominalFrameRate()
+        let events = DeviceProfileObserver.events(from: log)
+        guard let after = DeviceProfileObserver.learn(before, from: events,
+                                                     nominalFrameRate: fps,
+                                                     height: videoHeight(),
+                                                     platform: platform) else {
+            return
+        }
+        DeviceProfileStore.save(after, platform)
+
+        // SAID OUT LOUD, because a player that quietly remembers something
+        // about a television is the least debuggable thing it could do. The
+        // facts, not the raw profile: a cap in seconds means nothing without
+        // the bitrate it was scaled against.
+        let facts = DeviceProfile.facts(after, platform, bitrateBps: 0)
+        var line = "device: learned from \(events.count) access-log event(s)"
+        if fps <= 0 {
+            line += "; no declared frame rate, so no decode evidence was recorded"
+        }
+        if facts.decodeDropBitrateBps > 0 {
+            line += "; drops at \(Int(facts.decodeDropBitrateBps / 1000))kbps and above"
+        }
+        if facts.stalls > 0 { line += "; \(facts.stalls) stall(s) remembered" }
+        if facts.startupBps > 0 {
+            line += "; startup estimate \(Int(facts.startupBps / 1000))kbps"
+                + " from \(facts.sessions) session(s)"
+        }
+        onLog(line)
+    }
+
+    /// The asset's declared frame rate, or 0 when it will not say.
+    private func nominalFrameRate() -> Double {
+        guard let tracks = item?.tracks else { return 0 }
+        for t in tracks where t.assetTrack?.mediaType == .video {
+            let r = Double(t.assetTrack?.nominalFrameRate ?? 0)
+            if r > 0 { return r }
+        }
+        return 0
+    }
+
+    /// The rendition's pixel height where AVFoundation will say, and 0
+    /// otherwise. Zero is a real answer: contracts/abr then learns the ceiling
+    /// in bitrate alone, which is weaker but honest.
+    private func videoHeight() -> Double {
+        guard let tracks = item?.tracks else { return 0 }
+        for t in tracks where t.assetTrack?.mediaType == .video {
+            let size = t.assetTrack?.naturalSize ?? .zero
+            if size.height > 0 { return Double(size.height) }
+        }
+        return 0
     }
 
     private func teardown() {

@@ -122,6 +122,38 @@ Said out loud rather than hidden, because a reader who assumed everything in
 this file was firmware-stable would eventually trust a hotel wifi measurement
 on a home connection.
 
+## Where the observations come from, per stack
+
+The six kinds above are the shared vocabulary. **How a client fills them in is
+per-framework and cannot be shared, because the APIs disagree** — so the
+mechanisms differ and the rules must not.
+
+| | Source | Denominator for a drop ratio |
+|---|---|---|
+| `mse` | `getVideoPlaybackQuality()` deltas since the last rendition change | **reported directly** — `totalVideoFrames` |
+| `avplayer` | `AVPlayerItemAccessLog`, one observation **per event** | **derived**: `durationWatched × nominalFrameRate` |
+| `exoplayer` | `AnalyticsListener` — not collected | — |
+| `roku` | nothing per-rendition exists (**measured**) | — |
+
+Two rules hold on every stack regardless:
+
+> **One observation per rendition, never a sum across renditions.**
+
+On the web that means resetting the baseline at every switch. On Apple it means
+reading the access log event by event rather than reducing it — and
+`StreamProbe.swift` was reducing it, which is the right number for the probe
+report and destroys the attribution a ceiling needs. *Each access-log event
+names its own rendition through `indicatedBitrate`*, verified in the tvOS SDK
+header 2026-12-28.
+
+> **A denominator is measured or derived, never guessed.**
+
+Apple's access log has no decoded-frame count, so the denominator comes from a
+measured duration and a declared frame rate. **Where the frame rate is unknown,
+no decode observation is produced at all** — the same rule that forbids
+deriving bytes from a default bitrate, and for the same reason: a guessed ratio
+becomes a ceiling nothing can ever raise again.
+
 ## The loop this closes: a device picks its own algorithm
 
 ```
@@ -266,6 +298,7 @@ real run shows whether anything does.
 | 24 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection, **the decode ceiling, the frame floor, the stall count and the throughput ring** | `./build.sh profile` |
 | 8 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not**, **a decode ceiling only ever falls and clean playback never raises it**, **every one of the six kinds leaves its input untouched** | same |
 | **The same 24 fixtures against the Swift port** | that `avplayer` folds evidence identically | same |
+| **8 access-log fixtures** | how an `AVPlayerItemAccessLog` becomes observations: per event, never summed, no guessed denominator | same |
 | **The same 24 fixtures against the Java port** | that `exoplayer` folds evidence identically | same |
 | That the ABR agrees on the drop threshold | the 10% figure in both files, compared directly | `./build.sh abr` |
 | That a client stores or uses one | the `mse` client does: `abr.strategy` and `abr.decodeCeiling` in [client-parity](../client-parity/SKILL.md) | `./build.sh parity` |
@@ -317,13 +350,20 @@ caps depending on the order somebody tested it in.
   knowledge - the same property that let `TimeBaseCases.java` hold the Java
   time base to one definition of correct.
 
-  **NOTHING FEEDS THEM YET, and nothing stores them.** The ports fold evidence
-  correctly and no client produces any: no observation source, no storage
-  adapter, nothing applying the result. That is phase 2 of
-  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md),
-  and until it lands these are a checked definition rather than a working
-  loop. Said plainly because a reader seeing `DeviceProfile.swift` in
-  `KissPlayerKit/` would reasonably assume otherwise.
+  **`avplayer` now feeds and stores one; `exoplayer` does not.** As of
+  2026-12-28 the Apple client translates its access log into observations
+  ([`DeviceProfileObserver.swift`](../../src/apple/KissPlayerKit/DeviceProfileObserver.swift),
+  8 fixtures) and persists the result to `UserDefaults`
+  ([`DeviceProfileStore.swift`](../../platforms/apple/Shared/DeviceProfileStore.swift)).
+  The Java port is still a checked definition with nothing feeding it. See
+  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
+  phase 2.
+- **Nothing APPLIES what Apple learns.** The ceiling is learned, stored and
+  logged; it is not handed to `preferredPeakBitRate`, so a set that drops
+  frames is remembered and then asked the same question again next time. That
+  is phase 3, and it is the half that makes the loop worth anything -
+  **a learned number is worth nothing until something acts on it**, which this
+  file has said since the buffer cap taught it.
 - **The Roku port is deliberately absent.** There is no BrightScript
   conformance runner in this repository and no obvious one to add, so a hand
   port would be the one thing contracts exist to prevent: unchecked. Roku also

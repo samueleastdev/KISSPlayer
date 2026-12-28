@@ -8,10 +8,10 @@
 >
 > | | Status |
 > |---|---|
-> | §4 Phase 0 — verify five SDK claims | **not started**, and it gates 2A, 3 |
+> | §4 Phase 0 — verify five SDK claims | **both Apple ones answered from the SDK header, 2026-12-28.** Media3 and Roku still open |
 > | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
 > | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku deliberately held** |
-> | §4 Phase 2 — observation sources | not started |
+> | §4 Phase 2 — observation sources | **2A (Apple) done and gated. 2B, 2C not started** |
 > | §4 Phase 3 — applying the ceiling | not started |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
 
@@ -79,12 +79,12 @@ work it sits in.**
 
 | | `mse` | `avplayer` | `exoplayer` | `roku` |
 |---|---|---|---|---|
-| Storage for a profile | `localStorage` ✅ | `UserDefaults` — **no use of it anywhere in the client today** (checked) | `SharedPreferences` *(verify)* | `roRegistrySection` *(verify)* |
+| Storage for a profile | `localStorage` ✅ | `UserDefaults` ✅ — `DeviceProfileStore.swift`, phase 2A | `SharedPreferences` *(verify)* | `roRegistrySection` *(verify)* |
 | Dropped frames | `getVideoPlaybackQuality` ✅ | `accessLog().events[].numberOfDroppedVideoFrames` — **already collected and thrown away** (`StreamProbe.swift:113`) | `AnalyticsListener.onDroppedVideoFrames` *(verify)* | nothing per-rendition (**measured**, Roku Express 4K: `streamInfo` fires once, carries `measuredBitrate` and `streamBitrate` only) |
-| Which rendition those frames belong to | the rep being played ✅ | `AVPlayerItemAccessLogEvent.indicatedBitrate` *(verify — **this one gates the whole Apple port**)* | `onVideoSizeChanged` / format in the analytics event *(verify)* | — |
+| Which rendition those frames belong to | the rep being played ✅ | **`indicatedBitrate`, verified in the tvOS SDK header 2026-12-28** — same event as the drop count, so a drop IS attributable | `onVideoSizeChanged` / format in the analytics event *(verify)* | — |
 | Stalls | gap jumper ✅ | `numberOfStalls`, **already collected** (`StreamProbe.swift:112`) | `onPlaybackStateChanged` → BUFFERING *(verify)* | playback state field *(verify)* |
 | Throughput | the estimator ✅ | `observedBitrate`, **already collected** | the bandwidth meter *(verify)* | `measuredBitrate` ✅ (measured) |
-| Apply a ceiling | restrictions ✅ | `preferredPeakBitRate` — a ceiling, not a filter *(verify)* | `setMaxVideoBitrate` / `setMaxVideoSize` *(verify)* | *(verify — no lever found in this client)* |
+| Apply a ceiling | restrictions ✅ | **`preferredPeakBitRate`, verified tvOS 9.0+** — and the header is explicit that it is an attempt: *"if network bandwidth consumption cannot be lowered to meet the preferredPeakBitRate, it will be reduced as much as possible while continuing to play the item"* | `setMaxVideoBitrate` / `setMaxVideoSize` *(verify)* | *(verify — no lever found in this client)* |
 | Run a strategy | ✅ | **no seam** | `TrackSelection.Factory` *(verify)* | **impossible** — the `Video` node owns the ladder, and reimplementing playback is the one thing a Roku channel cannot do |
 
 **Only one cell in that table is a true impossibility**, and it is the
@@ -101,14 +101,43 @@ strategy half on Roku. Everything else is deferred work or an unverified API.
 
 ### Phase 0 — verify the five claims that gate everything (half a day)
 
-Nothing below is worth starting until these are answered, and four of the five
-need a device or an SDK rather than an opinion:
+**Two answered, 2026-12-28, by reading the tvOS SDK header on the build
+machine — which is evidence about the API and not about a television.** Three
+remain.
 
-1. **Does `AVPlayerItemAccessLogEvent` carry `indicatedBitrate` alongside
-   `numberOfDroppedVideoFrames`?** Without per-rendition attribution the Apple
-   client can learn *"this set dropped frames"* and not *"at which rendition"*,
-   which is the only form the restriction can use. **If this is no, Phase 2A is
-   dead** and Apple gets stalls and throughput only.
+1. ~~**Does `AVPlayerItemAccessLogEvent` carry `indicatedBitrate` alongside
+   `numberOfDroppedVideoFrames`?**~~ **YES.** Both are properties of the same
+   event, so a drop is attributable to a rendition on this stack and phase 2A
+   was viable. This was the one that could have killed it.
+
+   The same event also carries three things the scope did not know about:
+
+   - **`numberOfStalls`** — the stall observation, free.
+   - **`observedBitrate`** — the throughput observation, free.
+   - **`indicatedAverageBitrate` and `averageVideoBitrate`** (tvOS 10+) — the
+     rendition's *declared* average and the *observed* average, in one
+     record. **That is a direct measurement of the advertised-versus-actual
+     bitrate ratio**, which [contracts/abr](../../contracts/abr/SKILL.md)
+     records as a stated assumption (`PEAK_FACTOR = 1.5`) and not a
+     measurement. Nothing uses it yet; it is the cheapest way this repository
+     could turn that assumption into a number, and it would be measured on an
+     Apple TV rather than in a browser.
+
+   And one thing it does **not** carry: **a decoded-frame count.** There is no
+   denominator for the drop ratio, so one is derived from
+   `durationWatched × nominalFrameRate` — a measured duration and a declared
+   frame rate. Where the frame rate is unknown, **no decode observation is
+   produced at all**, because a guessed denominator becomes a ceiling nothing
+   can raise again. The web client needs none of this: `getVideoPlaybackQuality`
+   reports the total directly.
+
+2. ~~Does `preferredPeakBitRate` bind on tvOS, or is it advisory?~~ **It exists
+   on tvOS 9.0+ and the header says it is an attempt**: *"If network bandwidth
+   consumption cannot be lowered to meet the preferredPeakBitRate, it will be
+   reduced as much as possible while continuing to play the item."* So phase 3
+   can apply a learned ceiling here, and must treat it as a request rather
+   than a guarantee — which is a real divergence from the `mse` restrictions
+   and belongs in contracts/abr when phase 3 lands.
 2. Does `preferredPeakBitRate` actually bind on tvOS, or is it advisory?
 3. Does Media3's analytics event carry the `Format` the drops belong to?
 4. Does Roku expose any per-rendition decode signal at all? (The measured
@@ -237,6 +266,38 @@ Every source must respect the **120-frame floor** and the discard rule, or a
 television gets a permanent ceiling from a seek. The floor is in the contract
 already; each port has to honour it, and the shared fixtures check that it
 does.
+
+#### 2A — Apple — **DONE, 2026-12-28**
+
+| | |
+|---|---|
+| Translation | [`DeviceProfileObserver.swift`](../../src/apple/KissPlayerKit/DeviceProfileObserver.swift) — pure over plain values, **8 fixtures in `cases.json`** |
+| Storage | [`DeviceProfileStore.swift`](../../platforms/apple/Shared/DeviceProfileStore.swift) — `UserDefaults`, one key per device-and-firmware |
+| Wiring | `StreamProbe.finish()` folds the session and stores it, and logs what was learned |
+
+**The summing was the bug.** `StreamProbe` reported
+`events.reduce(0) { $0 + $1.numberOfDroppedVideoFrames }` — the right number
+for *"did this device drop frames"*, and the wrong one for a ceiling, because
+**each event names its own rendition**. Summing turns *"1080p dropped 400
+frames and 720p dropped none"* into *"400 frames dropped"*, which cannot be
+acted on and would retire whichever rendition happened to be playing last. The
+report still shows the sums; the profile now gets the events individually.
+
+The translation is **pure over plain values**, with the AVFoundation types
+mapped into an `Event` struct at the boundary — which is the only reason
+`cases.json` can hold it to anything. The rules it encodes:
+
+- one observation per event, never a sum
+- an event that does not name its rendition is not decode evidence
+- no declared frame rate, no decode observation
+- a stall count becomes that many observations, because the fold counts calls
+- the last event's observed bitrate is the session's throughput
+- the frame floor is applied by the fold, not by the translation, so it lives
+  in one place
+
+**Nothing applies the result yet.** The profile is learned, stored and logged;
+the ceiling is not fed to `preferredPeakBitRate`. That is phase 3, and
+`contracts/client-parity` says so against `abr.decodeCeiling`.
 
 ### Phase 3 — applying what was learned
 

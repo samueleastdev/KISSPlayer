@@ -452,5 +452,108 @@
         "startupBps": 0
       }
     }
+  ],
+
+  "note2": "Turning what a FRAMEWORK measured into observations this fold can take. AVFoundation hands a client an access log whose events each name their own rendition; these cases are the rules for reading one. The web client reads getVideoPlaybackQuality deltas instead and needs no derivation, so the mechanisms differ and the RULES must not: one observation per rendition, never a guessed denominator, and the frame floor applied in one place. Checked against the Swift port, which is the only implementation of the translation.",
+  "observerCases": [
+    {
+      "name": "one observation per event, never a sum across them",
+      "why": "Each access-log event names its own rendition through indicatedBitrate. Summing dropped frames across events - which the probe did for its report, correctly, and which is the wrong number here - turns '1080p dropped 400 frames and 720p dropped none' into '400 frames dropped', destroying the only thing that makes a ceiling attributable.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 0, "indicatedBitrate": 1000000 },
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 3000000 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 3000000,
+        "decodeCleanBitrateBps": 1000000
+      }
+    },
+    {
+      "name": "no declared frame rate means no decode evidence at all",
+      "why": "The access log has no decoded-frame count, so the denominator is durationWatched x nominalFrameRate. Guessing 30fps would manufacture a ratio, and a ratio becomes a ceiling nothing can ever raise again - the same reason bytes are never derived from a default bitrate.",
+      "nominalFrameRate": 0,
+      "events": [
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 3000000 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0,
+        "decodeConfidence": "none"
+      }
+    },
+    {
+      "name": "an event that does not name its rendition is not decode evidence",
+      "why": "A ceiling with no bitrate to attach it to cannot be applied by contracts/abr, and recording it against whatever happened to be playing would retire the wrong rendition.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 0 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0
+      }
+    },
+    {
+      "name": "a short event is still discarded by the frame floor",
+      "why": "Two seconds at 30fps is 60 frames, under the 120 the fold insists on. The translation does not filter: it hands the observation over and the fold discards it, so the floor lives in one place rather than two.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 2, "numberOfDroppedVideoFrames": 30, "indicatedBitrate": 3000000 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0
+      }
+    },
+    {
+      "name": "a stall count becomes that many observations",
+      "why": "The fold counts calls rather than reading a number, so handing three stalls over as one observation would under-count a set that is struggling in precisely the way this exists to notice.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 60, "numberOfStalls": 3, "indicatedBitrate": 1000000 }
+      ],
+      "facts": {
+        "stalls": 3
+      }
+    },
+    {
+      "name": "the last event's observed bitrate is the session's throughput",
+      "why": "The last event is where adaptation settled. An average across the ramp-up describes a moment nobody watched, and this is the same choice the probe report already makes for the same reason.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 20, "indicatedBitrate": 1000000, "observedBitrate": 500000 },
+        { "durationWatched": 20, "indicatedBitrate": 1000000, "observedBitrate": 9000000 }
+      ],
+      "facts": {
+        "startupBps": 9000000,
+        "sessions": 1
+      }
+    },
+    {
+      "name": "a height carries into the ceiling when the client knows one",
+      "why": "A decoder fails at a frame size and the bitrate it failed at is incidental. Where AVFoundation reports a natural size, the ceiling is learned in both; where it does not, bitrate alone is weaker but honest.",
+      "nominalFrameRate": 30,
+      "height": 1080,
+      "events": [
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 400, "indicatedBitrate": 3000000 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 3000000,
+        "decodeDropHeight": 1080
+      }
+    },
+    {
+      "name": "a clean session teaches nothing it should not",
+      "why": "No drops, no stalls, and a throughput figure. The decode confidence must say clean-so-far rather than measured: a success is soft evidence and must never read as a ceiling.",
+      "nominalFrameRate": 30,
+      "events": [
+        { "durationWatched": 60, "numberOfDroppedVideoFrames": 0, "indicatedBitrate": 3000000, "observedBitrate": 9000000 }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0,
+        "decodeCleanBitrateBps": 3000000,
+        "decodeConfidence": "clean-so-far",
+        "stalls": 0,
+        "startupBps": 9000000
+      }
+    }
   ]
 }

@@ -101,6 +101,12 @@ dev-mode passphrase) must never be pasted into a doc, a report or an issue.
 - **No device marked Verified** without a dated report in `platforms/reports/`.
 - **No secrets, ever** — not even "public" vendor test tokens. Device config
   goes in `platforms/harness/local-config.js`, which is gitignored.
+  `./build.sh secrets` scans every tracked file for credential shapes **and
+  for device LAN addresses, which are not documentation either**. It is a
+  floor rather than a guarantee: a secret that reads like prose still gets
+  through, so this rule is what matters and the gate only stops the obvious
+  ways of breaking it. An exception must carry a `not-a-secret: <why>` marker,
+  which the gate lists in its own output so no exception is invisible.
 - **Never log** licence payloads, keys, key ids, auth headers or URL query strings.
 - Every phase keeps the previous phases' test gates green.
 

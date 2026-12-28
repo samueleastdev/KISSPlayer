@@ -502,6 +502,12 @@
     return {
       index: pool.kept[rung].at,
       rung: rung,
+      /* WHERE IT CAME FROM, AS A RUNG. A caller that logs "rung 0->1" from
+         its own array index is logging the manifest's order, not the ladder's,
+         and those differ whenever a manifest lists renditions high-to-low.
+         Returned here so no caller has to work it out, and -1 when what was
+         playing is not a candidate any more. */
+      fromRung: ctx.current,
       of: pool.kept.length,
       reason: out.reason || name,
       strategy: name,

@@ -1778,13 +1778,23 @@
               });
               var pick = out.index;
 
-              if (abrPenalty && pick > 0) {
+              if (abrPenalty && out.rung > 0) {
                 /* A segment failed its retries on the rendition ABR wants.
                    Believing the failure over the throughput estimate is the
                    point: the estimate says what arrived, the failure says
-                   what did not. */
+                   what did not.
+                 *
+                 * ONE RUNG, NOT ONE ARRAY POSITION. This decremented `pick`,
+                 * which is an index into the manifest's own order - and a
+                 * manifest is not promised to list renditions in any order,
+                 * which is the whole reason contracts/abr sorts them. On the
+                 * common ascending ladder the two coincide and nothing shows;
+                 * on a ladder listed high-to-low it stepped UP after a failed
+                 * segment, which is the exact opposite of the intent and
+                 * would have been invisible in every log. Found by making the
+                 * rung and the index different names rather than by a test. */
                 log('abr: taking one rung lower after a failed segment');
-                pick--;
+                pick = out.candidates[out.rung - 1].at;
                 abrPenalty = false;
               }
 
@@ -1814,7 +1824,7 @@
                    form most of these decisions will ever be seen in. */
                 log('abr: ' + tr.kind + ' ' + Math.round(was.bandwidth / 1000) +
                     'kbps -> ' + Math.round(rep.bandwidth / 1000) + 'kbps' +
-                    ' [rung ' + cur + '->' + out.rung + ' of ' + out.of +
+                    ' [rung ' + out.fromRung + '->' + out.rung + ' of ' + out.of +
                     ', measured ' + (tp ? Math.round(tp / 1000) + 'kbps' : 'nothing') +
                     ', buffer ' + bufferedAhead().toFixed(1) + '/' + aheadTarget() + 's' +
                     (dq ? ', dropped ' + Math.round(dq.ratio * 100) + '%' : '') +

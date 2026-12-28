@@ -69,10 +69,17 @@ silently reinstates the default is a configuration bug nobody can see.
 
 ## Every decision explains itself
 
-`decide()` returns the index, the strategy that answered, **the reason**, the
-candidate list and every rejected rendition with the restriction that
-rejected it. `choose()` still returns the index alone, for callers that only
-want that.
+`decide()` returns the index, **the rung it came from and the rung it went
+to**, the strategy that answered, **the reason**, the candidate list and every
+rejected rendition with the restriction that rejected it. `choose()` still
+returns the index alone, for callers that only want that.
+
+**`fromRung` exists because a caller logging `rung 0->1` from its own array
+index is logging the manifest's order, not the ladder's.** Those differ
+whenever a manifest lists renditions high-to-low, and the loader did exactly
+that — along with stepping *up* a position instead of down a rung after a
+failed segment, on such a ladder. Both found by giving the rung and the index
+different names, rather than by a test.
 
 The reason is not decoration. A rendition change read off a television is the
 only form most of these decisions will ever be seen in, and

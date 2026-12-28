@@ -119,7 +119,8 @@ for c in cases {
     }
 
     if bad.isEmpty {
-        print("  \(G)ok\(N)   \(name) \(D)-> cap \(show(NSNumber(value: got.deviceAheadCap)))s (\(got.confidence))\(N)")
+        let cap = show(NSNumber(value: got.deviceAheadCap))
+        print("  \(G)ok\(N)   \(name) \(D)-> cap \(cap)s (\(got.confidence))\(N)")
     } else {
         failed += bad.count
         print("  \(R)FAIL\(N) \(name)")

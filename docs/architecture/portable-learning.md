@@ -10,6 +10,7 @@
 > |---|---|
 > | §4 Phase 0 — verify five SDK claims | **not started**, and it gates 2A, 3 |
 > | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
+> | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku deliberately held** |
 > | §4 Phase 2 — observation sources | not started |
 > | §4 Phase 3 — applying the ceiling | not started |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
@@ -52,8 +53,12 @@ The ABR splits into three halves and they travel very differently:
 | Half | What it is | Portable? |
 |---|---|---|
 | **Learning** | observations → device facts | **Yes, to all four.** A pure fold plus a storage adapter |
+| **Resilience** | a failure → retry, back off, or degrade | **Yes** — no clock and no randomness in it either (§Phase 1b) |
 | **Restrictions** | facts → which renditions are candidates | **Mostly.** Each framework has a ceiling, not a filter |
 | **Strategies** | candidates → which one to play | **No.** Needs a seam only Media3 has |
+
+The pattern across those rows is not about subject matter. **Everything pure
+ports; everything that needs a seam in somebody else's player does not.**
 
 **So the order is backwards from the obvious one.** The instinct is to port the
 clever part — the hybrid strategy. The valuable part is the dull one, and the
@@ -173,6 +178,47 @@ real consumer. The adapters land with their producer.
 **This phase was the one worth doing.** It ports the asymmetry — a failure only
 lowers, a success never raises — to the two stacks that can hold it, before
 four stacks invent four answers to it.
+
+### Phase 1b — the retry policy — **DONE, 2026-12-28**
+
+Not in the original scope, and it should have been: **`retry.js` is the most
+portable module in the repository** and the reason is the same property that
+made it testable.
+
+> `plan()` returns a jitter **range** rather than applying it, *"because a
+> random number makes a function uncheckable and this one is gated"*. No clock,
+> no randomness — so there was nothing platform-specific to port wrong, exactly
+> as with the profile.
+
+| | Port | Case runner | Result |
+|---|---|---|---|
+| Swift | [`RetryPolicy.swift`](../../src/apple/KissPlayerKit/RetryPolicy.swift) | `RetryPolicyCases.swift` | **25 cases, 5 properties, green** |
+| Java | [`RetryPolicy.java`](../../src/exoplayer/com/kissplayer/player/RetryPolicy.java) | `RetryPolicyCases.java` | **25 cases, 5 properties, green** |
+| BrightScript | — | — | **held**, same reason as §7 |
+
+The properties are the interesting part, because they are **fleet** properties
+rather than per-decision ones: three thousand clients that failed at the same
+instant must not return in the same 25ms bucket. Both ports reproduce that
+rather than assuming it — the Java runner with a **seeded** `Random`, because a
+gate that flakes once a month is worse than no gate.
+
+Verified compiled into the real clients: `RetryPolicy.o` for every
+architecture of `KissProbeTV` and `KissProbeiOS`, and nine `RetryPolicy*.class`
+files from `:app:compileDebugJavaWithJavac`.
+
+**Nothing calls them.** `AVPlayer` and Media3 retry inside their own loaders on
+schedules this repository has never characterised, so on those stacks the
+policy is a checked definition and not a working loop. Replacing a framework's
+retry schedule means measuring it first, which belongs with Phase 0.
+
+#### What it cost the gate, and what that bought
+
+Two Java runners needed the same JSON reader, so it moved to
+[`contracts/JsonFixture.java`](../../contracts/JsonFixture.java) rather than
+being copied. Worth noting because Java **cannot import from the unnamed
+package at all** — the runners live in the default package like
+`TimeBaseCases.java`, so the shared helpers are referenced qualified rather
+than statically imported. A small thing that costs ten minutes to rediscover.
 
 ### Phase 2 — the observation sources
 

@@ -5,65 +5,62 @@ import com.kissplayer.player.DeviceProfile.Platform;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
 
 /**
  * cases.json against the Java port, so the exoplayer stack is held to the
  * same definition of correct as the JavaScript reference and the Swift port.
  *
- * WHY THIS ONE PARSES JSON PROPERLY AND TimeBaseCases.java DOES NOT. That
- * fixture is a flat list of two-number records and a regex reads it safely.
- * This one is nested - a profile object, a list of observation objects and a
- * map of expected facts with mixed types - and a regex over that shape is a
- * gate that passes for the wrong reason the first time somebody reorders a
- * field. Java has no JSON reader in its standard library and this repo has no
- * dependencies, so there is a small recursive-descent one at the bottom:
- * eighty lines that exist only in the gate, which is a better trade than a
- * brittle gate or a first dependency.
+ * The fixture is read with contracts/JsonFixture.java rather than with a
+ * regex, and that file says why: this fixture is nested, and a regex over a
+ * nested shape is a gate that passes for the wrong reason the first time
+ * somebody reorders a field.
  *
  * Run by `./build.sh profile`.
  */
 public final class DeviceProfileCases {
 
-    private static final String G = "[0;32m", R = "[0;31m",
-                                D = "[2m", N = "[0m";
+    private static final String G = "\u001B[0;32m", R = "\u001B[0;31m",
+                                D = "\u001B[2m", N = "\u001B[0m";
 
     public static void main(String[] args) throws Exception {
         String text = new String(Files.readAllBytes(Paths.get(args[0])), "UTF-8");
-        Map<String, Object> doc = asMap(new Json(text).value());
+        Map<String, Object> doc = JsonFixture.asMap(new JsonFixture(text).value());
 
-        Platform plat = platform(asMap(doc.get("platform")));
+        Platform plat = platform(JsonFixture.asMap(doc.get("platform")));
         int failed = 0;
-        List<Object> cases = asList(doc.get("cases"));
+        List<Object> cases = JsonFixture.asList(doc.get("cases"));
 
         for (Object co : cases) {
-            Map<String, Object> c = asMap(co);
-            String name = str(c.get("name"), "(unnamed)");
+            Map<String, Object> c = JsonFixture.asMap(co);
+            String name = JsonFixture.str(c.get("name"), "(unnamed)");
 
-            DeviceProfile p = profile(asMap(c.get("profile")));
-            for (Object oo : asList(c.get("observations"))) {
-                p = DeviceProfile.learn(p, observation(asMap(oo)), plat);
+            DeviceProfile p = profile(JsonFixture.asMap(c.get("profile")));
+            for (Object oo : JsonFixture.asList(c.get("observations"))) {
+                p = DeviceProfile.learn(p, observation(JsonFixture.asMap(oo)), plat);
             }
-            Map<String, Object> ctx = asMap(c.get("context"));
-            double bitrate = ctx == null ? 0 : num(ctx.get("bitrateBps"));
+            Map<String, Object> ctx = JsonFixture.asMap(c.get("context"));
+            double bitrate = ctx == null ? 0 : JsonFixture.num(ctx.get("bitrateBps"));
             DeviceProfile.Facts got = DeviceProfile.facts(p, plat, bitrate);
 
             List<String> bad = new ArrayList<>();
-            for (Map.Entry<String, Object> e : asMap(c.get("facts")).entrySet()) {
+            Map<String, Object> wantFacts = JsonFixture.asMap(c.get("facts"));
+            for (Map.Entry<String, Object> e : wantFacts.entrySet()) {
                 String k = e.getKey();
                 Object want = e.getValue();
                 Object mine = fact(got, k);
                 if (mine == null) { bad.add(k + ": the Java port has no such fact"); continue; }
                 if (!same(mine, want)) {
-                    bad.add(k + ": expected " + show(want) + ", got " + show(mine));
+                    bad.add(k + ": expected " + JsonFixture.show(want)
+                            + ", got " + JsonFixture.show(mine));
                 }
             }
 
             if (bad.isEmpty()) {
                 System.out.println("  " + G + "ok" + N + "   " + name + " " + D + "-> cap "
-                        + show(got.deviceAheadCap) + "s (" + got.confidence + ")" + N);
+                        + JsonFixture.show(got.deviceAheadCap) + "s (" + got.confidence + ")" + N);
             } else {
                 failed += bad.size();
                 System.out.println("  " + R + "FAIL" + N + " " + name);
@@ -248,8 +245,9 @@ public final class DeviceProfileCases {
 
     private static Platform platform(Map<String, Object> d) {
         if (d == null) return new Platform(null, null, null);
-        return new Platform(str(d.get("name"), null), str(d.get("version"), null),
-                            str(d.get("model"), null));
+        return new Platform(JsonFixture.str(d.get("name"), null),
+                            JsonFixture.str(d.get("version"), null),
+                            JsonFixture.str(d.get("model"), null));
     }
 
     /**
@@ -261,35 +259,37 @@ public final class DeviceProfileCases {
     private static DeviceProfile profile(Map<String, Object> d) {
         if (d == null) return null;
         DeviceProfile p = new DeviceProfile();
-        p.schema = str(d.get("schema"), "");
-        p.key = str(d.get("key"), "");
-        p.quotaBytes = num(d.get("quotaBytes"));
-        p.quotaSeconds = num(d.get("quotaSeconds"));
-        p.heldBytes = num(d.get("heldBytes"));
-        p.heldSeconds = num(d.get("heldSeconds"));
-        p.firstFrameMs = num(d.get("firstFrameMs"));
-        p.dropBitrateBps = num(d.get("dropBitrateBps"));
-        p.dropHeight = num(d.get("dropHeight"));
-        p.cleanBitrateBps = num(d.get("cleanBitrateBps"));
-        p.cleanHeight = num(d.get("cleanHeight"));
-        p.stalls = (int) num(d.get("stalls"));
-        for (Object v : asList(d.get("sustainedBps"))) p.sustainedBps.add(num(v));
-        p.observations = (int) num(d.get("observations"));
+        p.schema = JsonFixture.str(d.get("schema"), "");
+        p.key = JsonFixture.str(d.get("key"), "");
+        p.quotaBytes = JsonFixture.num(d.get("quotaBytes"));
+        p.quotaSeconds = JsonFixture.num(d.get("quotaSeconds"));
+        p.heldBytes = JsonFixture.num(d.get("heldBytes"));
+        p.heldSeconds = JsonFixture.num(d.get("heldSeconds"));
+        p.firstFrameMs = JsonFixture.num(d.get("firstFrameMs"));
+        p.dropBitrateBps = JsonFixture.num(d.get("dropBitrateBps"));
+        p.dropHeight = JsonFixture.num(d.get("dropHeight"));
+        p.cleanBitrateBps = JsonFixture.num(d.get("cleanBitrateBps"));
+        p.cleanHeight = JsonFixture.num(d.get("cleanHeight"));
+        p.stalls = (int) JsonFixture.num(d.get("stalls"));
+        for (Object v : JsonFixture.asList(d.get("sustainedBps"))) {
+            p.sustainedBps.add(JsonFixture.num(v));
+        }
+        p.observations = (int) JsonFixture.num(d.get("observations"));
         return p;
     }
 
     private static Observation observation(Map<String, Object> d) {
-        Observation.Kind kind = Observation.kindOf(str(d.get("kind"), ""));
+        Observation.Kind kind = Observation.kindOf(JsonFixture.str(d.get("kind"), ""));
         if (kind == null) return null;
         Observation o = new Observation(kind);
-        o.bytes = num(d.get("bytes"));
-        o.seconds = num(d.get("seconds"));
-        o.bitrateBps = num(d.get("bitrateBps"));
-        o.droppedFrames = num(d.get("droppedFrames"));
-        o.totalFrames = num(d.get("totalFrames"));
-        o.height = num(d.get("height"));
-        o.bps = num(d.get("bps"));
-        o.ms = num(d.get("ms"));
+        o.bytes = JsonFixture.num(d.get("bytes"));
+        o.seconds = JsonFixture.num(d.get("seconds"));
+        o.bitrateBps = JsonFixture.num(d.get("bitrateBps"));
+        o.droppedFrames = JsonFixture.num(d.get("droppedFrames"));
+        o.totalFrames = JsonFixture.num(d.get("totalFrames"));
+        o.height = JsonFixture.num(d.get("height"));
+        o.bps = JsonFixture.num(d.get("bps"));
+        o.ms = JsonFixture.num(d.get("ms"));
         return o;
     }
 
@@ -315,114 +315,4 @@ public final class DeviceProfileCases {
         return String.valueOf(mine).equals(String.valueOf(want));
     }
 
-    private static String show(Object v) {
-        if (v instanceof Double) {
-            double d = (Double) v;
-            if (d == Math.rint(d) && Math.abs(d) < 1e15) return String.valueOf((long) d);
-            return String.valueOf(d);
-        }
-        return String.valueOf(v);
-    }
-
-    private static double num(Object v) { return v instanceof Double ? (Double) v : 0; }
-
-    private static String str(Object v, String dflt) {
-        return v instanceof String ? (String) v : dflt;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMap(Object v) {
-        return v instanceof Map ? (Map<String, Object>) v : null;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static List<Object> asList(Object v) {
-        return v instanceof List ? (List<Object>) v : new ArrayList<Object>();
-    }
-
-    // ---- the eighty lines -----------------------------------------------
-
-    /**
-     * A recursive-descent JSON reader. Enough of the grammar for a fixture
-     * this repository owns: objects, arrays, strings with the escapes JSON
-     * requires, numbers as doubles, and the three literals. Not a general
-     * parser and not trying to be - it reads one file whose shape is checked
-     * by every other runner that reads the same file.
-     */
-    private static final class Json {
-        private final String s;
-        private int i;
-
-        Json(String s) { this.s = s; }
-
-        Object value() {
-            ws();
-            char c = s.charAt(i);
-            if (c == '{') return object();
-            if (c == '[') return array();
-            if (c == '"') return string();
-            if (c == 't') { i += 4; return Boolean.TRUE; }
-            if (c == 'f') { i += 5; return Boolean.FALSE; }
-            if (c == 'n') { i += 4; return null; }
-            return number();
-        }
-
-        private Map<String, Object> object() {
-            Map<String, Object> m = new LinkedHashMap<String, Object>();
-            i++; ws();
-            if (s.charAt(i) == '}') { i++; return m; }
-            while (true) {
-                ws();
-                String k = string();
-                ws();
-                i++;                        // the colon
-                m.put(k, value());
-                ws();
-                char c = s.charAt(i++);     // a comma, or the closing brace
-                if (c == '}') return m;
-            }
-        }
-
-        private List<Object> array() {
-            List<Object> out = new ArrayList<Object>();
-            i++; ws();
-            if (s.charAt(i) == ']') { i++; return out; }
-            while (true) {
-                out.add(value());
-                ws();
-                char c = s.charAt(i++);
-                if (c == ']') return out;
-            }
-        }
-
-        private String string() {
-            StringBuilder b = new StringBuilder();
-            i++;                            // the opening quote
-            while (true) {
-                char c = s.charAt(i++);
-                if (c == '"') return b.toString();
-                if (c != '\\') { b.append(c); continue; }
-                char e = s.charAt(i++);
-                if (e == 'n') { b.append('\n'); }
-                else if (e == 't') { b.append('\t'); }
-                else if (e == 'r') { b.append('\r'); }
-                else if (e == 'u') {
-                    b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
-                    i += 4;
-                } else {
-                    b.append(e);            // quote, backslash, slash
-                }
-            }
-        }
-
-        private Double number() {
-            int start = i;
-            while (i < s.length() && "+-.eE0123456789".indexOf(s.charAt(i)) >= 0) i++;
-            return Double.valueOf(s.substring(start, i));
-        }
-
-        private void ws() {
-            while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
-        }
-    }
 }

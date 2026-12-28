@@ -1,11 +1,12 @@
 ---
 name: resilience
 description: >
-  What to do when a request fails. Read this before adding a retry, before
-  writing a timeout, before treating a 404 as fatal, and before abandoning
-  playback over one bad segment. Also read it when a stream dies on a flaky
-  network, when a live stream gives up at the edge, and when
-  `./build.sh resilience` fails.
+  What to do when a request fails, on every stack that can be asked. Read this
+  before adding a retry, before writing a timeout, before treating a 404 as
+  fatal, before abandoning playback over one bad segment, and before porting
+  the policy anywhere. Also read it when a stream dies on a flaky network,
+  when a live stream gives up at the edge, and when `./build.sh resilience`
+  fails.
 ---
 
 # Resilience
@@ -16,6 +17,34 @@ having done nothing to discover whether asking again would have worked. Its
 own header said so: *"strictly sequential, no ABR, no recovery, no retry."*
 
 Three decisions, and the first is the one that matters.
+
+## Three implementations, one definition of correct
+
+| | Implementation | Checked by |
+|---|---|---|
+| `mse` | [`src/web/retry.js`](../../src/web/retry.js) — **the reference, and the only one wired into a player** | the JavaScript gate |
+| `avplayer` | [`RetryPolicy.swift`](../../src/apple/KissPlayerKit/RetryPolicy.swift) | `RetryPolicyCases.swift` |
+| `exoplayer` | [`RetryPolicy.java`](../../src/exoplayer/com/kissplayer/player/RetryPolicy.java) | `RetryPolicyCases.java` |
+
+`./build.sh resilience` runs all three against **this directory's
+`cases.json`**, and skips rather than passing where a toolchain is absent — a
+gate that cannot run must say it did not run.
+
+**What makes the policy portable is that it has no clock and no random
+number.** `plan()` returns a jitter *range* and the caller applies it, which
+was done so the function could be gated at all; the same decision is what let
+it be ported without three implementations of a backoff loop. That is worth
+noticing: *the property that made it testable made it portable.*
+
+**NOTHING CALLS THE PORTS.** `AVPlayer` and Media3 retry inside their own
+loaders on their own schedules, and neither schedule has been characterised
+here, so on those stacks this is a checked definition rather than a working
+loop. [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
+is where it gets wired, and
+[contracts/client-parity](../client-parity/SKILL.md) records it as deferred
+rather than impossible. **There is no Roku port**: there is no BrightScript
+conformance runner in this repository, so a hand port would be unchecked,
+which is the drift contracts exist to prevent.
 
 ## 1. Classify — is this worth asking about at all
 
@@ -139,6 +168,8 @@ recover: downshift - retries spent; trying a cheaper rendition
 |---|---|---|
 | 25 fixtures | classification, budgets, the ladder | `./build.sh resilience` |
 | 5 properties | **jitter spreads a 3000-client fleet that failed together**, every sequence terminates, fatals are never retried at any attempt, timeouts are bounded and ordered, `nextStep` always answers | same |
+| **The same 25 fixtures and 5 properties against the Swift port** | that `avplayer` classifies, backs off and degrades identically | same |
+| **The same 25 fixtures and 5 properties against the Java port** | that `exoplayer` does | same |
 
 The first property is the retry storm, expressed as a number: without jitter
 all 3000 clients land in one 25ms bucket; with it, no bucket holds more than

@@ -38,7 +38,8 @@
     "csai.postroll": "Signal content completion so a postroll actually fires",
     "csai.sourceTimeBase": "Use the IDENTITY conversion for indexed sidecars on a client-side-inserted title, and the stitched conversion on a server-side one",
     "abr.strategy": "Choose the rendition-selection policy, and choose it from what the device has taught us rather than from a hardcoded guess. A player with one policy has one answer to every television it will ever run on",
-    "abr.decodeCeiling": "Remember a rendition this set could not decode and stop offering it. Dropped frames are not a bandwidth fact: the segments arrived on time and the decoder lost the frames afterwards, so no throughput estimator contains the signal and a throughput-only ABR responds by doing nothing at all"
+    "abr.decodeCeiling": "Remember a rendition this set could not decode and stop offering it. Dropped frames are not a bandwidth fact: the segments arrived on time and the decoder lost the frames afterwards, so no throughput estimator contains the signal and a throughput-only ABR responds by doing nothing at all",
+    "resilience.policy": "Recover from a failed request instead of abandoning playback: classify whether a failure is worth asking about again, back off with jitter, and degrade to the cheapest survivable option when retries are spent. A 404 is permanent on VOD and means 'not published yet' at the live edge, and getting that backwards either abandons a healthy live stream or hammers a server forever"
   },
   "clients": {
     "mse": {
@@ -74,7 +75,8 @@
         "csai.postroll",
         "csai.sourceTimeBase",
         "abr.strategy",
-        "abr.decodeCeiling"
+        "abr.decodeCeiling",
+        "resilience.policy"
       ],
       "cannot": {
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
@@ -128,7 +130,8 @@
         "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
         "demo.adEvents": "Draws the ad badge but emits NOTHING at a server-stitched ad boundary - the Roku and the web harness both log break start and end and this one does not, so the claim was about a badge rather than events. The CLIENT-side path does emit a real event family (KissAdEvent: break start/end, ad start/end with pod counters, progress, failure, all-ads-completed), which is what showed up the gap on the server-stitched side.",
         "abr.strategy": "DEFERRED for want of a seam, not impossible. AVPlayer chooses the rendition and exposes no policy hook; preferredPeakBitRate is a ceiling rather than an algorithm, so the most this stack can do is constrain the ladder - which is contracts/abr's restriction half and not its strategy half. See docs/architecture/portable-learning.md: the restriction half is the one worth porting here.",
-        "abr.decodeCeiling": "DEFERRED, and the evidence is already collected. AVPlayerItemAccessLogEvent carries numberOfDroppedVideoFrames and StreamProbe.swift already sums it for the probe report, then discards it - the identical loop contracts/device-profile closed for the memory cliff. What is missing is a profile to remember it in and per-rendition attribution; both are scoped in docs/architecture/portable-learning.md."
+        "abr.decodeCeiling": "DEFERRED, and the evidence is already collected. AVPlayerItemAccessLogEvent carries numberOfDroppedVideoFrames and StreamProbe.swift already sums it for the probe report, then discards it - the identical loop contracts/device-profile closed for the memory cliff. What is missing is a profile to remember it in and per-rendition attribution; both are scoped in docs/architecture/portable-learning.md.",
+        "resilience.policy": "DEFERRED, and the policy is already ported and gated here - RetryPolicy.swift passes the same 25 cases and 5 properties as the JavaScript. Nothing calls it: AVPlayer retries inside its own loaders on a schedule this client has never characterised, so replacing that schedule means measuring it first. docs/architecture/portable-learning.md."
       }
     },
     "exoplayer": {
@@ -173,7 +176,8 @@
         "csai.postroll": "UNVERIFIED. media3 signals content completion to IMA itself, so this may already work, and nobody has watched a postroll fire on this stack - the preroll and the 15s midroll were measured on an SM-A156E on 2026-12-08 and the postroll was not. Unmeasured is not implemented.",
         "audio.select": "WIRED BUT NEVER EXERCISED. selectAudio() is there and the picker opens, and every asset in the demo catalogue this stack can reach carries ONE audio track, so the button correctly hides and the selection path has never run on hardware. It is claimed again when a multi-audio title plays here.",
         "abr.strategy": "DEFERRED, and this is the one stack with a real seam. Media3 owns rendition selection through its own AdaptiveTrackSelection and bandwidth meter, and the equivalent hook is a TrackSelection.Factory; this client sets TrackSelectionParameters only, which pins and caps tracks rather than choosing between them. docs/architecture/portable-learning.md argues for constraining Media3's own choice instead of hand-porting a policy whose safety is a property over 15,120 states.",
-        "abr.decodeCeiling": "DEFERRED. No profile on this stack, so there is nowhere to remember it, and no collection either - though Media3 reports dropped frames through AnalyticsListener, so the evidence is as available here as on the web. Scoped in docs/architecture/portable-learning.md."
+        "abr.decodeCeiling": "DEFERRED. No profile on this stack, so there is nowhere to remember it, and no collection either - though Media3 reports dropped frames through AnalyticsListener, so the evidence is as available here as on the web. Scoped in docs/architecture/portable-learning.md.",
+        "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here."
       }
     },
     "roku": {
@@ -218,7 +222,8 @@
         "csai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
         "demo.rendition": "No field names the video rendition. MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once for the stitched title and carries {measuredBitrate: 39634944, streamBitrate: 128000}. measuredBitrate agrees with ECP's own bandwidth report, so it is throughput in bits per second and is shown as such. streamBitrate is 128000 against a 1080p ladder on a 39 Mbit/s link, which makes it the audio rendition's rate or a bits-per-second value - and in NEITHER case the video rendition in kbps, which is what the meta line claimed when it printed '128000 kbps'. Resolution is not in streamInfo at all. Who chose is reported, because that part is knowable.",
         "abr.strategy": "IMPOSSIBLE, not deferred. The Video node owns the whole ladder and exposes no seam at all - not a factory, not a callback - so implementing this means reimplementing playback, which is the one thing a Roku channel cannot do. The only stack where this word is the right one.",
-        "abr.decodeCeiling": "DEFERRED in part and IMPOSSIBLE in part, and the measurement says which. There is no profile here yet, which is deferred. But MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once per title and carries measuredBitrate and streamBitrate only, nothing per-rendition - so a decode ceiling has no evidence to be built from on this stack unless some other field supplies it. Stalls and throughput are learnable here; a decode ceiling is not. docs/architecture/portable-learning.md, phase 2C."
+        "abr.decodeCeiling": "DEFERRED in part and IMPOSSIBLE in part, and the measurement says which. There is no profile here yet, which is deferred. But MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once per title and carries measuredBitrate and streamBitrate only, nothing per-rendition - so a decode ceiling has no evidence to be built from on this stack unless some other field supplies it. Stalls and throughput are learnable here; a decode ceiling is not. docs/architecture/portable-learning.md, phase 2C.",
+        "resilience.policy": "DEFERRED, and unported. There is no BrightScript conformance runner in this repository, so a hand port would be unchecked - the one thing contracts exist to prevent. The Video node also owns fetching entirely, so even a ported policy would have nothing to apply itself to."
       }
     }
   }

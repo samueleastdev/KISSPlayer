@@ -1,10 +1,18 @@
 # Porting what the player learns to all four stacks — a proposal
 
-> **Nothing in this document is built.** It is a scope: what it would take for
-> every stack to learn what a television has taught it, which parts are
-> genuinely shareable, which are impossible and on which device, and what must
-> be verified before any of it is worth starting. Written 2026-12-28, after
-> [`docs/abr.md`](../abr.md) landed on `mse` only.
+> **Phase 1 is built. Everything after it is still a scope.** Written
+> 2026-12-28 after [`docs/abr.md`](../abr.md) landed on `mse` only; the Swift
+> and Java ports of the device profile landed the same day and are checked by
+> the same fixtures the JavaScript passes. Phases 0 and 2–4 are unchanged
+> proposals, and the five SDK claims in §3 are still unverified.
+>
+> | | Status |
+> |---|---|
+> | §4 Phase 0 — verify five SDK claims | **not started**, and it gates 2A, 3 |
+> | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
+> | §4 Phase 2 — observation sources | not started |
+> | §4 Phase 3 — applying the ceiling | not started |
+> | §4 Phase 4 — strategies | not recommended, unchanged |
 
 ## 1. One player, one rule set, four ports
 
@@ -105,40 +113,77 @@ need a device or an SDK rather than an opinion:
 Each answer goes in [`platforms/docs/`](../../platforms/docs/README.md) for the
 device it came from, dated, exactly as the `streamInfo` finding already did.
 
-### Phase 1 — the profile ports (the shareable core)
+### Phase 1 — the profile ports (the shareable core) — **DONE, 2026-12-28**
 
-The deliverable is **three hand ports of one pure fold, each checked by the
-fixtures the JavaScript reference already passes**.
-
-| | Port | Case runner | Checked by |
+| | Port | Case runner | Result |
 |---|---|---|---|
-| Java | `src/exoplayer/com/kissplayer/player/DeviceProfile.java` | `contracts/device-profile/DeviceProfileCases.java` | the existing `javac` pattern |
-| Swift | `src/apple/KissPlayerKit/DeviceProfile.swift` | `contracts/device-profile/DeviceProfileCases.swift` | **the first Swift case runner in the repo** — `swiftc` is on this machine; skip-rather-than-fail where it is not, as the JDK gate already does |
-| BrightScript | `src/roku/KissDeviceProfile.brs` | `contracts/device-profile/profile-cases.brs` | **no runner exists and there is no obvious host** — see the open question below |
+| Swift | [`src/apple/KissPlayerKit/DeviceProfile.swift`](../../src/apple/KissPlayerKit/DeviceProfile.swift) | `DeviceProfileCases.swift` — **the first Swift case runner in this repo** | **24 cases, 8 invariants, green** |
+| Java | [`src/exoplayer/com/kissplayer/player/DeviceProfile.java`](../../src/exoplayer/com/kissplayer/player/DeviceProfile.java) | `DeviceProfileCases.java` | **24 cases, 8 invariants, green** |
+| BrightScript | — | — | **deliberately held**, see §7 |
 
-All three run **the same 24 cases and 8 invariants** in
-`contracts/device-profile/cases.json`. No new fixtures, no new rules, and the
-JSON is parsed with a regex the way `TimeBaseCases.java` does — *"a conformance
-gate is a poor place to introduce the first dependency"*.
+All three implementations read **the same
+[`cases.json`](../../contracts/device-profile/cases.json)**. No new fixtures,
+no new rules, and `./build.sh profile` now runs the JavaScript, then the Swift,
+then the Java, skipping rather than passing where a toolchain is absent — *a
+gate that cannot run must say it did not run*.
 
-Then one storage adapter per stack, each as small and as forgiving as
-[`device-store.js`](../../platforms/harness/device-store.js): **a profile that
-cannot be read is the same as a device nobody has tested**, which is a
-supported state rather than an error.
+**They compile in the real clients, not only in the gate.** Verified
+2026-12-28:
 
-**This phase alone is the one worth doing.** It ports the asymmetry — a failure
-only lowers, a success never raises — to every stack, before four stacks invent
-four answers to it.
+- `KissProbeTV` and `KissProbeiOS` both build with `DeviceProfile.swift`
+  compiled in, producing `DeviceProfile.o` for every architecture of both
+  targets. **No project edit was needed**: `KissProbe.xcodeproj` is generated
+  by XcodeGen from [`project.yml`](../../platforms/apple/project.yml), whose
+  source entry is the *directory* `../../src/apple/KissPlayerKit`, so a new
+  file there is picked up on the next generate. (The generated project is
+  gitignored for exactly that reason, and a hand edit to it would have been
+  thrown away by the next build — which is how this was established.)
+- `:app:compileDebugJavaWithJavac` produces `DeviceProfile.class`, because
+  `build.gradle.kts` already puts `../../../src/exoplayer` on the source path.
+
+**So both clients pick up a new shared file automatically**, which is the
+property that makes porting a module to them cheap. It is worth knowing before
+phase 2 assumes otherwise.
+
+#### What each language made explicit
+
+- **Swift gets purity from value semantics.** `DeviceProfile` is a struct, so
+  `learn` cannot mutate what it was handed. The reference needs `.slice(0)`
+  for its one array field; this gets it free. Asserted anyway — reaching for a
+  class is the one mistake that would undo it, and it would undo it silently.
+- **Java has to decide to be pure**, because a profile there is a reference
+  and the throughput ring is a shared list unless copied. `learn()` copies
+  first and mutates only the copy, and *"learn mutated its input"* is the one
+  invariant the Java runner can fail that the Swift one cannot.
+- **The Swift runner parses JSON with `JSONSerialization` and the Java runner
+  has eighty hand-written lines**, because Java's standard library has no JSON
+  reader and this repo has no dependencies. `TimeBaseCases.java` uses a regex
+  on a fixture that is a flat list of two-number records; this fixture is
+  nested, and a regex over it is a gate that passes for the wrong reason the
+  first time somebody reorders a field.
+
+#### What moved out of this phase
+
+**The storage adapters moved to Phase 2.** The scope put them here, and that
+was wrong: an adapter with nothing producing observations is abandoned
+scaffolding, which this repository fails a build for. The ports themselves are
+not — they are compiled and exercised by the gate on every run, which is a
+real consumer. The adapters land with their producer.
+
+**This phase was the one worth doing.** It ports the asymmetry — a failure only
+lowers, a success never raises — to the two stacks that can hold it, before
+four stacks invent four answers to it.
 
 ### Phase 2 — the observation sources
 
-- **2A, Apple.** `StreamProbe.swift` already sums dropped frames, stalls and
-  observed bitrate **and discards them**. This is the identical loop
+- **2A, Apple.** The port is in the target and ready to be fed.
+  `StreamProbe.swift` already sums dropped frames, stalls and observed bitrate
+  **and discards them**. Carries the `UserDefaults` adapter with it. This is the identical loop
   [`contracts/device-profile`](../../contracts/device-profile/SKILL.md) closed
   for the memory cliff — *"printed for a human to read and thrown away every
   time"*. Gated on Phase 0 Q1.
 - **2B, Media3.** New collection: an `AnalyticsListener` folded into
-  `KissPlayer.java`.
+  `KissPlayer.java`. Carries the `SharedPreferences` adapter with it.
 - **2C, Roku.** Stalls and throughput only, on the measured evidence. **Say so
   in the parity record rather than leaving the capability looking deferred.**
 
@@ -199,13 +244,17 @@ phase is ever done, do that one.**
 
 ## 7. Open questions this proposal does not answer
 
-- **How does a BrightScript port get checked?** There is no `brs` runner here
+- **How does a BrightScript port get checked?** Still open, and **this is why
+  the Roku port was held rather than written.** There is no `brs` runner here
   and no obvious one to add. Options: a Node reimplementation of the fixture
-  runner driving `roku-deploy`, which is a dependency and a device; or accept
-  that the Roku profile is **unchecked and say so in the gate output**, as the
-  JDK path already says *"the Java port is unchecked on this machine"*. The
-  second is honest and cheap; it is also exactly the drift the contracts exist
-  to prevent, so it should be a deliberate decision rather than a default.
+  runner driving `roku-deploy`, which is a dependency and a device; a tiny
+  channel that runs `cases.json` on a real Roku and reports through the
+  existing beacon, which is a device-gated check in the spirit of the JDK one;
+  or accept that the Roku profile is **unchecked and say so in the gate
+  output**. Writing the port first and deciding afterwards would have made the
+  default the worst of the three, so `./build.sh profile` carries a comment
+  saying the port is absent on purpose. Roku can also learn the least —
+  §3 — so it is the cheapest one to leave until the question is answered.
 - **Is a per-device profile the right key when the network moves?**
   `sustainedBps` is already flagged in `contracts/device-profile` as the one
   field that is not a device fact. Three more stacks storing it makes that

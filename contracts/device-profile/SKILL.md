@@ -265,6 +265,8 @@ real run shows whether anything does.
 |---|---|---|
 | 24 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection, **the decode ceiling, the frame floor, the stall count and the throughput ring** | `./build.sh profile` |
 | 8 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not**, **a decode ceiling only ever falls and clean playback never raises it**, **every one of the six kinds leaves its input untouched** | same |
+| **The same 24 fixtures against the Swift port** | that `avplayer` folds evidence identically | same |
+| **The same 24 fixtures against the Java port** | that `exoplayer` folds evidence identically | same |
 | That the ABR agrees on the drop threshold | the 10% figure in both files, compared directly | `./build.sh abr` |
 | That a client stores or uses one | the `mse` client does: `abr.strategy` and `abr.decodeCeiling` in [client-parity](../client-parity/SKILL.md) | `./build.sh parity` |
 
@@ -305,18 +307,33 @@ caps depending on the order somebody tested it in.
   And [abr](../abr/SKILL.md) refuses a 60 Mbps rung even on a 500 Mbps line,
   because 60 Mbps for 30 seconds does not fit in 147 MB. Three contracts,
   one measurement, no guesses.
-- **`avplayer`, `exoplayer` and `roku` have no profile** - but the question
-  of which facts are worth learning there has now been asked, and the answer
-  is mostly *the same ones*. This module is a pure fold with no clock, no
-  storage and no protocol knowledge, which is exactly what makes it portable;
-  the fixtures in `cases.json` are what a port would be held to, the same way
-  `TimeBaseCases.java` already holds the Java time base to this repository's
-  definition of correct.
-  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
-  scopes it. Two findings worth knowing before reading it: **Apple already
-  collects dropped frames, stalls and observed bitrate and throws all three
-  away** (`StreamProbe.swift`), and **Roku measurably cannot learn a decode
-  ceiling at all** - `streamInfo` carries nothing per-rendition.
+- ~~**`avplayer`, `exoplayer` and `roku` have no profile.**~~ Two of the three
+  now have the fold, as of 2026-12-28:
+  [`DeviceProfile.swift`](../../src/apple/KissPlayerKit/DeviceProfile.swift)
+  and [`DeviceProfile.java`](../../src/exoplayer/com/kissplayer/player/DeviceProfile.java),
+  both **held to the 24 fixtures in this directory** and both compiled into
+  their real clients rather than only into a gate. What makes that possible is
+  that this module is a pure fold with no clock, no storage and no protocol
+  knowledge - the same property that let `TimeBaseCases.java` hold the Java
+  time base to one definition of correct.
+
+  **NOTHING FEEDS THEM YET, and nothing stores them.** The ports fold evidence
+  correctly and no client produces any: no observation source, no storage
+  adapter, nothing applying the result. That is phase 2 of
+  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md),
+  and until it lands these are a checked definition rather than a working
+  loop. Said plainly because a reader seeing `DeviceProfile.swift` in
+  `KissPlayerKit/` would reasonably assume otherwise.
+- **The Roku port is deliberately absent.** There is no BrightScript
+  conformance runner in this repository and no obvious one to add, so a hand
+  port would be the one thing contracts exist to prevent: unchecked. Roku also
+  measurably learns the least - `streamInfo` carries nothing per-rendition, so
+  a decode ceiling has no evidence to be built from there at all - which makes
+  it the cheapest port to leave until the runner question is answered.
+- **Apple already collects the evidence and throws it away.** `StreamProbe.swift`
+  sums dropped frames, stalls and observed bitrate for the probe report and
+  discards all three - the identical loop this file closed for the memory
+  cliff, one stack over.
 - ~~**Only three observations exist.**~~ Six now: `decode`, `stall` and
   `throughput` were added 2026-12-28, which is what let
   [contracts/abr](../abr/SKILL.md) choose a policy per device instead of

@@ -1484,6 +1484,57 @@ if (failed) {
 }
 console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 8 invariants.${N}`);
 NODE
+
+    # THE PORTS, because a port nobody checks is how sourceToStitched went
+    # missing from the Swift client. The SAME cases.json, so the three
+    # implementations are held to one definition of correct rather than three.
+    #
+    # Skipped rather than failed where the toolchain is absent: not every
+    # machine that runs the web gates has Xcode or Android tooling, and a gate
+    # that cannot run must say it did not run rather than pass quietly.
+    echo
+    echo -e "${DIM}contracts/device-profile: the same cases, Swift port.${NC}"
+    if command -v swiftc >/dev/null 2>&1; then
+        local sout="$BUILD/profile-swift"
+        mkdir -p "$sout"
+        if swiftc -O -o "$sout/DeviceProfileCases" \
+                "$BASE_DIR/src/apple/KissPlayerKit/DeviceProfile.swift" \
+                "$BASE_DIR/contracts/device-profile/DeviceProfileCases.swift" 2>/dev/null; then
+            "$sout/DeviceProfileCases" "$BASE_DIR/contracts/device-profile/cases.json" || return 1
+        else
+            echo -e "${RED}  the Swift port does not compile.${NC}"
+            return 1
+        fi
+    else
+        echo -e "${YELLOW}  no swiftc; the Swift port is unchecked on this machine.${NC}"
+    fi
+
+    echo
+    echo -e "${DIM}contracts/device-profile: the same cases, Java port.${NC}"
+    local jdk="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    [ -d "$jdk" ] || jdk="${JAVA_HOME:-}"
+    if [ -n "$jdk" ] && [ -x "$jdk/bin/javac" ]; then
+        local jout="$BUILD/profile-java"
+        mkdir -p "$jout"
+        if "$jdk/bin/javac" -d "$jout" \
+                "$BASE_DIR/src/exoplayer/com/kissplayer/player/DeviceProfile.java" \
+                "$BASE_DIR/contracts/device-profile/DeviceProfileCases.java" 2>/dev/null; then
+            "$jdk/bin/java" -cp "$jout" DeviceProfileCases \
+                "$BASE_DIR/contracts/device-profile/cases.json" || return 1
+        else
+            echo -e "${RED}  the Java port does not compile.${NC}"
+            return 1
+        fi
+    else
+        echo -e "${YELLOW}  no JDK; the Java port is unchecked on this machine.${NC}"
+    fi
+
+    # The Roku port is NOT here, and that is a decision rather than an
+    # oversight: there is no BrightScript runner in this repository and no
+    # obvious one to add, so a hand port would be unchecked - which is exactly
+    # the drift contracts exist to prevent. See
+    # docs/architecture/portable-learning.md, section 7.
+
 }
 
 check_mediatailor() {

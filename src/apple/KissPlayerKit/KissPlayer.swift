@@ -48,6 +48,20 @@ public final class KissPlayer: ObservableObject {
     /// Chapters, when the host has them. Positions are STITCHED time, the
     /// same base the playhead reads, because a chapter mark is a place on
     /// the bar the viewer is looking at.
+    /// WHAT THIS DEVICE HAS ALREADY TAUGHT US, SUPPLIED BY THE HOST.
+    ///
+    /// The player never touches storage - `localStorage` on the web,
+    /// `UserDefaults` here, a registry section on Roku - so the host loads a
+    /// profile and hands it over, which is the one thing
+    /// `contracts/player-api` permits an application to be asked for. The web
+    /// client takes the same thing as `opts.profile`.
+    ///
+    /// Set it before `load(...)`. Nil is the supported state and means a set
+    /// nobody has measured: no ceiling is applied, which is correct rather
+    /// than cautious - inventing a limit from no evidence would retire
+    /// renditions this television plays perfectly.
+    public var deviceProfile: DeviceProfile?
+
     @Published public var chapters: [Chapter] = []
 
     public struct Chapter: Identifiable, Equatable {
@@ -369,10 +383,59 @@ public final class KissPlayer: ObservableObject {
         thumbnails?.jpeg(atStitched: stitched, breaks: adBreaks)
     }
 
+    /// ACT ON WHAT THE SET HAS ALREADY FAILED TO DECODE.
+    ///
+    /// *A learned number is worth nothing until something acts on it* —
+    /// `contracts/device-profile` has said so since the buffer cap taught it,
+    /// and until this existed the Apple client learned a decode ceiling,
+    /// stored it, and then asked the television the same question again.
+    ///
+    /// ## A CEILING IS NOT A FILTER, and this is where that stops being
+    /// ## academic
+    ///
+    /// `contracts/abr` excludes a rendition **at or above** the one that
+    /// dropped frames, which is exact and needs the ladder to apply.
+    /// AVFoundation owns the ladder and offers two ceilings instead, both
+    /// INCLUSIVE and both a *request*: the header's own words are that if
+    /// bandwidth cannot be lowered to meet `preferredPeakBitRate` *"it will be
+    /// reduced as much as possible while continuing to play the item"*. So
+    /// this stack cannot do what the `mse` restrictions do — it cannot admit a
+    /// 3Mbps 720p rendition while refusing a 3Mbps 1080p one — and the
+    /// conversion from the exact rule to the inclusive number happens once, in
+    /// `DeviceProfile.facts()`, so three clients cannot each get it slightly
+    /// differently.
+    ///
+    /// ## Both ceilings, because a decoder fails at a frame size
+    ///
+    /// The bitrate ceiling is the one every framework has. The resolution
+    /// ceiling is the one that matches what actually failed: a 2016 set does
+    /// not fail at 3Mbps, it fails at 1080p50, and a bitrate limit only
+    /// catches that because the two correlate on most ladders. Where a height
+    /// was observed, both are applied.
+    ///
+    /// `preferredMaximumResolution` caps a BOX rather than a height, so the
+    /// width is set wide and the height does the work. Real ladders are 16:9
+    /// and inventing an aspect ratio to cap the width properly would be
+    /// inventing a measurement.
+    private func applyDecodeCeiling(to item: AVPlayerItem) {
+        guard let profile = deviceProfile else { return }
+        let facts = DeviceProfile.facts(profile, nil, bitrateBps: 0)
+
+        if facts.decodePeakBitRate > 0 {
+            item.preferredPeakBitRate = facts.decodePeakBitRate
+        }
+
+        if #available(tvOS 11.0, iOS 11.0, macOS 10.13, *), facts.decodeMaxHeight > 0 {
+            item.preferredMaximumResolution = CGSize(width: 100_000,
+                                                     height: facts.decodeMaxHeight)
+        }
+    }
+
     private func attach(_ asset: AVURLAsset) {
         activateAudioSession()
         loadSubtitles(from: asset.url)
         let item = AVPlayerItem(asset: asset)
+        applyDecodeCeiling(to: item)
         let p = AVPlayer(playerItem: item)
 
         // Take media selection off AVFoundation.

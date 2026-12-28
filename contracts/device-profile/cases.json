@@ -555,5 +555,83 @@
         "startupBps": 9000000
       }
     }
+  ],
+
+  "note3": "The same evidence as a ceiling a FRAMEWORK can take. contracts/abr excludes a rendition at or above the one that dropped, which needs the ladder; AVPlayer's preferredPeakBitRate and Media3's setMaxVideoBitrate are INCLUSIVE and have no ladder. The two forms are not interchangeable, so the conversion happens once in facts() and all three implementations are held to these.",
+  "ceilingCases": [
+    {
+      "name": "the highest rendition known to decode is the ceiling",
+      "why": "Measured, exact, and no arithmetic. A set that played 1Mbps cleanly and dropped frames at 3Mbps has a ceiling of exactly 1Mbps, and a framework told that admits the rendition that worked and nothing above it.",
+      "profile": null,
+      "observations": [
+        { "kind": "decode", "droppedFrames": 0, "totalFrames": 5000, "bitrateBps": 1000000, "height": 720 },
+        { "kind": "decode", "droppedFrames": 300, "totalFrames": 1000, "bitrateBps": 3000000, "height": 1080 }
+      ],
+      "facts": {
+        "decodePeakBitRate": 1000000,
+        "decodeMaxHeight": 720
+      }
+    },
+    {
+      "name": "with no clean rendition the ceiling sits one unit below the drop",
+      "why": "A ceiling equal to the dropping rendition ADMITS it, because a framework ceiling is inclusive. One bit per second below is not a safety factor in disguise - no ladder has two renditions that close - and inventing a percentage here would be a guess wearing a measurement's clothes.",
+      "profile": null,
+      "observations": [
+        { "kind": "decode", "droppedFrames": 300, "totalFrames": 1000, "bitrateBps": 3000000, "height": 1080 }
+      ],
+      "facts": {
+        "decodePeakBitRate": 2999999,
+        "decodeMaxHeight": 1079
+      }
+    },
+    {
+      "name": "no evidence means no ceiling, not a cautious one",
+      "why": "Unknown is not unlimited for a BUFFER cap, where contracts/buffer has its own preference to fall back on. For a decode ceiling there is nothing to fall back to, and inventing a limit from no evidence would retire renditions this set plays perfectly.",
+      "profile": null,
+      "observations": [],
+      "facts": {
+        "decodePeakBitRate": 0,
+        "decodeMaxHeight": 0
+      }
+    },
+    {
+      "name": "clean playback alone is not a ceiling either",
+      "why": "A success is soft evidence. 'It decoded 3Mbps this time' says nothing about what it cannot decode, so there is no ceiling to apply - only a drop produces one.",
+      "profile": null,
+      "observations": [
+        { "kind": "decode", "droppedFrames": 0, "totalFrames": 5000, "bitrateBps": 3000000, "height": 1080 }
+      ],
+      "facts": {
+        "decodePeakBitRate": 0,
+        "decodeMaxHeight": 0,
+        "decodeConfidence": "clean-so-far"
+      }
+    },
+    {
+      "name": "a clean rendition above the drop does not become the ceiling",
+      "why": "It cannot happen through the fold, which clears a clean belief that reaches a known drop - but a profile restored from storage could carry one, and a ceiling ABOVE the rendition that failed would admit the failure. Guarded here rather than assumed.",
+      "profile": {
+        "schema": "kiss-profile/3",
+        "key": "webOS/4.0/LG",
+        "dropBitrateBps": 1000000,
+        "cleanBitrateBps": 6000000
+      },
+      "observations": [],
+      "facts": {
+        "decodePeakBitRate": 999999
+      }
+    },
+    {
+      "name": "a bitrate drop with no height leaves the resolution ceiling alone",
+      "why": "A manifest that omits height is ordinary. Capping resolution from a bitrate measurement would be inventing a frame size nobody observed, and contracts/abr already handles a ceiling learned in bitrate alone.",
+      "profile": null,
+      "observations": [
+        { "kind": "decode", "droppedFrames": 300, "totalFrames": 1000, "bitrateBps": 3000000 }
+      ],
+      "facts": {
+        "decodePeakBitRate": 2999999,
+        "decodeMaxHeight": 0
+      }
+    }
   ]
 }

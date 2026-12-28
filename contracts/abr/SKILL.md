@@ -370,6 +370,55 @@ Two of them are worth naming:
   a ceiling the ABR never acts on — or an ABR reacting to something the device
   never remembers — is a split brain that nothing in a log would reveal.
 
+## A ceiling is not a filter, and the stacks diverge here
+
+The `decode` restriction above excludes a rendition **at or above** the one
+that dropped frames. That is exact, and it needs the ladder to apply — which
+only the `mse` stack has, because only it does its own loading.
+
+Every other framework owns the ladder and offers a **ceiling** instead:
+
+| | Mechanism | Shape |
+|---|---|---|
+| `mse` | the `decode` restriction | **a filter**: excludes a rendition and leaves the rest |
+| `avplayer` | `preferredPeakBitRate` + `preferredMaximumResolution` | **two inclusive ceilings**, and a *request* |
+| `exoplayer` | `setMaxVideoBitrate` + `setMaxVideoSize` | inclusive ceilings *(unverified in a real build)* |
+| `roku` | none found | — |
+
+**So the stacks are not equivalent and the contract says so rather than
+leaving it to be discovered by someone comparing two televisions.** A ceiling
+cannot admit a 3Mbps 720p rendition while refusing a 3Mbps 1080p one; a filter
+can. Where a drop was observed at a known height, the Apple client applies
+*both* ceilings, which gets closer to the exact rule than a bitrate limit
+alone — a 2016 set does not fail at 3Mbps, it fails at 1080p50, and the two
+only correlate on a well-behaved ladder.
+
+**AVFoundation's is explicitly a request**, in the SDK header's own words:
+*"if network bandwidth consumption cannot be lowered to meet the
+preferredPeakBitRate, it will be reduced as much as possible while continuing
+to play the item"*. So a ceiling applied there is honoured where it can be and
+not guaranteed, and a client must not report it as enforced.
+
+### The conversion happens once
+
+An exclusive *"drops at or above here"* becomes an inclusive *"allow up to
+here"* in
+[`DeviceProfile.facts()`](../device-profile/SKILL.md) — `decodePeakBitRate`
+and `decodeMaxHeight` — identically in all three implementations and checked
+by **6 shared fixtures**, because three clients each doing the arithmetic is
+three chances to be subtly wrong. The rule:
+
+- **the highest rendition known to decode**, when one is known. Measured,
+  exact, no arithmetic.
+- otherwise **one unit below the drop**, because an inclusive ceiling equal to
+  the dropping rendition admits it. A single bit per second is not a safety
+  factor in disguise — no ladder has two renditions that close — and a
+  percentage here would be a guess wearing a measurement's clothes.
+- **zero means do not set one.** Unknown is not unlimited for a buffer cap,
+  where contracts/buffer has a preference to fall back on; for a decode
+  ceiling there is nothing to fall back to, and inventing a limit from no
+  evidence retires renditions a set plays perfectly.
+
 ## What is NOT done
 
 - **Mid-period switching**, as above.

@@ -126,7 +126,8 @@
         "csai.postroll",
         "csai.sourceTimeBase",
         "profile.store",
-        "profile.observe"
+        "profile.observe",
+        "abr.decodeCeiling"
       ],
       "cannot": {
         "probe.conformance": "No MediaSource on this stack, so there is no MSE behaviour to conform to. AVPlayer owns its own buffering.",
@@ -136,7 +137,6 @@
         "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
         "demo.adEvents": "Draws the ad badge but emits NOTHING at a server-stitched ad boundary - the Roku and the web harness both log break start and end and this one does not, so the claim was about a badge rather than events. The CLIENT-side path does emit a real event family (KissAdEvent: break start/end, ad start/end with pod counters, progress, failure, all-ads-completed), which is what showed up the gap on the server-stitched side.",
         "abr.strategy": "DEFERRED for want of a seam, not impossible. AVPlayer chooses the rendition and exposes no policy hook; preferredPeakBitRate is a ceiling rather than an algorithm, so the most this stack can do is constrain the ladder - which is contracts/abr's restriction half and not its strategy half. See docs/architecture/portable-learning.md: the restriction half is the one worth porting here.",
-        "abr.decodeCeiling": "HALF DONE as of 2026-12-28: this client now LEARNS and STORES a decode ceiling - DeviceProfileObserver.swift reads the access log per event, so a drop is attributed to the rendition that dropped it, and DeviceProfileStore.swift persists it. What is missing is the other half: nothing hands the ceiling to preferredPeakBitRate, so a set that dropped frames is remembered and then asked the same question again. A learned number is worth nothing until something acts on it. docs/architecture/portable-learning.md phase 3.",
         "resilience.policy": "DEFERRED, and the policy is already ported and gated here - RetryPolicy.swift passes the same 25 cases and 5 properties as the JavaScript. Nothing calls it: AVPlayer retries inside its own loaders on a schedule this client has never characterised, so replacing that schedule means measuring it first. docs/architecture/portable-learning.md."
       }
     },
@@ -182,7 +182,7 @@
         "csai.postroll": "UNVERIFIED. media3 signals content completion to IMA itself, so this may already work, and nobody has watched a postroll fire on this stack - the preroll and the 15s midroll were measured on an SM-A156E on 2026-12-08 and the postroll was not. Unmeasured is not implemented.",
         "audio.select": "WIRED BUT NEVER EXERCISED. selectAudio() is there and the picker opens, and every asset in the demo catalogue this stack can reach carries ONE audio track, so the button correctly hides and the selection path has never run on hardware. It is claimed again when a multi-audio title plays here.",
         "abr.strategy": "DEFERRED, and this is the one stack with a real seam. Media3 owns rendition selection through its own AdaptiveTrackSelection and bandwidth meter, and the equivalent hook is a TrackSelection.Factory; this client sets TrackSelectionParameters only, which pins and caps tracks rather than choosing between them. docs/architecture/portable-learning.md argues for constraining Media3's own choice instead of hand-porting a policy whose safety is a property over 15,120 states.",
-        "abr.decodeCeiling": "DEFERRED. No profile on this stack, so there is nowhere to remember it, and no collection either - though Media3 reports dropped frames through AnalyticsListener, so the evidence is as available here as on the web. Scoped in docs/architecture/portable-learning.md.",
+        "abr.decodeCeiling": "DEFERRED, and now only one step away. The fold is ported and gated (DeviceProfile.java) and facts() computes the ceiling identically to the other two; setMaxVideoBitrate and setMaxVideoSize both exist on TrackSelectionParameters.Builder, verified against media3-common 1.11.0 on 2026-12-28. What is missing is the middle: nothing collects observations and nothing stores a profile, so there is nothing to apply. docs/architecture/portable-learning.md phase 2B.",
         "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here.",
         "profile.store": "DEFERRED. SharedPreferences is the obvious adapter and nothing writes one yet; the fold itself is ported and gated (DeviceProfile.java). docs/architecture/portable-learning.md phase 2B.",
         "profile.observe": "DEFERRED. Media3 reports dropped frames through AnalyticsListener, so the evidence is as available here as on the web, and nothing collects it."

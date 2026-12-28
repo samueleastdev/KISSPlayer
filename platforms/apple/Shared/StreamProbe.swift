@@ -174,6 +174,16 @@ final class StreamProbeRunner {
         teardown()
     }
 
+    /// THE PROBE LEARNS AND DELIBERATELY DOES NOT APPLY.
+    ///
+    /// The demo player sets a learned ceiling on its item; this one does not,
+    /// and the asymmetry is the point. A probe that limits itself to what the
+    /// set managed last time measures the limit rather than the device, and
+    /// would never discover anything about the rendition it has already
+    /// retired. It is also consistent with the fold: a success may never raise
+    /// a cap, so re-testing a failed rendition could only ever confirm the
+    /// ceiling or produce evidence the fold would refuse anyway.
+    ///
     /// Fold this session into the stored device profile.
     ///
     /// The frame rate is the asset's declared one and it is the gate on the

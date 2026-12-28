@@ -341,6 +341,11 @@ public final class DeviceProfile {
         public double decodeDropHeight;
         public double decodeCleanBitrateBps;
         public String decodeConfidence = "none";
+        /** The same evidence as an INCLUSIVE ceiling a framework can take -
+         *  setMaxVideoBitrate here. 0 means do not set one. */
+        public double decodePeakBitRate;
+        /** And as a resolution ceiling, for setMaxVideoSize. */
+        public double decodeMaxHeight;
         public int stalls;
         public double startupBps;
         public int sessions;
@@ -403,6 +408,8 @@ public final class DeviceProfile {
         f.decodeConfidence = (f.decodeDropBitrateBps > 0 || f.decodeDropHeight > 0)
                 ? "measured"
                 : (f.decodeCleanBitrateBps > 0 ? "clean-so-far" : "none");
+        f.decodePeakBitRate = ceiling(f.decodeDropBitrateBps, f.decodeCleanBitrateBps);
+        f.decodeMaxHeight = ceiling(f.decodeDropHeight, p == null ? 0 : p.cleanHeight);
         f.stalls = p == null ? 0 : p.stalls;
 
         /* THE LOWEST OF THE LAST FEW SESSIONS, not the mean and not the
@@ -420,6 +427,26 @@ public final class DeviceProfile {
         }
         f.startupBps = startup;
         return f;
+    }
+
+    /**
+     * AN EXCLUSIVE "drops at or above here" BECOMES AN INCLUSIVE "allow up to
+     * here".
+     *
+     * contracts/abr's decode restriction excludes a rendition at or above the
+     * one that dropped, which is the exact rule and needs the ladder to apply
+     * it. A framework ceiling has no ladder and admits everything at or below
+     * a number, so the forms are not interchangeable and the conversion
+     * happens once - here - rather than in each client.
+     *
+     * The highest rendition known to decode wins when there is one: measured,
+     * exact, no arithmetic. Otherwise one unit below the drop, because a
+     * ceiling equal to the dropping rendition admits it.
+     */
+    private static double ceiling(double drop, double clean) {
+        if (!(drop > 0)) return 0;
+        if (clean > 0 && clean < drop) return clean;
+        return drop - 1;
     }
 
     /**

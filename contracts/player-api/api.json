@@ -5,42 +5,76 @@
     "oneCall": "Loading a title is ONE call. No second call an application has to make afterwards, in the right order, for the title to play correctly",
     "adsAsData": "How the ads were inserted is ONE argument, as data. Not a separate entry point per mode, and not several parameters the caller has to make agree",
     "noDependentFlag": "No parameter whose only correct value is a function of another argument. `autoplay` was one: false for client-side insertion, true otherwise, silent when wrong",
-    "staticCapability": "Whether this build can play client-side ads is a fact readable before anything loads, not something discovered by the ads never arriving"
+    "staticCapability": "Whether this build can play client-side ads is a fact readable before anything loads, not something discovered by the ads never arriving",
+    "hostHoldsStorage": "The player never touches storage. Where a device keeps files is the one thing a player cannot derive, so the host loads what the device has taught us, hands it over, and stores whatever comes back. A player that reads localStorage, UserDefaults or a registry section itself has made a platform decision an application already owns - and has also made the learning untestable, because a pure fold is the only kind a fixture can check."
   },
   "clients": {
     "avplayer": {
       "language": "Swift",
       "surface": "src/apple/KissPlayerKit/KissPlayer.swift",
-      "conforms": ["oneCall", "adsAsData", "noDependentFlag", "staticCapability"],
+      "conforms": [
+        "oneCall",
+        "adsAsData",
+        "noDependentFlag",
+        "staticCapability",
+        "hostHoldsStorage"
+      ],
       "requires": {
-        "adsAsData": ["public enum Ads", "ads: Ads = .none", "case clientSide(tag: String)", "case serverStitched(breaks:"],
-        "staticCapability": ["public static var adsSupported"]
+        "adsAsData": [
+          "public enum Ads",
+          "ads: Ads = .none",
+          "case clientSide(tag: String)",
+          "case serverStitched(breaks:"
+        ],
+        "staticCapability": [
+          "public static var adsSupported"
+        ],
+        "hostHoldsStorage": [
+          "public var deviceProfile"
+        ]
       },
       "forbids": {
-        "oneCall": ["public func enableAds"],
-        "noDependentFlag": ["autoplay: Bool", "autoplay: autoplay"]
+        "oneCall": [
+          "public func enableAds"
+        ],
+        "noDependentFlag": [
+          "autoplay: Bool",
+          "autoplay: autoplay"
+        ]
       },
       "notYet": {}
     },
     "exoplayer": {
       "language": "Java (media3)",
       "surface": "src/exoplayer/com/kissplayer/player/KissPlayer.java",
-      "conforms": ["oneCall"],
+      "conforms": [
+        "oneCall"
+      ],
       "requires": {
-        "oneCall": ["public void loadWithAds("]
+        "oneCall": [
+          "public void loadWithAds("
+        ]
       },
       "forbids": {},
       "notYet": {
         "adsAsData": "A SEPARATE ENTRY POINT per mode rather than one argument: loadWithAds(url, adTag, view) beside the plain load. It cannot express a wrong combination, which is the point of the rule, so this is a shape difference rather than a hazard - but an application written against two stacks still writes two different call sites for one decision. Port when the Ads type lands here.",
         "noDependentFlag": "UNVERIFIED rather than claimed. media3's AdsMediaSource owns the start decision internally, so there may be no flag to get wrong on this stack at all - nobody has read the surface closely enough to say, and a claim nobody checked is the thing parity.json exists to refuse.",
-        "staticCapability": "Not exposed. The IMA extension is a compile-time dependency here too, so the same silent-adless build is possible and nothing would say so."
+        "staticCapability": "Not exposed. The IMA extension is a compile-time dependency here too, so the same silent-adless build is possible and nothing would say so.",
+        "hostHoldsStorage": "Nothing to hold yet. DeviceProfile.java is ported and gated and no observation source feeds it, so there is no profile for a host to supply - docs/architecture/portable-learning.md phase 2B. The rule is recorded now rather than when the code arrives, because the shape of the hook is the thing worth deciding before three clients invent three of them."
       }
     },
     "mse": {
       "language": "JavaScript (ES5)",
       "surface": "src/web/dash-min.js",
-      "conforms": [],
-      "requires": {},
+      "conforms": [
+        "hostHoldsStorage"
+      ],
+      "requires": {
+        "hostHoldsStorage": [
+          "opts.profile",
+          "opts.onProfile"
+        ]
+      },
       "forbids": {},
       "notYet": {
         "oneCall": "The application loads the content and then wires IMA itself. platforms/harness/player.js:playCsai is the evidence: it clears adBreaks and cuePoints, calls startDash, and arranges ads separately.",
@@ -59,7 +93,8 @@
         "oneCall": "UNREVIEWED. This client has no client-side ad path at all - Google ships IMA DAI only for Roku - so the ads argument has nothing to carry here. Whether its load surface otherwise meets the rule has not been read against this contract.",
         "adsAsData": "Nothing to express: client-side insertion is impossible on this stack, not deferred. See contracts/client-side-ads.",
         "noDependentFlag": "UNREVIEWED.",
-        "staticCapability": "Would always be false and is not exposed. Worth exposing anyway, so a host asks one question of every stack rather than special-casing this one."
+        "staticCapability": "Would always be false and is not exposed. Worth exposing anyway, so a host asks one question of every stack rather than special-casing this one.",
+        "hostHoldsStorage": "Same absence, one step further back: there is no BrightScript port of the fold either, because there is no conformance runner to hold one to."
       }
     }
   }

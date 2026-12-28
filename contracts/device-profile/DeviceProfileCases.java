@@ -31,7 +31,12 @@ public final class DeviceProfileCases {
 
         Platform plat = platform(JsonFixture.asMap(doc.get("platform")));
         int failed = 0;
-        List<Object> cases = JsonFixture.asList(doc.get("cases"));
+        // The main table and the ceiling table run identically - observations
+        // in, facts out - and are separate arrays in the fixture only because
+        // they check different halves: what is learned, and how it is handed
+        // to a framework that has no ladder to apply an exact rule to.
+        List<Object> cases = new ArrayList<Object>(JsonFixture.asList(doc.get("cases")));
+        cases.addAll(JsonFixture.asList(doc.get("ceilingCases")));
 
         for (Object co : cases) {
             Map<String, Object> c = JsonFixture.asMap(co);
@@ -301,6 +306,8 @@ public final class DeviceProfileCases {
         if ("decodeDropHeight".equals(key)) return f.decodeDropHeight;
         if ("decodeCleanBitrateBps".equals(key)) return f.decodeCleanBitrateBps;
         if ("decodeConfidence".equals(key)) return f.decodeConfidence;
+        if ("decodePeakBitRate".equals(key)) return f.decodePeakBitRate;
+        if ("decodeMaxHeight".equals(key)) return f.decodeMaxHeight;
         if ("stalls".equals(key)) return (double) f.stalls;
         if ("startupBps".equals(key)) return f.startupBps;
         if ("sessions".equals(key)) return (double) f.sessions;

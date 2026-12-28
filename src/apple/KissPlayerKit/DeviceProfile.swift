@@ -284,6 +284,11 @@ public struct DeviceProfile: Codable, Equatable {
         public var decodeDropHeight: Double
         public var decodeCleanBitrateBps: Double
         public var decodeConfidence: String
+        /// The same evidence as an INCLUSIVE ceiling a framework can take -
+        /// `preferredPeakBitRate` here. 0 means do not set one.
+        public var decodePeakBitRate: Double
+        /// And as a resolution ceiling, for `preferredMaximumResolution`.
+        public var decodeMaxHeight: Double
         public var stalls: Int
         public var startupBps: Double
         public var sessions: Int
@@ -360,10 +365,32 @@ public struct DeviceProfile: Codable, Equatable {
             decodeCleanBitrateBps: cleanB,
             decodeConfidence: (dropB > 0 || dropH > 0) ? "measured"
                 : (cleanB > 0 ? "clean-so-far" : "none"),
+            decodePeakBitRate: ceiling(drop: dropB, clean: cleanB),
+            decodeMaxHeight: ceiling(drop: dropH, clean: p?.cleanHeight ?? 0),
             stalls: p?.stalls ?? 0,
             startupBps: startup,
             sessions: ring.count
         )
+    }
+
+    /// AN EXCLUSIVE "drops at or above here" BECOMES AN INCLUSIVE "allow up
+    /// to here".
+    ///
+    /// `contracts/abr`'s decode restriction excludes a rendition at or above
+    /// the one that dropped, which is the exact rule and needs the ladder to
+    /// apply it. A framework ceiling has no ladder and admits everything at or
+    /// below a number, so the forms are not interchangeable and the conversion
+    /// happens once - here - rather than in each client.
+    ///
+    /// The highest rendition known to decode wins when there is one: measured,
+    /// exact, no arithmetic. Otherwise one unit below the drop, because a
+    /// ceiling equal to the dropping rendition admits it, and a single bit per
+    /// second is not a safety factor in disguise - no ladder has two
+    /// renditions that close.
+    private static func ceiling(drop: Double, clean: Double) -> Double {
+        guard drop > 0 else { return 0 }
+        if clean > 0 && clean < drop { return clean }
+        return drop - 1
     }
 
     /// Three decimals, matching the reference's `toFixed(3)`. The fixtures

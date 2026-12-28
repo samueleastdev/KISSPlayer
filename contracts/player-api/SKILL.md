@@ -88,6 +88,8 @@ Allowed, because only the app can know it:
 - how this title's ads were inserted, as the one argument above
 - a sidecar the packaging does not carry in band - a BIF, a chapter list
 - which subtitle track the viewer chose
+- **what this device has already taught the player, and somewhere to put what
+  it teaches next** - see below
 
 Not allowed, because the player can work it out:
 
@@ -102,6 +104,36 @@ Not allowed, because the player can work it out:
   `KissPlayer.adsSupported` is a compile-time constant precisely so an
   application can draw an honest UI instead of waiting for ads that are not
   coming
+
+## Storage is the host's, and that is a rule rather than a convenience
+
+> **The player never touches storage. The host loads a profile, hands it over,
+> and stores whatever comes back.**
+
+Where a device keeps files is the one thing a player genuinely cannot derive -
+`localStorage` in a browser, `UserDefaults` on Apple, `SharedPreferences` on
+Android, a registry section on Roku. A player that reaches for one of those
+has made a platform decision an application already owns.
+
+**And it would make the learning untestable**, which is the half that matters
+more. [contracts/device-profile](../device-profile/SKILL.md) is a pure fold -
+a profile and one observation in, a new profile out - and that is the only
+reason the same 30 fixtures can hold three implementations in three languages
+to one definition of correct. A fold that read storage would be a fold nobody
+could check.
+
+So the hook is small and the same shape everywhere:
+
+| | Hands over | Takes back |
+|---|---|---|
+| `mse` | `opts.profile` | `opts.onProfile` |
+| `avplayer` | `KissPlayer.deviceProfile` | the host folds, via `DeviceProfileObserver` |
+
+**Nil is a supported state, not an error.** A profile that cannot be read is
+the same as a device nobody has tested, and every client treats it that way:
+no decode ceiling is applied, and [contracts/buffer](../buffer/SKILL.md)
+answers a cap of 0 with its own preference. A corrupt profile must never stop
+playback.
 
 ## Capability facts are static, not inferred
 

@@ -351,6 +351,26 @@ final class DemoModel: ObservableObject {
                        + "unchanged and now describe a shorter timeline")
         }
         currentTitle = title
+
+        // WHAT THIS SET HAS ALREADY TAUGHT THE PLAYER, handed over before the
+        // item exists - the ceiling is applied to the AVPlayerItem at creation
+        // and cannot be applied retrospectively to one already playing.
+        //
+        // The host holds storage and the player does not, which is the one
+        // thing contracts/player-api permits a player to ask an application
+        // for. Nil is the supported state: a set nobody has measured gets no
+        // ceiling, which is correct rather than cautious.
+        let platform = DeviceProfileStore.platform()
+        kiss.deviceProfile = DeviceProfileStore.load(platform)
+        if let facts = kiss.deviceProfile.map({ DeviceProfile.facts($0, platform, bitrateBps: 0) }),
+           facts.decodePeakBitRate > 0 {
+            Beacon.log("demo: applying a learned decode ceiling of "
+                       + "\(Int(facts.decodePeakBitRate / 1000))kbps"
+                       + (facts.decodeMaxHeight > 0
+                          ? " and \(Int(facts.decodeMaxHeight))p" : "")
+                       + " - this set dropped frames above it before")
+        }
+
         kiss.load(url: url, drm: drm, thumbnails: thumbnails, ads: ads)
         status = title ?? "playing"
 

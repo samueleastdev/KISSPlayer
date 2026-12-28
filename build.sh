@@ -1330,7 +1330,11 @@ const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
 const plat = doc.platform;
 let failed = 0;
 
-for (const c of doc.cases) {
+// The main table and the ceiling table run identically: both are
+// observations in, facts out. Kept as separate arrays in the fixture because
+// they check different halves - what is learned, and how it is handed to a
+// framework that has no ladder.
+for (const c of doc.cases.concat(doc.ceilingCases || [])) {
   let p = c.profile;
   for (const o of c.observations) p = impl.learn(p, o, plat);
   const got = impl.facts(p, plat, c.context || {});
@@ -1484,7 +1488,8 @@ if (failed) {
   console.log(`${R}${failed} device-profile failure(s).${N}`);
   process.exit(1);
 }
-console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 8 invariants.${N}`);
+console.log(`${G}Device profile holds: ${doc.cases.length} case(s), ` +
+            `${(doc.ceilingCases || []).length} ceiling case(s) and 8 invariants.${N}`);
 NODE
 
     # THE PORTS, because a port nobody checks is how sourceToStitched went

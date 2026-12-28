@@ -12,7 +12,7 @@
 > | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
 > | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku deliberately held** |
 > | §4 Phase 2 — observation sources | **2A (Apple) done and gated. 2B, 2C not started** |
-> | §4 Phase 3 — applying the ceiling | not started |
+> | §4 Phase 3 — applying the ceiling | **Apple done and shipping in both targets. Media3 waits on 2B; Roku has no lever** |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
 
 ## 1. One player, one rule set, four ports
@@ -139,7 +139,12 @@ remain.
    than a guarantee — which is a real divergence from the `mse` restrictions
    and belongs in contracts/abr when phase 3 lands.
 2. Does `preferredPeakBitRate` actually bind on tvOS, or is it advisory?
-3. Does Media3's analytics event carry the `Format` the drops belong to?
+3. **Does Media3's analytics event carry the `Format` the drops belong to?**
+   Still open, and it is the one that gates phase 2B. The *application* end is
+   answered though: `setMaxVideoBitrate` and `setMaxVideoSize` are both on
+   `TrackSelectionParameters.Builder`, verified against media3-common 1.11.0 on
+   this machine, 2026-12-28 — so the far end of that stack is ready and the
+   near end is not.
 4. Does Roku expose any per-rendition decode signal at all? (The measured
    `streamInfo` says no; this is asking whether anything else does.)
 5. Does Roku expose a decode or bitrate ceiling the channel can set?
@@ -299,17 +304,56 @@ mapped into an `Event` struct at the boundary — which is the only reason
 the ceiling is not fed to `preferredPeakBitRate`. That is phase 3, and
 `contracts/client-parity` says so against `abr.decodeCeiling`.
 
-### Phase 3 — applying what was learned
+### Phase 3 — applying what was learned — **Apple DONE, 2026-12-28**
 
-The restriction half, through each framework's own ceiling rather than through
-a candidate filter. `facts().decodeDropBitrateBps` →
-`preferredPeakBitRate` / `setMaxVideoBitrate` + `setMaxVideoSize`.
+**A learned number is worth nothing until something acts on it.** Until this,
+the Apple client learned a decode ceiling, stored it, and then asked the
+television the same question again next time.
 
-**This is where the ports stop being equivalent and the contract has to say
-so.** A ceiling is not a filter: it cannot exclude a 1080p rung while allowing
-a 3Mbps 720p one, which the `mse` restrictions can. That difference belongs in
-`contracts/abr` as a stated divergence, not discovered later by someone
-comparing two devices.
+| | |
+|---|---|
+| Conversion | `decodePeakBitRate` and `decodeMaxHeight` in `facts()`, **all three implementations, 6 shared fixtures** |
+| Application | `KissPlayer.applyDecodeCeiling(to:)` → `preferredPeakBitRate` **and** `preferredMaximumResolution` |
+| Hook | `KissPlayer.deviceProfile`, set by the host — now a rule in [contracts/player-api](../../contracts/player-api/SKILL.md) |
+
+#### The scope was wrong about one thing, and it matters
+
+It said *"a ceiling is not a filter"* as though a bitrate limit were all a
+framework offered. **AVFoundation has two ceilings**:
+`preferredPeakBitRate` *and* `preferredMaximumResolution` (tvOS 11+, verified
+in the SDK header). Applying both gets much closer to the exact rule than a
+bitrate limit alone — **a 2016 set does not fail at 3Mbps, it fails at
+1080p50**, and the two only correlate on a well-behaved ladder.
+
+It is still not a filter: it cannot admit a 3Mbps 720p rendition while
+refusing a 3Mbps 1080p one. That divergence is now written into
+[contracts/abr](../../contracts/abr/SKILL.md) with a table, rather than left
+to be discovered by someone comparing two televisions.
+
+#### Three decisions worth keeping
+
+- **The conversion happens once.** An exclusive *"drops at or above here"*
+  becomes an inclusive *"allow up to here"* in `facts()`, identically in
+  JavaScript, Swift and Java. Three clients each doing that arithmetic is
+  three chances to be subtly wrong, and the fixtures make it one.
+- **The probe deliberately does not apply the ceiling.** `StreamProbe` learns
+  and does not limit itself: a probe that limits itself to what the set
+  managed last time measures the limit rather than the device. It is also
+  consistent with the fold, where a success may never raise a cap.
+- **The hook is a rule now, not a convenience.** `hostHoldsStorage` is in
+  `contracts/player-api` and answered by all four clients — two conform, two
+  record why not yet. The shape of the hook is worth deciding *before* three
+  clients invent three of them, which is the same argument this whole document
+  is built on.
+
+#### What is still open
+
+`exoplayer` is one step away: the fold is ported, `facts()` computes the
+ceiling, and `setMaxVideoBitrate`/`setMaxVideoSize` both exist (verified
+against media3-common 1.11.0). **The missing part is the middle** — nothing
+collects observations and nothing stores a profile, so there is nothing to
+apply. Phase 2B. `roku` still has no lever anybody has found, which is
+Phase 0 Q5.
 
 ### Phase 4 — strategies, only where there is a seam
 

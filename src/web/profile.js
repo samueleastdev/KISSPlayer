@@ -350,6 +350,32 @@
     out.decodeConfidence = out.decodeDropBitrateBps > 0 || out.decodeDropHeight > 0
       ? 'measured'
       : (out.decodeCleanBitrateBps > 0 ? 'clean-so-far' : 'none');
+
+    /* THE SAME EVIDENCE, AS A CEILING A FRAMEWORK CAN TAKE.
+     *
+     * contracts/abr's `decode` restriction excludes a rendition AT OR ABOVE
+     * the one that dropped frames, which is the exact rule and needs the
+     * ladder to apply. A framework ceiling - preferredPeakBitRate on
+     * AVPlayer, setMaxVideoBitrate on Media3 - is INCLUSIVE and has no ladder:
+     * it admits everything at or below a number. So the two forms are not
+     * interchangeable and the conversion happens ONCE, here, rather than in
+     * each client where three clients would get it subtly differently.
+     *
+     *   the highest rendition KNOWN TO DECODE, when one is known. Measured,
+     *   exact, and no arithmetic.
+     *
+     *   otherwise one bit per second below the drop, because a ceiling that
+     *   equals the dropping rendition admits it. A single bps is not a safety
+     *   factor dressed up - no ladder has two renditions that close - and
+     *   inventing a percentage here would be a guess with a measurement's
+     *   clothes on.
+     *
+     * ZERO MEANS DO NOT SET ONE. Unknown is not unlimited for a BUFFER cap,
+     * where contracts/buffer has its own preference to fall back on; for a
+     * decode ceiling there is nothing to fall back to, and inventing a limit
+     * from no evidence would retire renditions this set plays perfectly. */
+    out.decodePeakBitRate = ceilingFrom(out.decodeDropBitrateBps, out.decodeCleanBitrateBps);
+    out.decodeMaxHeight = ceilingFrom(out.decodeDropHeight, (p && p.cleanHeight) || 0);
     out.stalls = (p && p.stalls) || 0;
 
     /* THE LOWEST OF THE LAST FEW SESSIONS, not the mean and not the latest.
@@ -367,6 +393,15 @@
     out.startupBps = startup;
     out.sessions = ring.length;
     return out;
+  }
+
+  /* An exclusive "drops at or above here" becomes an inclusive "allow up to
+     here". Shared by the bitrate and the height because the arithmetic is the
+     same and the two must not drift apart. */
+  function ceilingFrom(drop, clean) {
+    if (!(drop > 0)) return 0;
+    if (clean > 0 && clean < drop) return clean;
+    return drop - 1;
   }
 
   function round(n) { return +(+n).toFixed(3); }

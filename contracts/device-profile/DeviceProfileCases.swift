@@ -86,6 +86,8 @@ func fact(_ f: P.Facts, _ key: String) -> String? {
     case "decodeDropHeight":       return show(NSNumber(value: f.decodeDropHeight))
     case "decodeCleanBitrateBps":  return show(NSNumber(value: f.decodeCleanBitrateBps))
     case "decodeConfidence":       return f.decodeConfidence
+    case "decodePeakBitRate":      return show(NSNumber(value: f.decodePeakBitRate))
+    case "decodeMaxHeight":        return show(NSNumber(value: f.decodeMaxHeight))
     case "stalls":                 return String(f.stalls)
     case "startupBps":             return show(NSNumber(value: f.startupBps))
     case "sessions":               return String(f.sessions)
@@ -110,7 +112,12 @@ guard CommandLine.arguments.count > 1,
 
 let plat = platform(doc["platform"] as? [String: Any])
 var failed = 0
-let cases = doc["cases"] as? [[String: Any]] ?? []
+// The main table and the ceiling table run identically - observations in,
+// facts out - and are separate arrays in the fixture only because they check
+// different halves: what is learned, and how it is handed to a framework that
+// has no ladder to apply an exact rule to.
+let cases = (doc["cases"] as? [[String: Any]] ?? [])
+    + (doc["ceilingCases"] as? [[String: Any]] ?? [])
 
 for c in cases {
     let name = c["name"] as? String ?? "(unnamed)"

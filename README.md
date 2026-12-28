@@ -25,13 +25,14 @@ It is also **not the player**. Read on, because what that photograph actually pr
 | | |
 |---|---|
 | **An architecture proposal** | [`docs/architecture/`](docs/architecture/README.md) — the design, in detail, with its own critical self-review and a list of what could sink it |
+| **A modular ABR engine** | [`docs/abr.md`](docs/abr.md) — an estimator, four switchable restrictions, interchangeable strategies, and a device that picks its own algorithm from what it has taught the player |
 | **A device harness** | [`platforms/`](platforms/README.md) — a probe that runs on real TVs and turns design assumptions into measurements |
 | **Committed evidence** | [`platforms/reports/`](platforms/reports/) — dated JSON from real hardware, sanitised and safe to attach to a public issue |
 | **Two player implementations** | [`src/apple/`](src/apple/) (Swift, AVPlayer) and [`src/web/`](src/web/) (MSE, ES5). Both play a DRM + server-stitched-ad stream on real hardware |
 
 KissPlayer is **one API with a native implementation per playback stack**, not a web player — tvOS has no WebKit at all, so on an Apple TV a native implementation is the only option there is.
 
-**What is and is not written, precisely.** `src/apple/` is real: it plays the OTNet DRM + SSAI stitch on an Apple TV and an iPhone, with FairPlay. `src/web/` is real but **deliberately primitive** — lowest representation, strictly sequential, no ABR, no retry — because a dumb loader tells you about the television rather than about itself. Neither is the player the proposal describes: the ABR engine, the scheduler, the module structure in [`docs/architecture/`](docs/architecture/README.md) are still a proposal. `src/exoplayer/` and `src/roku/` do not exist yet; those clients still live under `platforms/`.
+**What is and is not written, precisely.** `src/apple/` is real: it plays the OTNet DRM + SSAI stitch on an Apple TV and an iPhone, with FairPlay. `src/web/` started as a deliberately primitive loader — lowest representation, strictly sequential, no ABR, no retry — because a dumb loader tells you about the television rather than about itself. It is not that any more: it now has one scheduler loop, buffer targets from a device profile, a retry policy, and a **modular ABR** with two interchangeable strategies and a per-device choice between them ([`docs/abr.md`](docs/abr.md)). What is *built* is still not what is *verified*: the ABR is measured in a browser, and the signals written for old televisions have not fired on one. Neither is the player the proposal describes: the TypeScript module structure in [`docs/architecture/`](docs/architecture/README.md) is still a proposal, and what exists is its shape in ES5 rather than its layout. `src/exoplayer/` and `src/roku/` now hold the playback decisions for their stacks and little else; the apps that embed them still live under `platforms/`.
 
 The sequencing is deliberate, and it is the lesson from the previous attempt: **the hard questions get answered on real hardware before the player is written, not after.** A design built on an unverified hypothesis is how the last attempt ended up rewriting itself.
 
@@ -256,6 +257,7 @@ Plain http is deliberate. The DASH ad-period test stream resolves its middle per
 
 ```
 docs/architecture/     the proposal: design, API, config, errors, compatibility, roadmap
+docs/abr.md            the rendition engine: estimator, restrictions, strategies, selection
 contracts/             the rules every client implements, and the gates that check them
 src/apple/             the avplayer implementation — Swift, FairPlay, iOS + tvOS
 src/web/               the mse implementation — ES5, no dependencies, runs on Chrome 38

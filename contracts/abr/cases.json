@@ -1,5 +1,5 @@
 {
-  "note": "Which rendition to play. Evidence in, an index out, nothing remembered - the pure-policy rule from the 2026-12-14 amendment. The ladder is the same in every case so the cases differ only in the thing under test. contracts/abr/SKILL.md is the prose.",
+  "note": "Which rendition to play. Evidence in, an index out, nothing remembered - the pure-policy rule from the 2026-12-14 amendment. The ladder is the same in every case so the cases differ only in the thing under test. `cases` run against EVERY REGISTERED STRATEGY, because they are the rules a strategy has to obey to be one at all; where an expectation is an object rather than a number the strategies legitimately differ and each answer is named. contracts/abr/SKILL.md is the prose.",
   "schema": "kiss-abr/1",
   "ladder": [
     { "bitrate": 400000 },
@@ -46,9 +46,9 @@
     },
     {
       "name": "down ignores the buffer rule entirely",
-      "why": "The buffer gate guards climbing, not falling. Refusing to drop because the buffer is low is refusing to act on the one signal that says you must.",
+      "why": "The buffer gate guards climbing, not falling. Refusing to drop because the buffer is low is refusing to act on the one signal that says you must. The two strategies answer differently and both are right: 1s buffered is not low to the conservative one, it is nearly gone to the hybrid, which abandons the rendition outright rather than stepping down to it.",
       "state": { "current": 3, "throughputBps": 1200000, "bufferedAhead": 1, "bufferTarget": 30 },
-      "expect": 1
+      "expect": { "conservative": 1, "hybrid": 0 }
     },
     {
       "name": "a device byte ceiling is a bitrate ceiling",
@@ -87,6 +87,191 @@
       "why": "There is no rendition that fits, so the honest answer is the least bad one. Returning nothing would stop playback over a slow patch.",
       "state": { "current": 2, "throughputBps": 50000, "bufferedAhead": 5, "bufferTarget": 30 },
       "expect": 0
+    }
+  ],
+
+  "note2": "The ladder above has no resolutions, because the rules it checks are about bitrate. This one does, for the restrictions that are not.",
+  "ladderHd": [
+    { "bitrate": 400000, "width": 640, "height": 360 },
+    { "bitrate": 1000000, "width": 1280, "height": 720 },
+    { "bitrate": 3000000, "width": 1920, "height": 1080 },
+    { "bitrate": 6000000, "width": 3840, "height": 2160 }
+  ],
+
+  "note3": "Restrictions decide which renditions are CANDIDATES, before any strategy sees them. A strategy cannot pick an unplayable rendition because it is never offered one, so these cases hold for every strategy and are checked against all of them.",
+  "restrictionCases": [
+    {
+      "name": "a resolution cap excludes the rungs above it",
+      "why": "A set can pull 20Mbps down the wire and still not decode 1080p50. The limit is the panel and the decoder, and no bandwidth measurement will ever find it - so it is configuration, applied before any policy runs.",
+      "ladder": "ladderHd",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "maxHeight": 720 },
+      "expect": 1,
+      "rejects": ["resolution"]
+    },
+    {
+      "name": "a rendition with no declared height survives a resolution cap",
+      "why": "A manifest that omits width and height is ordinary. Reading the omission as zero would exclude the whole ladder, so unknown is not a violation.",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "maxHeight": 720 },
+      "expect": 3,
+      "rejects": []
+    },
+    {
+      "name": "a bitrate ceiling is obeyed even on a fast line",
+      "why": "Data caps and contractual limits are not throughput facts and must not be argued with by a throughput measurement.",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "maxBitrateBps": 1500000 },
+      "expect": 1,
+      "rejects": ["bitrateRange"]
+    },
+    {
+      "name": "a bitrate floor excludes the rungs below it",
+      "why": "A publisher who will not serve 400kbps to anyone has said so, and the ABR is not the place to overrule it.",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "minBitrateBps": 900000 },
+      "expect": 3,
+      "rejects": ["bitrateRange"]
+    },
+    {
+      "name": "a learned drop excludes that rendition AND everything above it",
+      "why": "The rendition that dropped frames is itself the one that failed, so it goes with the more expensive ones rather than surviving as the ceiling. This is the only learned restriction: contracts/device-profile watched it happen.",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "decodeDropBitrateBps": 3000000 },
+      "expect": 1,
+      "rejects": ["decode"]
+    },
+    {
+      "name": "a learned height drop excludes by resolution, not by bitrate",
+      "why": "A decoder fails at a frame size, and the bitrate it failed at is incidental. Recording both and applying both is the difference between retiring 1080p and retiring everything that happens to cost as much as 1080p did on one stream.",
+      "ladder": "ladderHd",
+      "state": { "current": -1, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "decodeDropHeight": 1080 },
+      "expect": 1,
+      "rejects": ["decode"]
+    },
+    {
+      "name": "when every rung is excluded the cheapest survives anyway",
+      "why": "A player with nothing to play is worse than a player playing something it was told not to. An empty candidate list must never reach a strategy, and a profile that excludes its own bottom rung is a profile problem - so it shows a picture and says so, flagged as forced.",
+      "state": { "current": 2, "throughputBps": 20000000, "bufferedAhead": 25, "bufferTarget": 30, "maxBitrateBps": 1000 },
+      "expect": 0,
+      "forced": true
+    },
+    {
+      "name": "a startup rendition can be learned as a bitrate rather than an index",
+      "why": "The device profile knows what this set sustained last time and has never seen a ladder, so turning bits per second into a rung happens here. With the same 80% headroom a climb uses, doubled in spirit: the measurement is of a past SESSION, possibly on another network.",
+      "state": { "current": -1, "throughputBps": 0, "bufferedAhead": 0, "bufferTarget": 8, "startupBps": 4000000 },
+      "expect": 2
+    },
+    {
+      "name": "a named startup index beats a learned bitrate",
+      "why": "A host that has decided is not second-guessed. The learned figure is a default, not an override.",
+      "state": { "current": -1, "throughputBps": 0, "bufferedAhead": 0, "bufferTarget": 8, "startupBps": 4000000, "startupIndex": 0 },
+      "expect": 0
+    }
+  ],
+
+  "note4": "What the hybrid strategy adds, case by case. Each one is a signal the conservative strategy does not read, and in every one of them the hybrid's answer is lower than or equal to the conservative's - which the property sweep then checks exhaustively rather than case by case.",
+  "hybridCases": [
+    {
+      "name": "dropped frames on a healthy line are the decoder, and cost one rung",
+      "why": "Rule 2 did not fire, so the segments are arriving. Frames are being lost after the download, which is the one bottleneck no bandwidth estimator contains. One rung and not any distance: the problem is specific to the rendition being played and the one below it may decode perfectly.",
+      "state": { "current": 2, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "droppedRatio": 0.2 },
+      "expect": 1
+    },
+    {
+      "name": "a collapse outranks a decoder problem",
+      "why": "A set dropping frames on a line that has also fallen away needs the bigger of the two answers, not whichever rule is written first. The network rule is checked first for exactly that reason.",
+      "state": { "current": 3, "throughputBps": 900000, "bufferedAhead": 20, "bufferTarget": 30, "droppedRatio": 0.2 },
+      "expect": 0
+    },
+    {
+      "name": "frames dropping on the cheapest rung is a device fact, not an ABR one",
+      "why": "There is no rendition below the bottom one. Pretending there is wastes the only log line that says this set cannot decode this stream at all.",
+      "state": { "current": 0, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "droppedRatio": 0.3 },
+      "expect": 0
+    },
+    {
+      "name": "a trickle of dropped frames forbids a climb without forcing a drop",
+      "why": "Between visibly broken and perfectly clean there is a band where a set is coping. Asking it to do more is how coping becomes failing.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "droppedRatio": 0.02 },
+      "expect": 1
+    },
+    {
+      "name": "a nearly empty buffer abandons the rendition rather than stepping",
+      "why": "Below two seconds the next decision will be made too late to matter. A rebuffer is seconds away and the cheapest rendition is the only one that can refill in time.",
+      "state": { "current": 2, "throughputBps": 9000000, "bufferedAhead": 1.5, "bufferTarget": 30 },
+      "expect": 0
+    },
+    {
+      "name": "a segment larger than advertised must still fit in the buffer",
+      "why": "A ladder states an average and the segment that stalls a player is never the average one. 3Mbps passes the headroom gate on a 4Mbps line, and a worst-case segment of it takes 9s to deliver 8s of media with no buffer above the floor to absorb the difference. The conservative strategy climbs here; this one does not.",
+      "state": { "current": 1, "throughputBps": 4000000, "bufferedAhead": 15, "bufferTarget": 30, "segmentSeconds": 8 },
+      "expect": 1
+    },
+    {
+      "name": "no climb within the switch interval",
+      "why": "The one-rung rule bounds how far an oscillation travels and says nothing about how often. A player changing rendition at every opportunity is visibly worse than one that sat still, even when every single decision was defensible.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "sinceSwitchSeconds": 1 },
+      "expect": 1
+    },
+    {
+      "name": "no clock means no hysteresis, rather than a hysteresis of zero",
+      "why": "A strategy must be able to tell 'the caller did not say' from 'it just switched'. A host with no clock to offer gets the behaviour it had before the rule existed.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30 },
+      "expect": 2
+    },
+    {
+      "name": "the switch interval never delays a drop",
+      "why": "Hysteresis exists to stop a player flapping upward. Applying it downward would mean knowingly holding a rendition the network cannot carry, which is the one mistake the whole asymmetry exists to prevent.",
+      "state": { "current": 3, "throughputBps": 900000, "bufferedAhead": 20, "bufferTarget": 30, "sinceSwitchSeconds": 0 },
+      "expect": 0
+    },
+    {
+      "name": "behind the live edge, no climb",
+      "why": "A bigger rendition takes longer to fetch, and a player that is already late does not get back to the edge by asking for more bytes.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "latencySeconds": 12, "targetLatencySeconds": 6 },
+      "expect": 1
+    },
+    {
+      "name": "at the live edge with latency inside target, a climb is fine",
+      "why": "The rule must bind only when the player is actually behind, or live streams would never reach a good rendition at all.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "latencySeconds": 5, "targetLatencySeconds": 6 },
+      "expect": 2
+    },
+    {
+      "name": "no climb across an advert splice",
+      "why": "The measurement behind the climb was taken on one side of the splice and the encode on the other side is a different one. Climbing into an advert on the programme's throughput, or back into the programme on the advert's, is a bet on evidence that does not apply.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "atSplice": true },
+      "expect": 1
+    },
+    {
+      "name": "a splice never delays a drop either",
+      "why": "Same asymmetry as hysteresis. Everything that gates a climb leaves a fall alone.",
+      "state": { "current": 3, "throughputBps": 900000, "bufferedAhead": 20, "bufferTarget": 30, "atSplice": true },
+      "expect": 0
+    }
+  ],
+
+  "note5": "Which strategy a device should get. Device facts in (contracts/device-profile's facts()), a strategy name out. The rule is whether the set has taught us anything the richer policy can act on - not whether it is fast.",
+  "pickCases": [
+    {
+      "name": "a device nobody has measured gets the policy that assumes least",
+      "why": "Every extra signal the richer policy reads is absent or zero on a set with no profile, and a rule reading a zero it cannot tell from 'unknown' is worse than no rule.",
+      "facts": {},
+      "expect": "conservative"
+    },
+    {
+      "name": "a set that has dropped frames gets the policy that reads the decoder",
+      "why": "This is the whole point of picking per device. A throughput-only policy responds to dropped frames by doing nothing at all, forever.",
+      "facts": { "decodeDropBitrateBps": 3000000 },
+      "expect": "hybrid"
+    },
+    {
+      "name": "a set that has stalled gets the policy that weighs the buffer",
+      "why": "A stall is the evidence that throughput alone was not enough on this hardware.",
+      "facts": { "stalls": 1 },
+      "expect": "hybrid"
+    },
+    {
+      "name": "a measured memory cliff is enough on its own",
+      "why": "A measured cliff means the restrictions have a real ceiling to apply, which is the context the richer policy was written for.",
+      "facts": { "confidence": "measured" },
+      "expect": "hybrid"
     }
   ]
 }

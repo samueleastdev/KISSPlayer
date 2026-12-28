@@ -1,11 +1,13 @@
 ---
 name: device-profile
 description: >
-  What a device has already taught us, kept between sessions. Read this before
-  adding a hardcoded device quirk, before writing a buffer cap into a preset,
-  before storing anything learned about a set, and before letting a success
+  What a device has already taught us, kept between sessions - and the list of
+  exactly what that is. Read this before adding a hardcoded device quirk,
+  before writing a buffer cap into a preset, before storing anything learned
+  about a set, before adding an observation kind, and before letting a success
   override a failure. Also read it when a television runs out of memory, when
-  a device-specific number appears in a constant, and when
+  a television drops frames, when a device-specific number appears in a
+  constant, when asking which ABR a device should get, and when
   `./build.sh profile` fails.
 ---
 
@@ -20,6 +22,119 @@ tier is the most valuable:
 
 This is that tier. **Device facts: true once per firmware, learned from what
 the set actually did, and remembered.**
+
+## The list
+
+Six observations go in. Nine facts come out. This is the whole of what the
+player learns from a television, and nothing else about a device is
+remembered anywhere.
+
+| Observation | Carries | Teaches | Asymmetry |
+|---|---|---|---|
+| `quota` | bytes or seconds, + the bitrate it happened at | `quotaBytes`, `quotaSeconds` | **hard** — only ever lowers |
+| `held` | bytes or seconds, + bitrate | `heldBytes`, `heldSeconds` | **soft** — only ever raises, never past a failure |
+| `decode` | droppedFrames, totalFrames, bitrate, height | `dropBitrateBps`, `dropHeight`, `cleanBitrateBps`, `cleanHeight` | **hard** on a drop, **soft** on clean playback |
+| `stall` | — | `stalls` | counted, never decremented |
+| `throughput` | bps sustained over a session | `sustainedBps` (a ring of 5) | the lowest of the ring wins |
+| `firstFrame` | ms to first picture | `firstFrameMs` | the best ever seen |
+
+`facts(profile, platform, { bitrateBps })` turns them into the numbers a
+player uses:
+
+| Fact | Unit | Read by |
+|---|---|---|
+| `deviceAheadCap` | seconds, scaled to this stream's bitrate | [contracts/buffer](../buffer/SKILL.md) |
+| `confidence` | `measured` / `measured-seconds` / `held` / `none` | callers deciding how much to trust the cap |
+| `decodeDropBitrateBps` | bps | [contracts/abr](../abr/SKILL.md), as a restriction |
+| `decodeDropHeight` | px | contracts/abr, as a restriction |
+| `decodeCleanBitrateBps` | bps | the same, for context |
+| `decodeConfidence` | `measured` / `clean-so-far` / `none` | **separate from `confidence`, on purpose** |
+| `stalls` | count | contracts/abr, choosing a strategy |
+| `startupBps` | bps | contracts/abr, choosing where to begin |
+| `sessions` | count | how much the startup figure is worth |
+
+**`confidence` describes the memory cliff and nothing else.** A set can have a
+measured cliff and no decode evidence, or the reverse: they are different
+hardware failing in different ways, and one word covering both would
+eventually be read as covering both.
+
+## An observation that does not meet its bar is DISCARDED, not recorded weakly
+
+Every kind has a bar. No bytes and no seconds, no frames, no milliseconds — the
+observation is thrown away, and the call still counts as an observation so a
+caller can see that something was offered and rejected.
+
+**There is no soft version of a ceiling that can never be raised again.** Two
+dropped frames out of ten is 20% and means nothing: a period boundary, a seek,
+a tab losing focus. A decode observation needs **120 decoded frames** before
+it is a fact about a decoder rather than about a moment, because recording a
+transient as a permanent ceiling would retire a rendition this television can
+play perfectly well — and nothing would ever un-learn it, since a success may
+never raise a cap.
+
+That floor also handles a measured lie. **Tizen 3.0 returns 0 from
+`totalVideoFrames` for ever** (measured 2026-11-28), so a frame count of zero
+means *"this set does not report"* far more often than it means *"nothing
+decoded"*, on exactly the televisions this was written for.
+
+## What the decoder teaches, which no bandwidth measurement contains
+
+> **Segments can arrive on time and the frames be lost anyway.**
+
+Then the bottleneck is the decoder, not the line, and the only way to know is
+to have watched it happen. A 2016 set pulling 20Mbps down the wire can fail to
+decode 1080p50; the download was fine. **A throughput-only ABR responds to
+that by doing nothing at all, forever.**
+
+So a drop above 10% of decoded frames is recorded against this device and
+firmware, and [contracts/abr](../abr/SKILL.md) excludes that rendition **and
+everything above it** in every later session. The same asymmetry as the quota
+governs it: a drop only ever lowers the ceiling, clean playback may never
+raise one past a known drop, and a drop below a believed-clean rendition
+invalidates that belief.
+
+The 10% figure appears in two files — here and in the ABR's decoder rule — and
+`./build.sh abr` **compares them directly** rather than trusting them to
+agree. A profile recording a ceiling the ABR never acts on, or an ABR reacting
+to something the device never remembers, is a split brain nothing in a log
+would reveal.
+
+## One field in here is not a device fact, and it says so
+
+`throughput` records what the **line** sustained. A network changes between
+sessions and a television does not, so by the amendment's own tiering it
+belongs in the fastest tier rather than this one.
+
+It is kept here anyway, because **startup is the one decision with nothing
+else to learn from**: the first segment is chosen before any sample exists,
+and a player that always begins at the bottom rung spends the first seconds of
+every programme climbing. It is folded pessimistically — a ring of five
+sessions, and the *lowest* of them wins — precisely because it is the field
+most likely to be wrong.
+
+A ring and not a mean, because **a mean cannot forget a network the viewer has
+moved off**. And the lowest rather than the latest, because the two errors are
+not the same size: an optimistic startup rendition costs a stall in the first
+seconds of a programme, which is the most visible stall there is, while a
+pessimistic one costs a single upshift that nobody sees.
+
+Said out loud rather than hidden, because a reader who assumed everything in
+this file was firmware-stable would eventually trust a hotel wifi measurement
+on a home connection.
+
+## The loop this closes: a device picks its own algorithm
+
+```
+the set drops frames  ->  learn('decode')  ->  facts().decodeDropBitrateBps
+                      ->  KissAbr.pick()   ->  the hybrid strategy
+                      ->  that rendition is never offered again
+```
+
+**The rule is whether the device has taught us anything, not whether it is
+fast.** A television nobody has measured gets the policy that assumes least,
+because every extra signal a richer policy reads is absent or zero on a set
+with no profile — and a rule reading a zero it cannot tell from *unknown* is
+worse than no rule. [contracts/abr](../abr/SKILL.md) has the table.
 
 ## The number that already existed
 
@@ -148,9 +263,10 @@ real run shows whether anything does.
 
 | Check | Enforces | Command |
 |---|---|---|
-| 16 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection | `./build.sh profile` |
-| 6 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not** | same |
-| That a client stores or uses one | **nothing yet** | — |
+| 24 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection, **the decode ceiling, the frame floor, the stall count and the throughput ring** | `./build.sh profile` |
+| 8 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not**, **a decode ceiling only ever falls and clean playback never raises it**, **every one of the six kinds leaves its input untouched** | same |
+| That the ABR agrees on the drop threshold | the 10% figure in both files, compared directly | `./build.sh abr` |
+| That a client stores or uses one | the `mse` client does: `abr.strategy` and `abr.decodeCeiling` in [client-parity](../client-parity/SKILL.md) | `./build.sh parity` |
 
 Commutativity matters more than it looks: two sets with the same history must
 agree whichever run happened first, or the same television reports different
@@ -192,9 +308,23 @@ caps depending on the order somebody tested it in.
 - **`avplayer`, `exoplayer` and `roku` have no profile.** Their frameworks own
   buffering, so the facts worth learning there are different ones - and
   nobody has asked which.
-- **Only three observations exist**: quota, held, first frame. Codec lies,
-  `changeType` support and startup-rendition history are all device facts the
-  amendment describes and none of them are collected.
+- ~~**Only three observations exist.**~~ Six now: `decode`, `stall` and
+  `throughput` were added 2026-12-28, which is what let
+  [contracts/abr](../abr/SKILL.md) choose a policy per device instead of
+  shipping one. **Codec lies and `changeType` support are still not
+  collected**, and both are device facts the amendment describes — the
+  conformance panel already asks both questions and still throws the answers
+  away, which is the same loop this file closed for the memory cliff.
+- **The decode ceiling has not been learned on a television.** It is learned
+  end to end in Chrome, and the fixtures cover the asymmetry, but the thing it
+  exists for is a 2016 set failing to decode 1080p50 and no dated report in
+  [`platforms/reports/`](../../platforms/reports/) contains one. Built and
+  measured in a browser; **not verified on the hardware it was written for**.
+- **A desktop usually learns nothing about its decoder, correctly.** Measured
+  2026-12-28: with the stream warm in cache, fewer than 120 frames decode
+  between period boundaries, so the observation is discarded by the frame
+  floor above. The measurement needs real playback time, which is what a
+  television gives it.
 - **`platforms/reports/` is not a source.** The committed device reports are a
   far richer corpus than anything learned at runtime, and the profile cannot
   read them.

@@ -1,11 +1,13 @@
 ---
 name: abr
 description: >
-  Which rendition to play, and the throughput estimate behind it. Read this
-  before adding a bitrate rule, before switching rendition anywhere, before
-  changing a half-life or a headroom constant, and before letting ABR climb
-  more than one rung. Also read it when quality oscillates, when a player
-  climbs into a stall, and when `./build.sh abr` fails.
+  Which rendition to play, the throughput estimate behind it, and WHICH
+  POLICY answers. Read this before adding a bitrate rule, before switching
+  rendition anywhere, before changing a half-life or a headroom constant,
+  before writing a new strategy, before letting ABR climb more than one rung,
+  and before making any decision a log cannot explain. Also read it when
+  quality oscillates, when a player climbs into a stall, when a device never
+  picks 1080p and nothing says why, and when `./build.sh abr` fails.
 ---
 
 # ABR
@@ -16,10 +18,69 @@ asks about buffers and answers with a stream, the other asks about throughput
 and answers with a quality, and a module doing both would have no single
 reason to change.
 
-Two halves, as the proposal's component map has them: an **estimator** and a
-**controller**. Both pure — samples in, state out; evidence in, an index out.
+**Four parts, and the split is the contract.**
 
-## The asymmetry is the whole design
+| Part | Lives in | Answers |
+|---|---|---|
+| Estimator | [`src/web/abr.js`](../../src/web/abr.js) | How fast is the line, on two horizons |
+| Restrictions | same | Which renditions are *candidates at all* |
+| Strategies | same, plus [`abr-hybrid.js`](../../src/web/abr-hybrid.js) | Which candidate to play, and **why** |
+| Selection | `pick()` in `abr.js` | Which strategy **this device** should get |
+
+All of it pure — samples in, state out; evidence in, an index and a reason
+out. No clock, no storage, no memory. The registry is the one piece of
+mutable state and it is *configuration*: which strategy is selected and which
+restrictions are on. Nothing about a stream or a network is remembered there.
+
+## A strategy is replaceable. A restriction is not.
+
+> **A restriction says a rendition CANNOT be played. A strategy says which of
+> the playable ones to choose.**
+
+That asymmetry is why the candidate list handed to a strategy is already
+filtered. Letting a strategy see the unplayable renditions would mean every
+strategy anybody writes has to re-derive the device rules correctly, and the
+first one that does not produces a black screen that looks like a player bug.
+It is also what
+[docs/architecture/configuration.md](../../docs/architecture/configuration.md#custom-abr)'s
+`AbrStrategy` already said: *"`candidates` is pre-filtered, so a custom
+strategy cannot accidentally pick an unplayable representation."*
+
+A strategy is **one function**. No class to extend and no base to inherit,
+which is what makes it genuinely replaceable — and what makes a third-party
+one as testable as the built-in, because the whole case table and every
+property below is swept over **everything in the registry**:
+
+```js
+KissAbr.register('mine', function (ctx) {
+  // ctx.rungs      candidates, ascending by bitrate, already filtered
+  // ctx.current    rank into ctx.rungs, or -1
+  // ctx.throughputBps, fastBps, slowBps
+  // ctx.bufferedAhead, bufferTarget, segmentSeconds
+  // ctx.droppedRatio, sinceSwitchSeconds, latencySeconds, targetLatencySeconds
+  // ctx.atSplice, startupRank
+  return { rung: 0, reason: 'because' };
+});
+KissAbr.use('mine');              // or pass a function straight to use()
+```
+
+**An unknown strategy name is refused, not quietly defaulted.** A typo that
+silently reinstates the default is a configuration bug nobody can see.
+
+## Every decision explains itself
+
+`decide()` returns the index, the strategy that answered, **the reason**, the
+candidate list and every rejected rendition with the restriction that
+rejected it. `choose()` still returns the index alone, for callers that only
+want that.
+
+The reason is not decoration. A rendition change read off a television is the
+only form most of these decisions will ever be seen in, and
+*"a candidate dropped in silence is the hardest ABR bug there is"* — the
+player simply never picks 1080p and nothing anywhere says why. A strategy
+that returns no reason **fails the property sweep**.
+
+## The asymmetry is still the whole design
 
 > **Down is immediate and any distance. Up is one rung, and only with buffer
 > and headroom.**
@@ -36,6 +97,10 @@ Two halves, as the proposal's component map has them: an **estimator** and a
   segment is in the future.
 - **Up needs buffer** (half the target), because climbing during a dip is how
   a player turns a wobble into a stall.
+
+These hold for **every** strategy, which is what the property sweep is for.
+A policy that broke one of them would not be a different trade-off, it would
+be a bug with a name.
 
 ## Two horizons, and why the slow one is 30 seconds
 
@@ -60,11 +125,29 @@ the estimate further than a windfall did.
 resolving in zero milliseconds reports infinite bandwidth and sends the player
 straight to the top rung.
 
-## A byte ceiling is a bitrate ceiling
+Shaka's `SimpleAbrManager` runs the same two-EWMA shape with half-lives of 2s
+and 5s. Five seconds is a third of the horizon here, and a reasonable choice
+for a desktop browser; it is the wrong one for a 2016 television, where the
+cost of a switch is measured in dropped frames rather than in a repaint. **The
+number here was not copied from anywhere — it was fixed by the asymmetry
+property.**
 
-A device holds a number of **bytes**
-([device-profile](../device-profile/SKILL.md)); the buffer wants a number of
-**seconds** ([buffer](../buffer/SKILL.md)). Together they cap bits per second:
+## The four restrictions, each switchable by name
+
+```js
+KissAbr.restrict('resolution', false);   // off
+KissAbr.restrictions();                  // [{name, why, on}, ...]
+```
+
+| Restriction | Excludes a rendition when | Source |
+|---|---|---|
+| `deviceBytes` | it cannot be buffered to target in the memory this set has | learned, [device-profile](../device-profile/SKILL.md) |
+| `bitrateRange` | it is outside a configured floor or ceiling | configured |
+| `resolution` | it is taller or wider than configured | configured |
+| `decode` | **this set has already dropped frames at it** | learned, device-profile |
+
+**A byte ceiling is a bitrate ceiling.** A device holds a number of **bytes**;
+the buffer wants a number of **seconds**. Together they cap bits per second:
 
 ```
 maxBps = deviceByteCap * 8 / bufferTarget
@@ -72,11 +155,118 @@ maxBps = deviceByteCap * 8 / bufferTarget
 
 A rendition above that **cannot be buffered to target however fast the line
 is**, so it is not a candidate. 1.5MB over a 30s target is 400kbps — a 9Mbps
-connection still gets the bottom rung.
+connection still gets the bottom rung. This is the ABR consequence of the
+byte-versus-seconds correction, and the reason those three modules are worth
+having separately: each is a different kind of evidence, and only here do they
+meet.
 
-This is the ABR consequence of the byte-versus-seconds correction, and it is
-the reason those three modules are worth having separately: each is a
-different kind of evidence, and only here do they meet.
+**The decode restriction excludes at or above, not above.** The rendition that
+dropped frames is itself the one that failed, so it goes with the more
+expensive ones rather than surviving as the ceiling. Hence the fields are
+named for the drop (`decodeDropBitrateBps`, `decodeDropHeight`) rather than
+for a cap, and there is no safety factor fudging the boundary.
+
+**Unknown is not a violation.** A rendition with no declared height is not
+excluded by a resolution cap: a manifest that omits it is ordinary, and
+reading the omission as zero would exclude the whole ladder.
+
+**Never empty while the ladder is not.** If every rung is excluded the
+cheapest survives anyway, flagged `forced`. A player with nothing to play is
+worse than a player playing something it was told not to, and a set whose
+profile excludes its own bottom rung has a profile problem — showing a picture
+while saying so is the only useful behaviour.
+
+## The two strategies
+
+### `conservative` — the default, and the one measured on televisions
+
+Throughput, the buffer gate, the one-rung rule. The Shaka shape, and right
+about the common case. It reads two signals and ignores every other one
+deliberately: it is the policy for a device nobody has measured.
+
+### `hybrid` — four signals the first one is blind to
+
+Loading `abr-hybrid.js` is how it is switched on. It registers itself and
+changes nothing until something selects it. **A build that does not ship the
+file is smaller by exactly that much and behaves exactly as it did before**,
+which is the point of a registry on a television.
+
+1. **The decoder.** Segments can arrive on time and still not play. A 2016 set
+   pulling 20Mbps down the wire can fail to decode 1080p50, and no bandwidth
+   estimator will ever discover it — the download was fine, the frames were
+   lost afterwards. *A throughput-only ABR responds to dropped frames by doing
+   nothing at all, forever.* Above 10% dropped, with the network healthy, it
+   steps down **one rung** — the problem is specific to the rendition being
+   played and the one below may decode perfectly. Below 10% but above zero it
+   forbids a climb without forcing a drop: between visibly broken and
+   perfectly clean there is a band where a set is coping and should not be
+   asked to do more.
+2. **What the buffer can afford, against a segment larger than advertised.** A
+   ladder states an *average* and the segment that stalls a player is never
+   the average one. A climb must survive a segment `PEAK_FACTOR` (1.5×) the
+   advertised size out of the buffer *above the two-segment floor*
+   [contracts/buffer](../buffer/SKILL.md) insists on.
+3. **How recently it switched.** The one-rung rule bounds how *far* an
+   oscillation travels and says nothing about how *often*. 3 seconds, from the
+   proposal; Shaka's is 8. The difference is that the one-rung rule is already
+   doing the distance half of the job here.
+4. **Where the playhead is.** Behind the live edge by more than 1.5× the
+   target, a climb is how a player *stays* behind it. At an advert splice, the
+   measurement a climb would stand on was taken from a different encode.
+
+### The invariant that makes switching safe
+
+> **Every rule the hybrid adds can only hold a climb back or force a drop.
+> None of them authorises a climb the conservative strategy would refuse.**
+
+So on identical evidence the hybrid never picks a higher rendition than the
+conservative one. **Swept as a property over 15,120 states, not asserted in
+prose.** That is what makes choosing an algorithm per device safe rather than
+a gamble on whichever was tested more: the richer policy is strictly more
+cautious, and a device given it cannot be made worse off.
+
+It is also why **there is no buffer-based upswitch**, which a reader who knows
+BOLA or BBA will notice at once. A rule that climbs because the buffer is deep
+would break the invariant, and on a set whose memory cliff is the reason it
+got this strategy, *"the buffer is deep"* is the last signal that should be
+encouraging anything. A deliberate omission, not an oversight.
+
+## Which strategy a device gets
+
+```js
+KissAbr.pick(KissProfile.facts(profile, platform, { bitrateBps }))
+// -> { strategy: 'hybrid', reason: 'this set has dropped frames before...' }
+```
+
+**The rule is whether the device has taught us anything, not whether it is
+fast.**
+
+| What the profile knows | Strategy | Why |
+|---|---|---|
+| nothing | `conservative` | Every extra signal the richer policy reads is absent or zero on a set with no profile, and a rule reading a zero it cannot tell from *unknown* is worse than no rule |
+| a decode drop | `hybrid` | The decoder signal has something to say |
+| a stall | `hybrid` | Buffer occupancy is worth weighing as well as throughput |
+| a measured memory cliff | `hybrid` | The restrictions have a real ceiling to apply |
+| — and `abr-hybrid.js` is not loaded | `conservative` | Said out loud rather than failing |
+
+**The choice is re-derived at every decision**, not captured once per load. A
+set that proves a memory cliff halfway through a programme is given the more
+cautious policy for the rest of it rather than at the start of the next one,
+and the change is logged — a player quietly swapping algorithms is the least
+debuggable thing it could do.
+
+`opts.abrStrategy` overrides it. A host that has decided is not second-guessed.
+
+## Startup: where a session begins
+
+A named `startupIndex` wins outright. Otherwise a learned `startupBps` from
+the device profile is turned into a rung *here*, because converting bits per
+second into a rung needs the ladder and the profile has never seen one.
+
+It must be **identical for every strategy** — a startup rendition is a device
+fact, not a policy preference, and two strategies disagreeing about it would
+make the "never above conservative" property meaningless at the one moment a
+viewer is actually waiting.
 
 ## Where switching happens, and where it does not
 
@@ -87,49 +277,114 @@ old sets disagree about whether it exists, let alone works.
 
 **Mid-period switching is the valuable version and is not done.** It needs
 `changeType` or a fresh init segment append mid-flight, on hardware nobody has
-measured. Recorded rather than attempted blind.
+measured. Recorded rather than attempted blind. The switch interval in the
+hybrid strategy is there *for* that work: on this loader it almost never
+fires, because there are not enough opportunities to switch for frequency to
+be a problem.
 
-## Measured in a browser, 2026-12-15
+## Measured in a browser, 2026-12-28
 
-Chrome, `dash-vod-multiperiod-ads` (three periods, a 3-rung ladder each):
+Chrome on macOS, `dash-vod-multiperiod-ads` (three periods, a 3-rung ladder
+each: 980 / 1950 / 3893 kbps), profile persisted and reloaded between runs.
+
+**The conservative strategy, three decisions:**
 
 ```
-abr: video 927kbps -> 1866kbps [rung 0->1 of 3, measured 588197kbps, buffer 31.6/30s]
+abr: using the conservative strategy - nothing learned about this device yet
+abr: video 980kbps -> 1950kbps [rung 0->1 of 3, measured 603017kbps,
+     buffer 27.5/30s, dropped 0%] conservative: up one rung to 1950kbps on a
+     measured 603017kbps with 27.5s buffered
 ```
 
-Every input that produced the decision is in the line, so it can be checked
-against the rules above from a log read off a television. Note what it shows:
-**588 Mbps measured, and it still climbed exactly one rung.** On a fast line
-the estimate is the *pipe*, not sustainable bandwidth, so the only thing
-restraining the ladder is the one-rung rule — which is the conservatism doing
-its job rather than a bug.
+| At | current | measured | buffer | splice | → | reason |
+|---|---|---|---|---|---|---|
+| start | 0 | nothing | 0s | — | 0 | nothing measured yet, starting at the bottom rung |
+| period 2 | 0 | 205 Mbps | 7.5/30s | **yes** | 0 | 7.5s buffered is under the 15s a climb needs |
+| period 3 | 0 | 603 Mbps | 27.5/30s | no | **1** | up one rung |
 
-The ladder itself was the first thing that had to change: the loader
-previously discarded every rendition but the cheapest the moment it found it,
-which made it a probe rather than a player. There was nothing to switch to.
+Note what it shows: **603 Mbps measured, and it still climbed exactly one
+rung.** On a fast line the estimate is the *pipe*, not sustainable bandwidth,
+so the only thing restraining the ladder is the one-rung rule — the
+conservatism doing its job rather than a bug.
+
+**The hybrid strategy, same stream, same three decisions, same switch at the
+same boundary.** The invariant permits equal and forbids higher, and here it
+is equal: none of the four extra rules had anything to bite on, on a desktop
+with a 600 Mbps line and no dropped frames. The affordability figure appears
+in the reason anyway, which is the point — the decision can be checked even
+when nothing restrained it.
+
+### What the run itself taught
+
+**Three things, all now in the code:**
+
+- **A sub-second duration printed as `0s`.** `worst case 0s to fetch 5s of
+  media` reads as a bug in the very log line written to make the decision
+  arguable. On a 600 Mbps line a worst-case 1950kbps segment genuinely takes
+  25 milliseconds. Durations under a second now print two decimals.
+- **The decode observation is usually discarded on a desktop, and that is
+  correct.** Fewer than 120 frames decode between period boundaries when the
+  stream is warm in cache, and
+  [contracts/device-profile](../device-profile/SKILL.md) throws away a ratio
+  built from too few frames. The measurement needs real playback time, which
+  is what a television gives it and a fast desktop does not.
+- **A session can learn a startup estimate of 461 Mbps.** The slow EWMA over a
+  whole session on a desktop against a CDN is genuinely that, and the next
+  session would start at the top rung. On a real 461 Mbps line that is
+  correct. On a television that measured it off a warm cache it is not — and
+  the guard is already there and is not a new rule: the `deviceBytes`
+  restriction excludes any rendition that cannot be buffered to target, which
+  is why a 60 Mbps rung is refused on a 500 Mbps line once a memory cliff is
+  known. The profile's own mitigation is the min-of-five-sessions fold.
 
 ## Enforcement
 
 | Check | Enforces | Command |
 |---|---|---|
-| 13 fixtures | the rules above, case by case | `./build.sh abr` |
-| 7 properties | never climbs more than one rung or while starving, never above throughput, monotonic in bandwidth, always a real index, and a collapse moves the estimate further than a windfall | same |
+| 13 fixtures × every strategy | the rules a policy has to obey to be one | `./build.sh abr` |
+| 9 restriction fixtures × every strategy | which renditions are candidates, and that a rejection names itself | same |
+| 13 hybrid fixtures | each of the four signals, in both directions | same |
+| 4 selection fixtures | which strategy a device gets | same |
+| 13 properties | never climbs more than one rung or while starving, never above throughput, monotonic in bandwidth, always a real index, **always a reason**, a collapse moves the estimate further than a windfall, **the hybrid never exceeds the conservative**, dropped frames never climb, the profile and the ABR agree on one threshold, every restriction changes an answer when switched off, an unknown strategy is refused | same |
 
-The properties are swept over every combination of throughput, buffer depth
-and current rendition that matters. They exist because the expensive ABR
-mistakes are invisible in any single decision.
+The properties are swept over every combination of throughput, buffer depth,
+dropped-frame ratio, segment duration, time since the last switch and current
+rendition that matters. They exist because **the expensive ABR mistakes are
+invisible in any single decision** — and because the registry means the policy
+in use on a television may not be the policy anybody tested.
+
+Two of them are worth naming:
+
+- **"Every restriction changes an answer when switched off."** A seam that
+  cannot be opened is a comment. Each restriction is toggled off, checked for
+  a different answer, and toggled back.
+- **"The profile and the ABR agree on one threshold."** `KissProfile.DROP_RATIO`
+  and `KissAbrHybrid.DROPPED_RATIO` are compared directly. A profile recording
+  a ceiling the ABR never acts on — or an ABR reacting to something the device
+  never remembers — is a split brain that nothing in a log would reveal.
 
 ## What is NOT done
 
 - **Mid-period switching**, as above.
+- **`PEAK_FACTOR` is a stated assumption, not a measurement.** Nothing here
+  has yet measured segment-size variance against advertised bitrate on a real
+  ladder. 1.5 is a reasonable figure for VBR video and it should move to
+  whatever a measurement says.
+- **The hybrid's four rules have not fired on a television.** They fire in
+  fixtures, and they are exercised end to end on a desktop where none of them
+  had anything to bite on. A dated report in
+  [`platforms/reports/`](../../platforms/reports/) from a 2016-era set
+  dropping frames is what would make them *verified* rather than *built*.
 - **Audio never switches in practice.** The policy is track-agnostic, but the
   loader hands it one audio rendition per period on the streams tested.
-- **No startup rendition from the device profile.** `startupIndex` is
-  accepted and nothing supplies it, so every session still begins at the
-  bottom rung. Wiring it is what the learning amendment means by "most
-  zap-time misery is three upshifts in the first eight seconds".
-- **Resolution and codec are ignored.** The ladder is ordered by bitrate
-  alone; a 1080p rung at the same bitrate as a 720p one is indistinguishable
-  here.
-- **`avplayer`, `exoplayer` and `roku` do not use this.** Their frameworks
-  own rendition selection entirely.
+- **Resolution is ordered by bitrate.** The ladder is sorted on bitrate alone,
+  so a 1080p rung at the same bitrate as a 720p one is indistinguishable to a
+  strategy. Only the restrictions read height.
+- **No viewport awareness.** `maxWidth`/`maxHeight` are configuration; nothing
+  derives them from the element's rendered size. Correctly so by default — it
+  is the wrong answer for a player about to go fullscreen.
+- **`avplayer`, `exoplayer` and `roku` do not use any of this.** Their
+  frameworks own rendition selection entirely, and
+  [contracts/client-parity](../client-parity/SKILL.md) records `abr.strategy`
+  and `abr.decodeCeiling` against each of them with the seam each framework
+  does or does not have.

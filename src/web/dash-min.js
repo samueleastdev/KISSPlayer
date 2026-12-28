@@ -646,7 +646,45 @@
     return end > t ? end - t : 0;
   }
 
-  function gapJumper(video, stat, log) {
+  /* WHAT THE DECODER IS ACTUALLY MANAGING, which is the one signal a
+   * throughput estimate cannot contain. Segments can arrive on time and the
+   * frames be lost afterwards, and then the bottleneck is this set rather
+   * than the line - the distinction contracts/abr's decoder rule turns on.
+   *
+   * NULL when the device will not say, which is a real answer and not zero.
+   * Measured 2026-11-28: Tizen 3.0 returns 0 from totalVideoFrames for ever,
+   * so a count of zero means "this set does not report" far more often than
+   * it means "nothing decoded", and treating it as a measurement would hand
+   * contracts/abr a ratio of 0/0 on exactly the televisions it was written
+   * for. contracts/device-profile discards an observation built from too few
+   * frames for the same reason.
+   *
+   * totalVideoFrames counts frames DECODED, and a decoder legitimately runs
+   * ahead of the clock - on the LG it reached 2370 while the playhead read
+   * 74.2. That makes it the wrong number for "how much has been shown" and
+   * the right one for "what fraction of what was decoded got dropped", which
+   * is all this is used for. */
+  function playbackQuality(video) {
+    var q;
+    try {
+      if (video.getVideoPlaybackQuality) {
+        q = video.getVideoPlaybackQuality();
+        if (q && q.totalVideoFrames > 0) {
+          return { dropped: q.droppedVideoFrames || 0, total: q.totalVideoFrames };
+        }
+      }
+    } catch (e) {}
+    /* The prefixed pair predates the spec method and is all some 2016-2018
+       sets have. webkitDecodedFrameCount counts the frames that made it, so
+       the total is the two added together rather than the one. */
+    var d = video.webkitDroppedFrameCount, t = video.webkitDecodedFrameCount;
+    if (typeof d === 'number' && typeof t === 'number' && t + d > 0) {
+      return { dropped: d, total: t + d };
+    }
+    return null;
+  }
+
+  function gapJumper(video, stat, log, onStall) {
     var LIMIT = 0.5;
     var lastTarget = -1, lastAt = 0, lastT = -1, stalledTicks = 0;
     /* Timed, because "it freezes after the preroll" and "it took a while"
@@ -762,6 +800,11 @@
           log('stalled at ' + t.toFixed(3) + ' with a ' + gap.toFixed(3) +
               's hole to ' + next.toFixed(3) + ' -- too big to jump, leaving it visible' +
               ' (ranges ' + rr.join(' | ') + ')');
+          /* A HOLE TOO BIG TO JUMP IS A STALL THE VIEWER SEES, and it is the
+             evidence that throughput alone was not enough on this hardware.
+             Recorded against the device, where contracts/abr reads it as a
+             reason to prefer the policy that weighs buffer occupancy. */
+          if (onStall) onStall();
         }
         return;
       }
@@ -861,6 +904,55 @@
     function observe(o) {
       profile = w.KissProfile.learn(profile, o, platform);
       if (opts.onProfile) { try { opts.onProfile(profile); } catch (e) {} }
+    }
+
+    /* WHICH ABR POLICY THIS SET GETS, and what the decoder has done since the
+     * last time the rendition changed.
+     *
+     * The strategy is not fixed for the load. It is re-derived at every
+     * decision from what the profile knows NOW, so a set that proves a memory
+     * cliff halfway through a programme is given the more cautious policy for
+     * the rest of it rather than at the start of the next one. Logged when it
+     * changes, because a player quietly swapping algorithms is the least
+     * debuggable thing it could do. contracts/abr's pick().
+     *
+     * The dropped-frame ratio is measured SINCE THE LAST SWITCH, not across
+     * the session. A set that dropped frames four minutes ago on a rendition
+     * it is no longer playing is not dropping them now, and a session-wide
+     * ratio both decays away from a problem that is current and remembers one
+     * that is over. Resetting the baseline at every switch is what makes the
+     * number mean "at this rendition". */
+    var abrStrategy = null;
+    var abrSwitchedAt = 0;
+    var decodeBase = null;
+
+    /* WHAT THE LINE SUSTAINED, folded once at the end of a session so the
+     * next one does not start blind. contracts/device-profile keeps the last
+     * few and hands back the lowest, because a startup rendition chosen
+     * optimistically costs a stall in the first seconds of a programme and
+     * one chosen pessimistically costs an upshift nobody sees.
+     *
+     * The SLOW horizon, not the planning figure: this is a claim about the
+     * whole session rather than about the last few segments, and the fast
+     * estimate at the moment playback happens to stop is whatever the final
+     * segment did. Guarded on having enough samples for it to be a claim at
+     * all - a two-segment probe has measured nothing worth remembering. */
+    function learnThroughput() {
+      var hz = w.KissAbr.horizons(estimate);
+      if (hz.samples >= 4 && hz.slow > 0) observe({ kind: 'throughput', bps: hz.slow });
+    }
+
+    function decodeSince() {
+      var q = playbackQuality(video);
+      if (!q) return null;
+      if (!decodeBase) { decodeBase = q; return null; }
+      var dropped = q.dropped - decodeBase.dropped;
+      var total = q.total - decodeBase.total;
+      /* A counter that went backwards is a counter that was reset - a seek, a
+         source change, a set that recycles its decoder at a period boundary.
+         Re-baseline rather than report a negative ratio. */
+      if (dropped < 0 || total <= 0) { decodeBase = q; return null; }
+      return { dropped: dropped, total: total, ratio: dropped / total };
     }
 
     var stat = {
@@ -1111,7 +1203,9 @@
       video.addEventListener('loadeddata', onPlayable, false);
       video.addEventListener('canplay', onPlayable, false);
 
-      var stopGapWatch = gapJumper(video, stat, log);
+      var stopGapWatch = gapJumper(video, stat, log, function () {
+        observe({ kind: 'stall' });
+      });
       var stopFreezeWatch = freezeWatch(video, stat, log);
 
       if (opts.onText && textTracks) opts.onText(textTracks);
@@ -1496,12 +1590,14 @@
           if (pi >= periods.length) {
             log('all periods appended, ' + timelineBase.toFixed(2) + 's contiguous');
             try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+            learnThroughput();
             onStat(stat);
             return;
           }
           if (budget && bufferedSeconds() >= budget) {
             log('budget of ' + budget + 's reached after ' + pi + ' period(s); stopping');
             try { if (ms.readyState === 'open') ms.endOfStream(); } catch (e) {}
+            learnThroughput();
             onStat(stat);
             return;
           }
@@ -1620,22 +1716,68 @@
              * recorded as not done rather than attempted blind on hardware
              * nobody has measured. contracts/abr. */
             if (rep && rep.ladder && rep.ladder.length > 1) {
-              var tp = w.KissAbr.throughput(estimate);
+              var hz = w.KissAbr.horizons(estimate);
+              var tp = hz.plan;
               var cur = -1, li;
               for (li = 0; li < rep.ladder.length; li++) {
                 if (rep.ladder[li] === rep) { cur = li; break; }
               }
-              var pick = w.KissAbr.choose({
+
+              /* Everything this device has taught us, re-read at every
+                 decision rather than captured once: the cliff it fell off,
+                 the rendition it could not decode, what it sustained last
+                 time. contracts/device-profile. */
+              var facts = w.KissProfile.facts(profile, platform,
+                                              { bitrateBps: streamBitrate });
+              var want = opts.abrStrategy || w.KissAbr.pick(facts).strategy;
+              if (want !== abrStrategy) {
+                log('abr: using the ' + want + ' strategy - ' +
+                    (opts.abrStrategy ? 'asked for by the host'
+                                      : w.KissAbr.pick(facts).reason));
+                abrStrategy = want;
+              }
+
+              var dq = tr.kind === 'video' ? decodeSince() : null;
+              var out = w.KissAbr.decide({
+                strategy: abrStrategy,
                 renditions: rep.ladder,
                 current: cur,
                 throughputBps: tp,
+                fastBps: hz.fast,
+                slowBps: hz.slow,
                 bufferedAhead: bufferedAhead(),
                 bufferTarget: aheadTarget(),
+                /* How long one segment is, so a climb can be checked against
+                   the time a worst-case segment of the next rendition would
+                   take rather than against its advertised bitrate alone. */
+                segmentSeconds: segSeconds,
                 /* A byte ceiling is a bitrate ceiling once a buffer depth is
                    wanted, which is the ABR consequence of the byte-versus-
                    seconds correction. contracts/device-profile. */
-                deviceByteCap: (profile && profile.quotaBytes) || 0
+                deviceByteCap: (profile && profile.quotaBytes) || 0,
+                /* What this set has already failed to decode. Not a
+                   bandwidth fact and not recoverable from one. */
+                decodeDropBitrateBps: facts.decodeDropBitrateBps,
+                decodeDropHeight: facts.decodeDropHeight,
+                /* What it is failing to decode right now, at this
+                   rendition. */
+                droppedRatio: dq ? dq.ratio : 0,
+                /* Hysteresis needs a clock and a pure policy cannot have
+                   one, so the caller keeps it. Absent before the first
+                   switch, which the policy reads as "no hysteresis" rather
+                   than as zero. */
+                sinceSwitchSeconds: abrSwitchedAt
+                  ? (Date.now() - abrSwitchedAt) / 1000 : undefined,
+                /* An advert splice. The throughput behind a climb was
+                   measured on one side of it and the encode on the other
+                   side is a different one. */
+                atSplice: !!period.fromXlink,
+                /* Where to begin when nothing has been measured yet, from
+                   what this set sustained in earlier sessions. */
+                startupBps: facts.startupBps
               });
+              var pick = out.index;
+
               if (abrPenalty && pick > 0) {
                 /* A segment failed its retries on the rendition ABR wants.
                    Believing the failure over the throughput estimate is the
@@ -1645,20 +1787,49 @@
                 pick--;
                 abrPenalty = false;
               }
+
+              /* WHAT THE DECODER DID AT THE RENDITION BEING LEFT, recorded
+                 against this device before the baseline is reset. This is the
+                 lesson that outlives the session: the next programme on this
+                 set starts with that rendition already excluded.
+                 contracts/device-profile. */
+              if (dq && tr.kind === 'video') {
+                observe({ kind: 'decode', droppedFrames: dq.dropped,
+                          totalFrames: dq.total, bitrateBps: rep.bandwidth || 0,
+                          height: rep.height || 0 });
+              }
+
               if (pick >= 0 && rep.ladder[pick] && rep.ladder[pick] !== rep) {
                 var was = rep;
                 rep = rep.ladder[pick];
                 rep.ladder = was.ladder;
+                abrSwitchedAt = Date.now();
+                decodeBase = null;
                 /* EVERY INPUT THAT PRODUCED THE DECISION, not just the
                    outcome. An ABR line reading "927 -> 1866" is unarguable
-                   either way; one that also says what was measured and how
-                   full the buffer was can be checked against
-                   contracts/abr by anyone reading a log off a television. */
+                   either way; one that also says what was measured, how full
+                   the buffer was, which policy answered AND WHY can be
+                   checked against contracts/abr by anyone reading a log off a
+                   television. The reason is the whole point: it is the only
+                   form most of these decisions will ever be seen in. */
                 log('abr: ' + tr.kind + ' ' + Math.round(was.bandwidth / 1000) +
                     'kbps -> ' + Math.round(rep.bandwidth / 1000) + 'kbps' +
-                    ' [rung ' + cur + '->' + pick + ' of ' + rep.ladder.length +
+                    ' [rung ' + cur + '->' + out.rung + ' of ' + out.of +
                     ', measured ' + (tp ? Math.round(tp / 1000) + 'kbps' : 'nothing') +
-                    ', buffer ' + bufferedAhead().toFixed(1) + '/' + aheadTarget() + 's]');
+                    ', buffer ' + bufferedAhead().toFixed(1) + '/' + aheadTarget() + 's' +
+                    (dq ? ', dropped ' + Math.round(dq.ratio * 100) + '%' : '') +
+                    '] ' + abrStrategy + ': ' + out.reason);
+              } else if (out.rejected.length) {
+                /* A CANDIDATE DROPPED IN SILENCE IS THE HARDEST ABR BUG
+                   THERE IS - the player simply never picks 1080p and nothing
+                   anywhere says why. Said once per period, not once per
+                   decision. */
+                var rj = [], rji;
+                for (rji = 0; rji < out.rejected.length; rji++) {
+                  rj.push(out.rejected[rji].by + ': ' + out.rejected[rji].why);
+                }
+                log('abr: ' + tr.kind + ' holding, ' + out.rejected.length +
+                    ' rendition(s) not candidates (' + rj.join('; ') + ')');
               }
             }
 

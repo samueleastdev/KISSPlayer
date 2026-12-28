@@ -59,11 +59,47 @@ Having both invites the conflicting pair `target > max`.
 | `droppedFrameThreshold` | `number` | `0.1` | ratio | live | Dropped-frame ratio over a 5 s window that forces a downswitch, for devices that accept a stream they cannot decode |
 | `strategy` | `AbrStrategy \| null` | `null` | — | load | Custom strategy. One function; see §Custom ABR |
 
-The estimator uses **both** EWMAs and takes the minimum when upswitching, the
-maximum when downswitching — pessimistic in both directions. This is the
-standard approach and the reason it is specified here rather than left to the
-implementation is that "which estimate for which direction" is exactly the
-detail that gets lost.
+The estimator uses **both** EWMAs. This section used to say it takes the
+minimum when upswitching and the **maximum** when downswitching, calling that
+"pessimistic in both directions". It is not: taking the maximum on the way
+down makes a player *less* willing to drop, which is optimistic, and it is the
+wrong half of the asymmetry to be optimistic about.
+
+> **Corrected 2026-12-28, and the built behaviour is the correction.**
+> [`contracts/abr`](../../contracts/abr/SKILL.md) takes the **lower of the two,
+> always**. On a collapse the fast estimate is lower and governs; on a windfall
+> the slow one is lower and governs — so the caution is structural rather than
+> a rule anyone has to remember, and there is no "which estimate for which
+> direction" left to get lost.
+
+### What of this section is built
+
+The ES5 implementation in [`src/web/abr.js`](../../src/web/abr.js) and
+[`abr-hybrid.js`](../../src/web/abr-hybrid.js) is the reference for the `mse`
+stack. It is **not** configured through this options object — the proposal's
+config layer does not exist — so the mapping is:
+
+| This option | Built as |
+|---|---|
+| `strategy` | `KissAbr.register()` / `use()` / `pick()`, a registry of named one-function strategies |
+| `startupBitrateBps` | **learned per device** (`startupBps` in the profile), not a constant |
+| `minBitrateBps` / `maxBitrateBps` | the `bitrateRange` restriction |
+| `maxWidth` / `maxHeight` | the `resolution` restriction |
+| `safetyFactor` | `UP_HEADROOM`, 0.80 rather than 0.90 |
+| `upswitchBufferSeconds` | `UP_BUFFER_FRACTION` — **half the buffer target**, not a constant, because the target itself is learned |
+| `emergencyBufferSeconds` | `EMERGENCY_SECONDS` in the hybrid strategy |
+| `switchIntervalMs` | `SWITCH_INTERVAL`, 3s, **upward only** |
+| `fastEwmaHalfLifeSeconds` / `slowEwmaHalfLifeSeconds` | 2s / **30s** — the slow one is longer than proposed, and `./build.sh abr` says why |
+| `droppedFrameThreshold` | the hybrid's decoder rule, plus a **remembered** ceiling in the device profile |
+| `enabled` | — not built; there is no manual pin yet |
+| `viewportAware` | — not built |
+| `downswitchBufferSeconds` | — not built as a separate number: down ignores the buffer entirely |
+
+Two things the implementation added that this section did not describe: a
+**memory-cliff restriction** (a byte ceiling learned from `QuotaExceededError`,
+applied as a bitrate ceiling) and a **reason on every decision**. The second
+one turned out to matter more than any constant in the table.
+[`docs/abr.md`](../abr.md) is the long-form version.
 
 ## `network`
 

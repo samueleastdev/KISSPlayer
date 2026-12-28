@@ -299,6 +299,158 @@
         "deviceAheadCap": 18,
         "confidence": "measured-seconds"
       }
+    },
+    {
+      "name": "a decoder that dropped frames is remembered as a ceiling",
+      "why": "The segments arrived on time and the frames were lost afterwards, so the bottleneck is the decoder and no bandwidth estimator will ever contain it. contracts/abr excludes that rendition AND everything above it, which is the one restriction that is learned rather than configured.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "decode",
+          "droppedFrames": 300,
+          "totalFrames": 1000,
+          "bitrateBps": 3000000,
+          "height": 1080
+        }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 3000000,
+        "decodeDropHeight": 1080,
+        "decodeConfidence": "measured"
+      }
+    },
+    {
+      "name": "clean playback is soft evidence and raises nothing past a known drop",
+      "why": "Same asymmetry as the memory cliff. 'It decoded this time' is the weakest claim there is, and a quieter scene at the same bitrate decodes on hardware that cannot manage a busy one.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "decode",
+          "droppedFrames": 300,
+          "totalFrames": 1000,
+          "bitrateBps": 3000000,
+          "height": 1080
+        },
+        {
+          "kind": "decode",
+          "droppedFrames": 0,
+          "totalFrames": 5000,
+          "bitrateBps": 3000000,
+          "height": 1080
+        }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 3000000,
+        "decodeDropHeight": 1080,
+        "decodeCleanBitrateBps": 0
+      }
+    },
+    {
+      "name": "a drop below a believed clean rendition invalidates the belief",
+      "why": "Otherwise a stale success argues with a fresh failure, and the failure is the one that matters. The clean figure is cleared rather than kept alongside, because a ceiling and a floor that cross describe no device at all.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "decode",
+          "droppedFrames": 0,
+          "totalFrames": 5000,
+          "bitrateBps": 3000000,
+          "height": 1080
+        },
+        {
+          "kind": "decode",
+          "droppedFrames": 300,
+          "totalFrames": 1000,
+          "bitrateBps": 1000000,
+          "height": 720
+        }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 1000000,
+        "decodeCleanBitrateBps": 0
+      }
+    },
+    {
+      "name": "a ratio built from too few frames is discarded, not recorded weakly",
+      "why": "Two dropped frames out of ten is 20% and means nothing - a period boundary, a seek, a tab losing focus. There is no soft version of a ceiling that can never be raised again, so the observation is thrown away rather than written down quietly.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "decode",
+          "droppedFrames": 8,
+          "totalFrames": 20,
+          "bitrateBps": 3000000,
+          "height": 1080
+        }
+      ],
+      "facts": {
+        "decodeDropBitrateBps": 0,
+        "decodeConfidence": "none"
+      }
+    },
+    {
+      "name": "a stall is counted and never forgotten",
+      "why": "A set that has stalled is a set that can stall, and a session that did not is not evidence it has stopped. contracts/abr reads it as a reason to prefer the policy that weighs buffer occupancy.",
+      "profile": null,
+      "observations": [
+        { "kind": "stall" },
+        { "kind": "stall" }
+      ],
+      "facts": {
+        "stalls": 2
+      }
+    },
+    {
+      "name": "the startup estimate is the lowest of the sessions kept, not the latest",
+      "why": "A startup rendition chosen from an optimistic figure costs a stall in the first seconds of a programme, which is the most visible stall there is; chosen from a pessimistic one it costs one upshift, which nobody sees. The two errors are not the same size, so the fold is not symmetric.",
+      "profile": null,
+      "observations": [
+        { "kind": "throughput", "bps": 9000000 },
+        { "kind": "throughput", "bps": 2000000 },
+        { "kind": "throughput", "bps": 6000000 }
+      ],
+      "facts": {
+        "startupBps": 2000000,
+        "sessions": 3
+      }
+    },
+    {
+      "name": "the throughput ring forgets a network the viewer has moved off",
+      "why": "A mean cannot forget. Six sessions on a slow line followed by nothing else would hold a laptop that moved house at its old speed forever, so the oldest is dropped rather than averaged in.",
+      "profile": null,
+      "observations": [
+        { "kind": "throughput", "bps": 500000 },
+        { "kind": "throughput", "bps": 8000000 },
+        { "kind": "throughput", "bps": 8000000 },
+        { "kind": "throughput", "bps": 8000000 },
+        { "kind": "throughput", "bps": 8000000 },
+        { "kind": "throughput", "bps": 8000000 }
+      ],
+      "facts": {
+        "startupBps": 8000000,
+        "sessions": 5
+      }
+    },
+    {
+      "name": "a memory cliff and a decoder ceiling are different hardware",
+      "why": "A set can have a measured cliff and no decode evidence, or the reverse. `confidence` describes the cliff only, so the decode facts carry their own word for how well they are known - or a caller reading one number would believe it covered both.",
+      "profile": null,
+      "observations": [
+        {
+          "kind": "quota",
+          "seconds": 25,
+          "bitrateBps": 200000
+        }
+      ],
+      "context": {
+        "bitrateBps": 200000
+      },
+      "facts": {
+        "confidence": "measured",
+        "decodeConfidence": "none",
+        "stalls": 0,
+        "startupBps": 0
+      }
     }
   ]
 }

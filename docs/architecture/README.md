@@ -501,12 +501,25 @@ works. Benchmarks will say which of those claims survive
 
 #### Amendment, 2026-12-14: what the player is allowed to learn — a proposal
 
-**Nothing in this amendment is built.** `abr/controller.ts`,
-`abr/estimator.ts`, `platform/capabilities.ts` and `platform/quirks.ts` are
-entries in the component map above and nothing else; `src/web/` is still a
-deliberately sequential loader with no scheduler and no ABR. This records the
-shape a learning player should have *before* four stacks invent four answers,
-which is the only cheap moment to decide it.
+**Updated 2026-12-28: part of this amendment is now built, in ES5 rather than
+in the module layout above.** `abr/controller.ts`, `abr/estimator.ts`,
+`platform/capabilities.ts` and `platform/quirks.ts` are still entries in the
+component map and nothing else. But the *shape* this amendment argues for
+exists in `src/web/`: an estimator and a controller split apart
+([`abr.js`](../../src/web/abr.js)), a replaceable strategy behind a registry
+([`abr-hybrid.js`](../../src/web/abr-hybrid.js)), and the device-facts tier
+below as a persisted profile ([`profile.js`](../../src/web/profile.js)) whose
+contents now choose which strategy a television gets. See
+[`docs/abr.md`](../abr.md) and [`contracts/abr`](../../contracts/abr/SKILL.md).
+
+The amendment's own claim — *"the highest-value intelligence here is probably
+not ABR at all; it is not making the same mistake twice on the same
+television"* — is the part that was built first, and it is what the ABR reads
+rather than the other way round.
+
+What follows is the original record of the shape a learning player should have
+*before* four stacks invent four answers, which is the only cheap moment to
+decide it.
 
 The motivating case is live channel switching, where every millisecond is a
 manifest fetch, an init segment, a decoder negotiation and three upshifts the

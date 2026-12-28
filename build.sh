@@ -1408,6 +1408,59 @@ function sweep() {
       }
     }
   }
+
+  // 7. A DECODE DROP NEVER RISES, whichever order the sessions happened in.
+  //    Same asymmetry as the memory cliff and for the same reason: that the
+  //    set managed a rendition once proves nothing about now, and the quieter
+  //    scene is always the one that decoded.
+  const bitrates = [400e3, 1e6, 3e6, 6e6];
+  for (const a of bitrates) {
+    for (const b of bitrates) {
+      const drop = bps => ({ kind: 'decode', droppedFrames: 300, totalFrames: 1000, bitrateBps: bps });
+      const p1 = impl.learn(null, drop(a), plat);
+      const p2 = impl.learn(p1, drop(b), plat);
+      const f1 = impl.facts(p1, plat).decodeDropBitrateBps;
+      const f2 = impl.facts(p2, plat).decodeDropBitrateBps;
+      if (f2 > f1) bad.push(`a drop at ${b} raised the decode ceiling above a drop at ${a}`);
+
+      const ab = impl.facts(p2, plat).decodeDropBitrateBps;
+      const ba = impl.facts(impl.learn(impl.learn(null, drop(b), plat), drop(a), plat), plat).decodeDropBitrateBps;
+      if (ab !== ba) bad.push(`order changed the decode ceiling: ${a} then ${b} = ${ab}, reversed = ${ba}`);
+
+      // Clean playback must never raise it past a known drop, however often
+      // it is offered.
+      let p3 = p2;
+      for (let i = 0; i < 5; i++) {
+        p3 = impl.learn(p3, { kind: 'decode', droppedFrames: 0, totalFrames: 5000, bitrateBps: 6e6 }, plat);
+      }
+      if (impl.facts(p3, plat).decodeDropBitrateBps !== f2) {
+        bad.push(`clean playback moved a measured decode ceiling (${f2} -> ${impl.facts(p3, plat).decodeDropBitrateBps})`);
+      }
+    }
+  }
+
+  // 8. PURITY ACROSS EVERY KIND, including the one that holds an array. A
+  //    stored profile handed in twice must behave the same both times, and an
+  //    array shared with the result would make the second call see the first
+  //    one's work - the one mutation a JSON round-trip of the quota fields
+  //    would never catch.
+  const kinds = [
+    { kind: 'quota', seconds: 20 },
+    { kind: 'held', seconds: 30 },
+    { kind: 'decode', droppedFrames: 300, totalFrames: 1000, bitrateBps: 3e6, height: 1080 },
+    { kind: 'stall' },
+    { kind: 'throughput', bps: 5e6 },
+    { kind: 'firstFrame', ms: 800 }
+  ];
+  for (const o of kinds) {
+    let base = impl.learn(null, { kind: 'throughput', bps: 1e6 }, plat);
+    const snapshot = JSON.stringify(base);
+    const once = JSON.stringify(impl.learn(base, o, plat));
+    const twice = JSON.stringify(impl.learn(base, o, plat));
+    if (JSON.stringify(base) !== snapshot) bad.push(`learn('${o.kind}') mutated its input`);
+    if (once !== twice) bad.push(`learn('${o.kind}') gave two different answers for the same input`);
+  }
+
   return bad;
 }
 
@@ -1419,6 +1472,9 @@ if (problems.length) {
 } else {
   console.log(`  ${G}ok${N}   invariants hold across 49 observation pairs: purity, monotonicity both ways,`);
   console.log(`       ${D}commutativity, the cap always below the cliff, and bytes re-scaling with bitrate while seconds do not${N}`);
+  console.log(`  ${G}ok${N}   a decode ceiling only ever falls, is the same whichever session ran first,`);
+  console.log(`       ${D}and clean playback never raises it - and every one of the six observation${N}`);
+  console.log(`       ${D}kinds leaves its input untouched${N}`);
 }
 
 console.log();
@@ -1426,7 +1482,7 @@ if (failed) {
   console.log(`${R}${failed} device-profile failure(s).${N}`);
   process.exit(1);
 }
-console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 6 invariants.${N}`);
+console.log(`${G}Device profile holds: ${doc.cases.length} case(s) and 8 invariants.${N}`);
 NODE
 }
 
@@ -1592,32 +1648,128 @@ NODE
 check_abr() {
     echo -e "${GREEN}ABR${NC}"
     echo -e "${DIM}contracts/abr: which rendition. Down fast and any distance,${NC}"
-    echo -e "${DIM}up one rung and only with buffer and headroom.${NC}"
+    echo -e "${DIM}up one rung and only with buffer and headroom - and every${NC}"
+    echo -e "${DIM}registered strategy has to obey both.${NC}"
     echo
     command -v node >/dev/null 2>&1 || {
         echo -e "${RED}node is not on PATH; cannot run the reference implementation.${NC}"
         return 1
     }
     CASES="$BASE_DIR/contracts/abr/cases.json" \
-    IMPL="$BASE_DIR/src/web/abr.js" node - <<'NODE'
+    IMPL="$BASE_DIR/src/web/abr.js" \
+    IMPL_HYBRID="$BASE_DIR/src/web/abr-hybrid.js" \
+    IMPL_PROFILE="$BASE_DIR/src/web/profile.js" node - <<'NODE'
 const fs = require('fs');
 const doc = JSON.parse(fs.readFileSync(process.env.CASES, 'utf8'));
+
+// BOTH FILES, ONTO ONE REGISTRY. abr.js carries the estimator, the
+// restrictions and the conservative strategy; abr-hybrid.js registers itself
+// on top. Loading them in this order is exactly what a page does, and a build
+// that ships only the first must still pass every case that does not name the
+// second - which is what makes the registry a real seam rather than a comment.
 const impl = require(process.env.IMPL);
+require(process.env.IMPL_HYBRID);
+const profile = require(process.env.IMPL_PROFILE);
+const hybrid = global.KissAbrHybrid;
+
 const G = '\x1b[0;32m', R = '\x1b[0;31m', D = '\x1b[2m', N = '\x1b[0m';
 let failed = 0;
+const ALL = impl.strategies();
 
-for (const c of doc.cases) {
-  const ladder = c.ladder || doc.ladder;
-  const got = impl.choose(Object.assign({ renditions: ladder }, c.state));
-  if (got !== c.expect) {
-    failed++;
-    console.log(`  ${R}FAIL${N} ${c.name}`);
-    console.log(`       ${D}expected rendition ${c.expect}, got ${got}${N}`);
-    console.log(`       ${D}${c.why}${N}`);
-  } else {
-    const br = ladder[got] ? Math.round(ladder[got].bitrate / 1000) + 'kbps' : '-';
-    console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${got} (${br})${N}`);
+const ladderFor = c => Array.isArray(c.ladder) ? c.ladder
+  : (typeof c.ladder === 'string' ? doc[c.ladder] : doc.ladder);
+const expectFor = (c, s) => (c.expect && typeof c.expect === 'object')
+  ? c.expect[s] : c.expect;
+
+// ---- the rules a strategy has to obey to be one at all -------------------
+//
+// Run against EVERY registered strategy. A table that only ever checked the
+// default would say nothing about the one a television is actually given, and
+// the entire point of a registry is that the thing in use may not be the thing
+// that was tested.
+function runTable(title, cases, only) {
+  if (!cases || !cases.length) return;
+  console.log(`  ${D}${title}${N}`);
+  for (const c of cases) {
+    const ladder = ladderFor(c);
+    const names = only ? [only] : ALL;
+    const results = [];
+    let bad = false;
+
+    for (const s of names) {
+      const want = expectFor(c, s);
+      if (typeof want !== 'number') {
+        failed++;
+        console.log(`  ${R}FAIL${N} ${c.name}`);
+        console.log(`       ${D}no expectation for strategy '${s}'${N}`);
+        bad = true;
+        continue;
+      }
+      const got = impl.decide(Object.assign({ renditions: ladder, strategy: s }, c.state));
+      results.push(`${s} -> ${got.index}`);
+      if (got.index !== want) {
+        failed++;
+        bad = true;
+        console.log(`  ${R}FAIL${N} ${c.name} ${D}[${s}]${N}`);
+        console.log(`       ${D}expected rendition ${want}, got ${got.index}${N}`);
+        console.log(`       ${D}reason given: ${got.reason}${N}`);
+        console.log(`       ${D}${c.why}${N}`);
+      }
+
+      // A REJECTION MUST NAME ITSELF. A candidate silently dropped is the
+      // hardest ABR bug there is: the player simply never picks 1080p and
+      // nothing anywhere says why.
+      for (const by of (c.rejects || [])) {
+        if (!got.rejected.some(r => r.by === by)) {
+          failed++;
+          bad = true;
+          console.log(`  ${R}FAIL${N} ${c.name} ${D}[${s}]${N}`);
+          console.log(`       ${D}expected the '${by}' restriction to reject something and name itself${N}`);
+        }
+      }
+      if ((c.rejects || []).length === 0 && c.rejects && got.rejected.length) {
+        failed++;
+        bad = true;
+        console.log(`  ${R}FAIL${N} ${c.name} ${D}[${s}]${N}`);
+        console.log(`       ${D}nothing should have been rejected, got ${JSON.stringify(got.rejected)}${N}`);
+      }
+      if (typeof c.forced === 'boolean' && got.forced !== c.forced) {
+        failed++;
+        bad = true;
+        console.log(`  ${R}FAIL${N} ${c.name} ${D}[${s}]${N}`);
+        console.log(`       ${D}expected forced=${c.forced}, got ${got.forced}${N}`);
+      }
+      if (!got.reason || typeof got.reason !== 'string') {
+        failed++;
+        bad = true;
+        console.log(`  ${R}FAIL${N} ${c.name} ${D}[${s}]${N}`);
+        console.log(`       ${D}no reason: a decision nobody can argue with from a log is not explainable${N}`);
+      }
+    }
+    if (!bad) console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${results.join(', ')}${N}`);
   }
+  console.log();
+}
+
+runTable('the rules every strategy obeys', doc.cases);
+runTable('restrictions: which renditions are candidates at all', doc.restrictionCases);
+runTable('what the hybrid strategy adds', doc.hybridCases, 'hybrid');
+
+// ---- which strategy a device gets ---------------------------------------
+if (doc.pickCases && doc.pickCases.length) {
+  console.log(`  ${D}which strategy this device should get${N}`);
+  for (const c of doc.pickCases) {
+    const got = impl.pick(c.facts);
+    if (got.strategy !== c.expect) {
+      failed++;
+      console.log(`  ${R}FAIL${N} ${c.name}`);
+      console.log(`       ${D}expected '${c.expect}', got '${got.strategy}' (${got.reason})${N}`);
+      console.log(`       ${D}${c.why}${N}`);
+    } else {
+      console.log(`  ${G}ok${N}   ${c.name} ${D}-> ${got.strategy}${N}`);
+    }
+  }
+  console.log();
 }
 
 // Properties over the whole input space that matters. These are the ones a
@@ -1627,76 +1779,90 @@ function sweep() {
   const ladder = doc.ladder;
   const rates = [0, 50e3, 300e3, 900e3, 1.2e6, 2.5e6, 4e6, 7e6, 20e6];
   const buffers = [0, 2, 10, 20, 40];
+  const rankIn = (list, at) => list.findIndex(r => r.at === at);
 
-  for (const tp of rates) {
+  for (const strategy of ALL) {
+    const pick = st => impl.decide(Object.assign({ renditions: ladder, strategy }, st));
+
+    for (const tp of rates) {
+      for (const buf of buffers) {
+        for (let cur = -1; cur < ladder.length; cur++) {
+          const out = pick({ current: cur, throughputBps: tp,
+            bufferedAhead: buf, bufferTarget: 30 });
+          const got = out.index;
+
+          // 1. Always a real rendition. "Nowhere to go" must never be -1.
+          if (!(got >= 0 && got < ladder.length)) {
+            bad.push(`[${strategy}] chose ${got} with ${ladder.length} renditions`);
+            continue;
+          }
+
+          // 2. NEVER CLIMB MORE THAN ONE RUNG. The single most expensive
+          //    mistake an ABR can make, because the bet is invisible until it
+          //    is lost. Measured over the CANDIDATE list, since a rung that
+          //    was excluded is not a rung you can stand on.
+          if (cur >= 0) {
+            const from = rankIn(out.candidates, cur);
+            const to = rankIn(out.candidates, got);
+            if (from >= 0 && to > from + 1) {
+              bad.push(`[${strategy}] climbed ${to - from} rungs at ${tp}bps, buffer ${buf}`);
+            }
+          }
+
+          // 3. NEVER CLIMB WHILE STARVING. A low buffer may only ever go down
+          //    or stay.
+          if (cur >= 0 && buf < 30 * impl.UP_BUFFER_FRACTION) {
+            const from = rankIn(out.candidates, cur);
+            const to = rankIn(out.candidates, got);
+            if (from >= 0 && to > from) {
+              bad.push(`[${strategy}] climbed with only ${buf}s buffered at ${tp}bps`);
+            }
+          }
+
+          // 4. Never choose above measured throughput UNLESS nothing fits,
+          //    in which case it must be the cheapest rung there is.
+          if (tp > 0 && ladder[got].bitrate > tp) {
+            const cheapest = Math.min.apply(null, ladder.map(r => r.bitrate));
+            if (ladder[got].bitrate !== cheapest) {
+              bad.push(`[${strategy}] chose ${ladder[got].bitrate}bps on a ${tp}bps line`);
+            }
+          }
+
+          // 5. EVERY DECISION IS EXPLAINABLE. Not decoration: a rendition
+          //    change read off a television is the only form most of these
+          //    decisions will ever be seen in.
+          if (!out.reason || out.reason === strategy) {
+            bad.push(`[${strategy}] gave no reason at ${tp}bps, buffer ${buf}, current ${cur}`);
+          }
+        }
+      }
+    }
+
+    // 6. MONOTONIC IN THROUGHPUT. More bandwidth must never select a cheaper
+    //    rendition, or the ladder oscillates for reasons nobody can explain.
     for (const buf of buffers) {
       for (let cur = -1; cur < ladder.length; cur++) {
-        const got = impl.choose({ renditions: ladder, current: cur,
-          throughputBps: tp, bufferedAhead: buf, bufferTarget: 30 });
-
-        // 1. Always a real rendition. "Nowhere to go" must never be -1.
-        if (!(got >= 0 && got < ladder.length)) {
-          bad.push(`chose ${got} with ${ladder.length} renditions`);
-          continue;
-        }
-
-        // 2. NEVER CLIMB MORE THAN ONE RUNG. The single most expensive
-        //    mistake an ABR can make, because the bet is invisible until it
-        //    is lost.
-        if (cur >= 0) {
-          const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
-          const rankOf = i => order.indexOf(i);
-          if (rankOf(got) > rankOf(cur) + 1) {
-            bad.push(`climbed ${rankOf(got) - rankOf(cur)} rungs at ${tp}bps, buffer ${buf}`);
+        let last = -1;
+        for (const tp of rates.slice(1)) {
+          const out = pick({ current: cur, throughputBps: tp,
+            bufferedAhead: buf, bufferTarget: 30 });
+          const rank = rankIn(out.candidates, out.index);
+          if (last >= 0 && rank < last) {
+            bad.push(`[${strategy}] more throughput chose a lower rendition (buffer ${buf}, current ${cur}, at ${tp}bps)`);
           }
-        }
-
-        // 3. NEVER CLIMB WHILE STARVING. A low buffer may only ever go down
-        //    or stay.
-        if (cur >= 0 && buf < 30 * impl.UP_BUFFER_FRACTION) {
-          const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
-          if (order.indexOf(got) > order.indexOf(cur)) {
-            bad.push(`climbed with only ${buf}s buffered at ${tp}bps`);
-          }
-        }
-
-        // 4. Never choose above measured throughput UNLESS nothing fits,
-        //    in which case it must be the cheapest rung there is.
-        if (tp > 0 && ladder[got].bitrate > tp) {
-          const cheapest = Math.min.apply(null, ladder.map(r => r.bitrate));
-          if (ladder[got].bitrate !== cheapest) {
-            bad.push(`chose ${ladder[got].bitrate}bps on a ${tp}bps line`);
-          }
+          last = rank;
         }
       }
     }
   }
 
-  // 5. MONOTONIC IN THROUGHPUT. More bandwidth must never select a cheaper
-  //    rendition, or the ladder oscillates for reasons nobody can explain.
-  for (const buf of buffers) {
-    for (let cur = -1; cur < ladder.length; cur++) {
-      let last = -1;
-      for (const tp of rates.slice(1)) {
-        const got = impl.choose({ renditions: ladder, current: cur,
-          throughputBps: tp, bufferedAhead: buf, bufferTarget: 30 });
-        const order = ladder.map((r, i) => i).sort((a, b) => ladder[a].bitrate - ladder[b].bitrate);
-        const rank = order.indexOf(got);
-        if (last >= 0 && rank < last) {
-          bad.push(`more throughput chose a lower rendition (buffer ${buf}, current ${cur}, at ${tp}bps)`);
-        }
-        last = rank;
-      }
-    }
-  }
-
-  // 6. The estimator must ignore a sample with no elapsed time. A cached
+  // 7. The estimator must ignore a sample with no elapsed time. A cached
   //    segment resolving in zero milliseconds reports infinite bandwidth and
   //    sends the player straight to the top rung.
   const e0 = impl.sample(impl.emptyEstimate(), 1e6, 0, 4);
   if (impl.throughput(e0) !== 0) bad.push('a zero-time sample became a measurement');
 
-  // 7. A collapse must be believed quickly, and a windfall slowly. That
+  // 8. A collapse must be believed quickly, and a windfall slowly. That
   //    asymmetry is the entire reason there are two horizons.
   let e = impl.emptyEstimate();
   for (let i = 0; i < 10; i++) e = impl.sample(e, 5e6 / 8, 1, 4);   // 5 Mbps
@@ -1715,6 +1881,97 @@ function sweep() {
              `collapse moved it to ${fallRatio.toFixed(2)}x - the player is more ` +
              `eager to climb than to fall, which is how an ABR oscillates`);
   }
+
+  // 9. THE PROPERTY THAT MAKES PICKING AN ALGORITHM PER DEVICE SAFE.
+  //
+  //    Every rule the hybrid strategy adds can only hold a climb back or
+  //    force a drop. So on identical evidence it must never choose a HIGHER
+  //    rendition than the conservative one - which means a device that is
+  //    given it cannot be made worse off, and switching strategies is not a
+  //    gamble on which was tested more. Swept over every signal the hybrid
+  //    reads, not just the two the conservative one does.
+  if (ALL.indexOf('hybrid') >= 0) {
+    let compared = 0, lower = 0;
+    for (const tp of rates) {
+      for (const buf of [0, 1, 2, 5, 10, 20, 40]) {
+        for (const dropped of [0, 0.02, 0.2]) {
+          for (const seg of [0, 2, 4, 8]) {
+            for (const since of [0, 1, 5, undefined]) {
+              for (let cur = -1; cur < ladder.length; cur++) {
+                const st = { renditions: ladder, current: cur, throughputBps: tp,
+                  bufferedAhead: buf, bufferTarget: 30, segmentSeconds: seg,
+                  droppedRatio: dropped, sinceSwitchSeconds: since };
+                const c = impl.decide(Object.assign({ strategy: 'conservative' }, st));
+                const h = impl.decide(Object.assign({ strategy: 'hybrid' }, st));
+                const cr = rankIn(c.candidates, c.index);
+                const hr = rankIn(h.candidates, h.index);
+                compared++;
+                if (hr > cr) {
+                  bad.push(`hybrid chose rung ${hr} where conservative chose ${cr} ` +
+                           `(${tp}bps, buffer ${buf}, dropped ${dropped}, segment ${seg}s, ` +
+                           `switched ${since}s ago, current ${cur}): "${h.reason}"`);
+                } else if (hr < cr) lower++;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!(lower > 0)) bad.push(`the hybrid strategy never differed from the conservative one across ${compared} states, so none of its rules fire`);
+  }
+
+  // 10. DROPPED FRAMES NEVER CLIMB. Whatever else a strategy reads, a set
+  //     that is already losing frames must never be asked to decode more.
+  for (const strategy of ALL) {
+    for (let cur = 0; cur < ladder.length; cur++) {
+      const out = impl.decide({ renditions: ladder, strategy, current: cur,
+        throughputBps: 20e6, bufferedAhead: 40, bufferTarget: 30, droppedRatio: 0.3 });
+      const to = rankIn(out.candidates, out.index);
+      const from = rankIn(out.candidates, cur);
+      // The conservative strategy does not read the signal at all, which is
+      // recorded rather than asserted: it is the reason the hybrid exists.
+      if (strategy === 'conservative') continue;
+      if (to > from) bad.push(`[${strategy}] climbed from ${from} to ${to} while dropping 30% of frames`);
+    }
+  }
+
+  // 11. ONE THRESHOLD, NOT TWO. contracts/device-profile records a drop above
+  //     a ratio and contracts/abr reacts above one. If they disagree, a
+  //     profile records a ceiling the ABR never acts on, or an ABR reacts to
+  //     something the device never remembers - a split brain that nothing in
+  //     a log would reveal.
+  if (hybrid && profile.DROP_RATIO !== hybrid.DROPPED_RATIO) {
+    bad.push(`the profile records a drop above ${profile.DROP_RATIO} and the ABR ` +
+             `reacts above ${hybrid.DROPPED_RATIO}`);
+  }
+
+  // 12. THE RESTRICTIONS ARE A SEAM, AND A SEAM THAT CANNOT BE OPENED IS A
+  //     COMMENT. Each one must actually change an answer when switched off,
+  //     or it is not the switchable module it claims to be.
+  const seams = [
+    { name: 'deviceBytes', state: { deviceByteCap: 1500000, bufferTarget: 30 } },
+    { name: 'bitrateRange', state: { maxBitrateBps: 1500000 } },
+    { name: 'resolution', state: { maxHeight: 720 } },
+    { name: 'decode', state: { decodeDropBitrateBps: 3000000 } }
+  ];
+  for (const seam of seams) {
+    const base = Object.assign({ renditions: doc.ladderHd, current: -1,
+      throughputBps: 20e6, bufferedAhead: 25, bufferTarget: 30 }, seam.state);
+    const on = impl.decide(base).index;
+    impl.restrict(seam.name, false);
+    const off = impl.decide(base).index;
+    impl.restrict(seam.name, true);
+    const back = impl.decide(base).index;
+    if (on === off) bad.push(`switching the '${seam.name}' restriction off changed nothing`);
+    if (back !== on) bad.push(`switching the '${seam.name}' restriction back on did not restore it`);
+  }
+
+  // 13. AN UNKNOWN STRATEGY IS REFUSED, NOT QUIETLY DEFAULTED. A typo that
+  //     silently reinstates the default is a configuration bug nobody can see.
+  const was = impl.using();
+  if (impl.use('does-not-exist') !== null) bad.push('an unknown strategy name was accepted');
+  if (impl.using() !== was) bad.push('a refused strategy name still changed the selection');
+
   return bad;
 }
 
@@ -1724,14 +1981,22 @@ if (problems.length) {
   for (const p of problems.slice(0, 6)) console.log(`  ${R}FAIL${N} property: ${p}`);
   if (problems.length > 6) console.log(`       ${D}and ${problems.length - 6} more${N}`);
 } else {
-  console.log(`  ${G}ok${N}   properties: never climbs more than one rung or while starving,`);
-  console.log(`       ${D}never above throughput, monotonic in bandwidth, and a collapse moves${N}`);
-  console.log(`       ${D}the estimate further than a windfall${N}`);
+  console.log(`  ${G}ok${N}   properties, over every registered strategy: never climbs more than`);
+  console.log(`       ${D}one rung or while starving, never above throughput, monotonic in${N}`);
+  console.log(`       ${D}bandwidth, always explains itself, and a collapse moves the estimate${N}`);
+  console.log(`       ${D}further than a windfall${N}`);
+  console.log(`  ${G}ok${N}   the hybrid strategy never chooses a higher rendition than the`);
+  console.log(`       ${D}conservative one on identical evidence, and never climbs while frames${N}`);
+  console.log(`       ${D}are dropping${N}`);
+  console.log(`  ${G}ok${N}   every restriction changes an answer when switched off and restores`);
+  console.log(`       ${D}it when switched back on, and an unknown strategy name is refused${N}`);
 }
 
 console.log();
 if (failed) { console.log(`${R}${failed} ABR failure(s).${N}`); process.exit(1); }
-console.log(`${G}ABR holds: ${doc.cases.length} case(s) and 7 properties.${N}`);
+const total = doc.cases.length + (doc.restrictionCases || []).length +
+  (doc.hybridCases || []).length + (doc.pickCases || []).length;
+console.log(`${G}ABR holds: ${total} case(s) across ${ALL.length} strategies, and 13 properties.${N}`);
 NODE
 }
 

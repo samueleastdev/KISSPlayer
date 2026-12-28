@@ -21,13 +21,21 @@ itself.
 
 **Current state, honestly.** All four stack folders exist and all four hold
 real playback code. None of them is the player the
-[proposal](docs/architecture/README.md) describes: that one has an ABR engine
-and a scheduler, and none of these do. `src/web/` is a deliberately dumb
-sequential loader. `src/apple/` is the most complete — scrub thumbnails,
-subtitles, chapters and a full-screen player. `src/exoplayer/` and
-`src/roku/` hold the playback decisions for their stacks and little else.
-The TypeScript under `src/core/` and `src/*.ts` is the earlier prototype the
-proposal replaces and is not the reference implementation.
+[proposal](docs/architecture/README.md) describes, but `src/web/` is no
+longer the dumb sequential loader it started as: it has one scheduler loop,
+buffer targets, a retry policy, a device profile, and a **modular ABR** —
+an estimator, four switchable restrictions, two named strategies and a
+per-device choice between them ([`docs/abr.md`](docs/abr.md),
+[`contracts/abr`](contracts/abr/SKILL.md)). `src/apple/` is the most complete
+client — scrub thumbnails, subtitles, chapters and a full-screen player.
+`src/exoplayer/` and `src/roku/` hold the playback decisions for their stacks
+and little else. The TypeScript under `src/core/` and `src/*.ts` is the
+earlier prototype the proposal replaces and is not the reference
+implementation.
+
+**What is built is not the same as what is verified.** The ABR runs and is
+measured in a browser; the signals written for old televisions have not fired
+on one. Every document says so in the same words.
 
 **Playback decisions belong in `src/<stack>/`, never in an app.** The probe
 apps and demos under `platforms/` are UI and measurement. If a fix changes how
@@ -42,6 +50,7 @@ decision and those ports drift silently.
 | [`docs/architecture/README.md`](docs/architecture/README.md) | The architecture proposal. Start here |
 | [`docs/architecture.md`](docs/architecture.md) | Code quality standard all code here is held to |
 | [`platforms/README.md`](platforms/README.md) | Device harness: what runs on the real TVs |
+| [`docs/abr.md`](docs/abr.md) | The rendition engine: estimator, restrictions, strategies, and how a device picks one |
 
 The proposal's three load-bearing decisions — protocol knowledge stops at the
 parser, cancellation is structural, one scheduler loop — are not preferences.

@@ -97,7 +97,7 @@
         "adsAsData": "Nothing to express: client-side insertion is impossible on this stack, not deferred. See contracts/client-side-ads.",
         "noDependentFlag": "UNREVIEWED.",
         "staticCapability": "Would always be false and is not exposed. Worth exposing anyway, so a host asks one question of every stack rather than special-casing this one.",
-        "hostHoldsStorage": "Same absence, one step further back: there is no BrightScript port of the fold either, because there is no conformance runner to hold one to."
+        "hostHoldsStorage": "HALF-ANSWERED and recorded as not yet on purpose. The channel does hold storage - KissDeviceProfileStore.brs reads and writes a registry section, and the fold in src/roku never touches it - so the rule's substance is honoured. What is missing is the hand-over: there is nothing for the player to apply, because no ceiling lever has been found on the Video node, so KissPlayer.brs takes no profile. Claiming conformance would imply a hook that is not there."
       }
     }
   }

@@ -209,7 +209,9 @@
         "audio.select",
         "text.discover",
         "text.select",
-        "text.render"
+        "text.render",
+        "profile.store",
+        "profile.observe"
       ],
       "cannot": {
         "probe.report": "The channel is a demo, not a probe. Nothing here emits a kiss-probe/2 report, so there is no report to validate and every other probe.* capability follows from this one.",
@@ -230,10 +232,8 @@
         "csai.sourceTimeBase": "IMPOSSIBLE as client-side insertion, not deferred. Google ships IMA DAI for Roku and no client-side IMA SDK - and DAI is server-side insertion, which is the OTNet path this client already plays. Client-side ads on Roku are the Roku Advertising Framework, which is separate work and which Roku requires for certified ad-supported channels anyway. Verified against Google's platform list 2026-12-08.",
         "demo.rendition": "No field names the video rendition. MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once for the stitched title and carries {measuredBitrate: 39634944, streamBitrate: 128000}. measuredBitrate agrees with ECP's own bandwidth report, so it is throughput in bits per second and is shown as such. streamBitrate is 128000 against a 1080p ladder on a 39 Mbit/s link, which makes it the audio rendition's rate or a bits-per-second value - and in NEITHER case the video rendition in kbps, which is what the meta line claimed when it printed '128000 kbps'. Resolution is not in streamInfo at all. Who chose is reported, because that part is knowable.",
         "abr.strategy": "IMPOSSIBLE, not deferred. The Video node owns the whole ladder and exposes no seam at all - not a factory, not a callback - so implementing this means reimplementing playback, which is the one thing a Roku channel cannot do. The only stack where this word is the right one.",
-        "abr.decodeCeiling": "DEFERRED in part and IMPOSSIBLE in part, and the measurement says which. There is no profile here yet, which is deferred. But MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once per title and carries measuredBitrate and streamBitrate only, nothing per-rendition - so a decode ceiling has no evidence to be built from on this stack unless some other field supplies it. Stalls and throughput are learnable here; a decode ceiling is not. docs/architecture/portable-learning.md, phase 2C.",
-        "resilience.policy": "DEFERRED, and unported. There is no BrightScript conformance runner in this repository, so a hand port would be unchecked - the one thing contracts exist to prevent. The Video node also owns fetching entirely, so even a ported policy would have nothing to apply itself to.",
-        "profile.store": "DEFERRED, and unported: there is no BrightScript conformance runner here, so a hand port of the fold would be unchecked. roRegistrySection is the adapter if that question is answered.",
-        "profile.observe": "PARTLY IMPOSSIBLE, and the measurement says which part. MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once per title and carries measuredBitrate and streamBitrate only, nothing per-rendition - so stalls and throughput are learnable here and a decode ceiling has no evidence to be built from at all."
+        "abr.decodeCeiling": "IMPOSSIBLE, and the measurement says why rather than the roadmap. This client now learns and stores a profile - stalls and throughput - but a decode ceiling has no evidence to be built from: MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08, streamInfo fires once per title carrying measuredBitrate and streamBitrate only and names no rendition. No per-rendition dropped-frame count exists on this stack, so there is nothing to attribute and nothing to cap. The fold carries the branch anyway and discards the observation for want of a denominator, by the same rule the other three obey.",
+        "resilience.policy": "DEFERRED, and unported. There is no BrightScript conformance runner in this repository, so a hand port would be unchecked - the one thing contracts exist to prevent. The Video node also owns fetching entirely, so even a ported policy would have nothing to apply itself to."
       }
     }
   }

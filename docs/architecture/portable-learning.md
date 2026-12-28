@@ -9,9 +9,9 @@
 > | | Status |
 > |---|---|
 > | §4 Phase 0 — verify five SDK claims | **four of five answered from the SDKs, 2026-12-28.** Only the two Roku ones are open |
-> | §4 Phase 1 — the profile ports | **Swift and Java done and gated. Roku deliberately held** |
-> | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku deliberately held** |
-> | §4 Phase 2 — observation sources | **2A (Apple) and 2B (Media3) done and gated. 2C not started** |
+> | §4 Phase 1 — the profile ports | **All three done and gated — Roku included, 2026-12-28** |
+> | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku not ported — now unblocked, not yet done** |
+> | §4 Phase 2 — observation sources | **2A, 2B and 2C all done and gated** |
 > | §4 Phase 3 — applying the ceiling | **Apple and Media3 both done. Roku has no lever** |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
 
@@ -171,7 +171,7 @@ device it came from, dated, exactly as the `streamInfo` finding already did.
 |---|---|---|---|
 | Swift | [`src/apple/KissPlayerKit/DeviceProfile.swift`](../../src/apple/KissPlayerKit/DeviceProfile.swift) | `DeviceProfileCases.swift` — **the first Swift case runner in this repo** | **24 cases, 8 invariants, green** |
 | Java | [`src/exoplayer/com/kissplayer/player/DeviceProfile.java`](../../src/exoplayer/com/kissplayer/player/DeviceProfile.java) | `DeviceProfileCases.java` | **24 cases, 8 invariants, green** |
-| BrightScript | — | — | **deliberately held**, see §7 |
+| BrightScript | [`KissDeviceProfile.brs`](../../src/roku/KissDeviceProfile.brs) | `profile-cases.brs` | **30 cases, 10 translation cases, 8 invariants, green** — landed 2026-12-28 once §7 was answered |
 
 All three implementations read **the same
 [`cases.json`](../../contracts/device-profile/cases.json)**. No new fixtures,
@@ -342,6 +342,35 @@ is the safe direction: *unknown* rather than *wrong*.
 played is every stream filling up for the first time; the listener only counts
 it once the span has media in it.
 
+#### 2C — Roku — **DONE, 2026-12-28**
+
+| | |
+|---|---|
+| Translation | [`KissDeviceProfileObserver.brs`](../../src/roku/KissDeviceProfileObserver.brs) — the same ten fixtures |
+| Storage | [`KissDeviceProfileStore.brs`](../../platforms/roku/source/KissDeviceProfileStore.brs) — `roRegistrySection`, flat keys |
+| Collection | `onStreamInfo` for throughput, `onState` for stalls, in `MainScene.brs` |
+
+**Throughput and stalls, and a decode ceiling that is absent rather than
+deferred.** `streamInfo` fires once per title with `measuredBitrate` and
+`streamBitrate` and names no rendition (measured, Roku Express 4K), so there is
+no evidence to build a ceiling from. `measuredBitrate` was being read, printed
+in the meta line and discarded every run — the fourth instance of the same loop.
+
+**The Event shape is shared anyway, with the decode fields left at zero**, and
+the fold then discards the decode observation for want of a denominator — by
+the same rule that discards one on Apple when the frame rate is unknown. So the
+omission is enforced by a rule all four stacks obey rather than by one file
+remembering to leave something out.
+
+**A rebuffer is not a startup buffer** here either: `buffering` before anything
+has played is every stream filling up, so it is counted only once something has
+played. Written independently of the Media3 listener because the two frameworks
+report state differently and the *rule* is what they share.
+
+The registry is 16KB for a whole channel, so the store writes one short string
+per field — a JSON document of the profile would be most of a kilobyte for no
+gain.
+
 ### Phase 3 — applying what was learned — **Apple DONE, 2026-12-28**
 
 **A learned number is worth nothing until something acts on it.** Until this,
@@ -435,17 +464,28 @@ phase is ever done, do that one.**
 
 ## 7. Open questions this proposal does not answer
 
-- **How does a BrightScript port get checked?** Still open, and **this is why
-  the Roku port was held rather than written.** There is no `brs` runner here
-  and no obvious one to add. Options: a Node reimplementation of the fixture
-  runner driving `roku-deploy`, which is a dependency and a device; a tiny
-  channel that runs `cases.json` on a real Roku and reports through the
-  existing beacon, which is a device-gated check in the spirit of the JDK one;
-  or accept that the Roku profile is **unchecked and say so in the gate
-  output**. Writing the port first and deciding afterwards would have made the
-  default the worst of the three, so `./build.sh profile` carries a comment
-  saying the port is absent on purpose. Roku can also learn the least —
-  §3 — so it is the cheapest one to leave until the question is answered.
+- ~~**How does a BrightScript port get checked?**~~ **ANSWERED: an off-Roku
+  interpreter.** None of the three options this document listed — a Node
+  reimplementation driving `roku-deploy`, a test channel on a real device, or
+  accepting an unchecked port — was the answer. `brs` runs BrightScript on a
+  build machine, which makes it **the same kind of external tool this gate
+  already relies on for `swiftc` and `javac`**: used where present, skipped
+  with a message where not, vendored no more than those are.
+
+  Deliberately **not** `npx -y`, which would install from the network the first
+  time somebody ran a test. A gate that reaches for the internet fails on an
+  aeroplane and succeeds for the wrong reason in CI.
+
+  **It paid for itself on the first run.** `Cdbl()` truncated —
+  `KissProfileNum(1.2)` returned `1` — and because the runner compares both
+  sides through that helper, every fixture with a fractional expectation was
+  passing against itself. The suite was green and was checking nothing about
+  the byte ceiling scaled to a bitrate, which is the whole point of the
+  module. It surfaced because the runner printed `cap 1s` where the other
+  three print `cap 1.2s`: **a gate whose output disagrees with its siblings is
+  worth chasing even when it says ok.** Three other BrightScript facts came out
+  of the same session — `next` is reserved, a bare decimal literal is a Float,
+  and comparing `Invalid` to a number is a runtime error rather than a false.
 - **Is a per-device profile the right key when the network moves?**
   `sustainedBps` is already flagged in `contracts/device-profile` as the one
   field that is not a device fact. Three more stacks storing it makes that

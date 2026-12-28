@@ -133,7 +133,7 @@ mechanisms differ and the rules must not.
 | `mse` | `getVideoPlaybackQuality()` deltas | **reported** — `totalVideoFrames` | the client, by resetting at each switch |
 | `avplayer` | `AVPlayerItemAccessLog`, per event | **derived**: `durationWatched × nominalFrameRate` | **the framework** — `indicatedBitrate` is on the event |
 | `exoplayer` | `AnalyticsListener`, per rendition span | **derived**: `elapsedMs × Format.frameRate` | **the client** — see below |
-| `roku` | nothing per-rendition exists (**measured**) | — | — |
+| `roku` | `streamInfo.measuredBitrate` + the playback state | — | **nothing to attribute** |
 
 **The third column is the one that bites.** `onDroppedVideoFrames(EventTime,
 count, elapsedMs)` says how many frames were lost and over how long, and
@@ -317,7 +317,8 @@ real run shows whether anything does.
 | 24 fixtures | the asymmetry, the byte/seconds distinction, keying, schema rejection, **the decode ceiling, the frame floor, the stall count and the throughput ring** | `./build.sh profile` |
 | 8 invariants over 49 observation pairs | purity, monotonicity both ways, commutativity, cap below the cliff, **bytes re-scale with bitrate while seconds do not**, **a decode ceiling only ever falls and clean playback never raises it**, **every one of the six kinds leaves its input untouched** | same |
 | **The same 24 fixtures against the Swift port** | that `avplayer` folds evidence identically | same |
-| **8 access-log fixtures** | how an `AVPlayerItemAccessLog` becomes observations: per event, never summed, no guessed denominator | same |
+| **10 translation fixtures** | how a framework's report becomes observations: per rendition, never summed, no guessed denominator | same |
+| **The same 30 fixtures against the BrightScript port** | that `roku` folds evidence identically | same |
 | **The same 24 fixtures against the Java port** | that `exoplayer` folds evidence identically | same |
 | That the ABR agrees on the drop threshold | the 10% figure in both files, compared directly | `./build.sh abr` |
 | That a client stores or uses one | the `mse` client does: `abr.strategy` and `abr.decodeCeiling` in [client-parity](../client-parity/SKILL.md) | `./build.sh parity` |
@@ -369,7 +370,7 @@ caps depending on the order somebody tested it in.
   knowledge - the same property that let `TimeBaseCases.java` hold the Java
   time base to one definition of correct.
 
-  **`avplayer` now feeds and stores one; `exoplayer` does not.** As of
+  **All four stacks now have the fold, and three of four feed and store one.** As of
   2026-12-28 the Apple client translates its access log into observations
   ([`DeviceProfileObserver.swift`](../../src/apple/KissPlayerKit/DeviceProfileObserver.swift),
   8 fixtures) and persists the result to `UserDefaults`
@@ -383,12 +384,31 @@ caps depending on the order somebody tested it in.
   is phase 3, and it is the half that makes the loop worth anything -
   **a learned number is worth nothing until something acts on it**, which this
   file has said since the buffer cap taught it.
-- **The Roku port is deliberately absent.** There is no BrightScript
-  conformance runner in this repository and no obvious one to add, so a hand
-  port would be the one thing contracts exist to prevent: unchecked. Roku also
-  measurably learns the least - `streamInfo` carries nothing per-rendition, so
-  a decode ceiling has no evidence to be built from there at all - which makes
-  it the cheapest port to leave until the runner question is answered.
+- ~~**The Roku port is deliberately absent.**~~ It landed 2026-12-28, with its
+  gate. The blocker was that there was no way to check a BrightScript port and
+  a hand port nobody checks is the one thing contracts exist to prevent; the
+  answer was an **off-Roku interpreter**, which is the same kind of external
+  tool this gate already relies on for `swiftc` and `javac`. `./build.sh
+  profile` runs it where one is present and says the port is unchecked where
+  it is not.
+
+  **The interpreter earned its place immediately.** It found that `Cdbl()`
+  truncated — `KissProfileNum(1.2)` returned `1` — and because the runner
+  compares both sides through that helper, **every fixture with a fractional
+  expectation was passing vacuously**. The suite was green and was checking
+  nothing about the one branch that produces a non-integer: the byte ceiling
+  scaled to a stream's bitrate, which is the whole point of the module. It
+  surfaced only because the runner printed `cap 1s` where the other three
+  print `cap 1.2s`. **A gate whose output disagrees with its siblings is worth
+  chasing even when it says ok.**
+- **Roku learns throughput and stalls and cannot learn a decode ceiling.** Not
+  deferred — absent. `streamInfo` fires once per title with `measuredBitrate`
+  and `streamBitrate` and names no rendition, so there is no evidence to build
+  one from. The Event shape is shared anyway with the decode fields left at
+  zero, and **the fold discards the decode observation for want of a
+  denominator** — the same rule that discards one on Apple when the frame rate
+  is unknown, so the omission is enforced by a shared rule rather than by one
+  file remembering to leave something out.
 - **Apple already collects the evidence and throws it away.** `StreamProbe.swift`
   sums dropped frames, stalls and observed bitrate for the probe report and
   discards all three - the identical loop this file closed for the memory

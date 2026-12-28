@@ -1539,11 +1539,40 @@ NODE
         echo -e "${YELLOW}  no JDK; the Java port is unchecked on this machine.${NC}"
     fi
 
-    # The Roku port is NOT here, and that is a decision rather than an
-    # oversight: there is no BrightScript runner in this repository and no
-    # obvious one to add, so a hand port would be unchecked - which is exactly
-    # the drift contracts exist to prevent. See
-    # docs/architecture/portable-learning.md, section 7.
+    echo
+    echo -e "${DIM}contracts/device-profile: the same cases, BrightScript port.${NC}"
+    # THE RUNNER THAT DID NOT EXIST. This port was held back deliberately
+    # because there was no way to check one; the answer turned out to be an
+    # off-Roku interpreter, which is the same kind of external tool this gate
+    # already relies on for swiftc and javac.
+    #
+    # NOT `npx -y`, which would install from the network the first time
+    # somebody ran a test. A gate that reaches for the internet is a gate that
+    # fails on an aeroplane and succeeds for the wrong reason in CI, so this
+    # looks for an interpreter that is already there and says how to get one
+    # when it is not.
+    local brs="${KISS_BRS:-}"
+    [ -n "$brs" ] || brs=$(command -v brs 2>/dev/null)
+    if [ -n "$brs" ] && [ -x "$brs" ]; then
+        local bout="$BUILD/profile-brs"
+        rm -rf "$bout"; mkdir -p "$bout"
+        # Staged together because the runner reads pkg:/cases.json, which an
+        # interpreter maps to the working directory and a real channel maps to
+        # its own package - so one path works in both.
+        cp "$BASE_DIR/src/roku/KissDeviceProfile.brs" \
+           "$BASE_DIR/src/roku/KissDeviceProfileObserver.brs" \
+           "$BASE_DIR/contracts/device-profile/profile-cases.brs" \
+           "$BASE_DIR/contracts/device-profile/cases.json" "$bout/" || return 1
+        ( cd "$bout" && "$brs" KissDeviceProfile.brs KissDeviceProfileObserver.brs \
+            profile-cases.brs ) | tee "$bout/out.txt"
+        grep -q "The BrightScript port holds" "$bout/out.txt" || {
+            echo -e "${RED}  the BrightScript port did not pass.${NC}"
+            return 1
+        }
+    else
+        echo -e "${YELLOW}  no BrightScript interpreter; the Roku port is unchecked here.${NC}"
+        echo -e "${DIM}  npm i -g brs    (or KISS_BRS=/path/to/brs)${NC}"
+    fi
 
 }
 

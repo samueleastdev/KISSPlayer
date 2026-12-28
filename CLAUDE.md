@@ -29,10 +29,10 @@ per-device choice between them ([`docs/abr.md`](docs/abr.md),
 [`contracts/abr`](contracts/abr/SKILL.md)). `src/apple/` is the most complete
 client — scrub thumbnails, subtitles, chapters and a full-screen player.
 `src/exoplayer/` and `src/roku/` hold the playback decisions for their stacks
-and little else - though `src/exoplayer/` and `src/apple/` now also carry
-contract-checked ports of the device profile and the retry policy, each held
-to the same fixtures as the JavaScript and none of them yet called by their
-client ([`docs/architecture/portable-learning.md`](docs/architecture/portable-learning.md)). The TypeScript under `src/core/` and `src/*.ts` is the
+and little else - though `src/exoplayer/`, `src/apple/` and `src/roku/` now also carry
+contract-checked ports of the device profile - all four stacks held to the
+same fixtures, three of them learning and storing from real playback - plus
+ports of the retry policy on two ([`docs/architecture/portable-learning.md`](docs/architecture/portable-learning.md)). The TypeScript under `src/core/` and `src/*.ts` is the
 earlier prototype the proposal replaces and is not the reference
 implementation.
 

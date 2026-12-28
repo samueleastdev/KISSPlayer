@@ -364,6 +364,17 @@ sub onState()
     s = m.video.state
     say("play: state " + s)
 
+    ' A REBUFFER, NOT A STARTUP BUFFER. Every stream buffers before its first
+    ' frame; that is not a stall. Counting it only once something has played is
+    ' the same rule the Media3 listener applies, written here independently
+    ' because the two frameworks report state differently and the RULE is what
+    ' they share. contracts/device-profile.
+    if s = "buffering" and m.kissHasPlayed = true
+        if m.kissStalls = invalid then m.kissStalls = 0
+        m.kissStalls = m.kissStalls + 1
+    end if
+    if s = "playing" then m.kissHasPlayed = true
+
     if s = "playing"
         if m.video.duration > 0
             say("play: ready, duration " + num(Int(m.video.duration)) + "s")
@@ -383,6 +394,47 @@ sub onState()
         if msg = invalid then msg = "(no message)"
         say("play: FAIL " + num(m.video.errorCode) + " — " + msg)
     end if
+end sub
+
+' FOLD WHAT THIS SESSION OBSERVED AND KEEP IT.
+'
+' One event, because there is nothing per-rendition to split it by: the Video
+' node reports measuredBitrate once and names no rendition. The decode fields
+' stay zero and the fold discards the decode observation for want of a
+' denominator - by the same rule that discards one on Apple when the frame rate
+' is unknown, so the omission is enforced rather than remembered.
+sub kissRememberWhatWeLearned()
+    observed = 0
+    if m.kissObservedBitrate <> invalid then observed = m.kissObservedBitrate
+    stalls = 0
+    if m.kissStalls <> invalid then stalls = m.kissStalls
+    if observed <= 0 and stalls <= 0 then return
+
+    platform = KissProfileStorePlatform()
+    before = KissProfileStoreLoad(platform)
+    events = [{
+        durationWatched: 0
+        numberOfStalls: stalls
+        numberOfDroppedVideoFrames: 0
+        indicatedBitrate: 0
+        observedBitrate: observed
+        frameRate: 0
+        height: 0
+    }]
+    after = KissProfileObserveLearn(before, events, 0, 0, platform)
+    if after = invalid then return
+    KissProfileStoreSave(after, platform)
+
+    ' Said out loud, because a channel that quietly remembers something about a
+    ' television is the least debuggable thing it could do.
+    facts = KissProfileFacts(after, platform, invalid)
+    line = "device: learned from this session"
+    if facts.stalls > 0 then line = line + "; " + num(facts.stalls) + " stall(s) remembered"
+    if facts.startupBps > 0
+        line = line + "; startup estimate " + num(Int(facts.startupBps / 1000)) + "kbps from "
+        line = line + num(facts.sessions) + " session(s)"
+    end if
+    say(line)
 end sub
 
 sub onPosition()
@@ -707,6 +759,22 @@ end sub
 sub onStreamInfo()
     info = m.video.streamInfo
     if info = invalid then return
+
+    ' AND NOW IT IS KEPT, not only printed.
+    '
+    ' measuredBitrate was read, shown in the meta line and discarded every
+    ' run - the same loop contracts/device-profile closed for the memory cliff
+    ' on the web, for the access log on Apple and for the analytics listener on
+    ' Android. This is the Roku end of it.
+    '
+    ' THROUGHPUT ONLY. There is no per-rendition field here and no
+    ' dropped-frame count, measured on a Roku Express 4K, so a decode ceiling
+    ' is not learnable on this stack at all - not deferred, absent. Stalls come
+    ' from the playback state below.
+    if info.measuredBitrate <> invalid and info.measuredBitrate > 0
+        m.kissObservedBitrate = info.measuredBitrate
+    end if
+
     bits = ""
     if info.measuredBitrate <> invalid and info.measuredBitrate > 0
         mbps = Int(info.measuredBitrate / 100000.0 + 0.5) / 10.0
@@ -803,6 +871,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         ' behind a list with nothing on screen to pause it. Only when the
         ' player is up; from the list, back still closes the channel.
         if m.video <> invalid and m.video.visible = true
+            kissRememberWhatWeLearned()
             KissPlayer_stop(m.video)
             showLibrary()
             say("status: pick a stream")
@@ -810,6 +879,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
     end if
     if press and key = "home"
+        ' Last chance: Home closes the channel, so anything not written here is
+        ' lost. Written before the stop rather than after, because a stopped
+        ' Video node reports nothing and the session's figures live on m.
+        kissRememberWhatWeLearned()
         if m.video <> invalid then m.video.control = "stop"
     end if
     return false      ' false lets Roku close the channel

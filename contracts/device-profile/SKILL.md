@@ -305,9 +305,18 @@ caps depending on the order somebody tested it in.
   And [abr](../abr/SKILL.md) refuses a 60 Mbps rung even on a 500 Mbps line,
   because 60 Mbps for 30 seconds does not fit in 147 MB. Three contracts,
   one measurement, no guesses.
-- **`avplayer`, `exoplayer` and `roku` have no profile.** Their frameworks own
-  buffering, so the facts worth learning there are different ones - and
-  nobody has asked which.
+- **`avplayer`, `exoplayer` and `roku` have no profile** - but the question
+  of which facts are worth learning there has now been asked, and the answer
+  is mostly *the same ones*. This module is a pure fold with no clock, no
+  storage and no protocol knowledge, which is exactly what makes it portable;
+  the fixtures in `cases.json` are what a port would be held to, the same way
+  `TimeBaseCases.java` already holds the Java time base to this repository's
+  definition of correct.
+  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
+  scopes it. Two findings worth knowing before reading it: **Apple already
+  collects dropped frames, stalls and observed bitrate and throws all three
+  away** (`StreamProbe.swift`), and **Roku measurably cannot learn a decode
+  ceiling at all** - `streamInfo` carries nothing per-rendition.
 - ~~**Only three observations exist.**~~ Six now: `decode`, `stall` and
   `throughput` were added 2026-12-28, which is what let
   [contracts/abr](../abr/SKILL.md) choose a policy per device instead of

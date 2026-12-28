@@ -518,9 +518,16 @@ Three are structural rather than behavioural:
 - **Codec lies and `changeType` support are still not collected**, though the
   conformance panel already asks both questions and throws the answers away —
   the same loop this closed for the memory cliff.
-- **`avplayer`, `exoplayer` and `roku` use none of this.** Their frameworks own
-  rendition selection. [`contracts/client-parity`](../contracts/client-parity/SKILL.md)
-  records `abr.strategy` and `abr.decodeCeiling` against each of them, with the
-  seam each framework does or does not have — Media3 has a
-  `TrackSelection.Factory`, AVPlayer has only `preferredPeakBitRate`, and the
-  Roku `Video` node has nothing at all.
+- **`avplayer`, `exoplayer` and `roku` use none of this** — yet.
+  [`contracts/client-parity`](../contracts/client-parity/SKILL.md) records
+  `abr.strategy` and `abr.decodeCeiling` against each of them, and exactly one
+  of those six entries is a true impossibility: the strategy half on Roku,
+  where the `Video` node owns the ladder and nothing can be inserted into it.
+
+  **What would port is the learning, not the strategies**, and that is the
+  more valuable half anyway — a decode ceiling learned on an Apple TV and
+  applied through `preferredPeakBitRate` beats a strategy that cannot run
+  there at all. [`docs/architecture/portable-learning.md`](architecture/portable-learning.md)
+  scopes the whole thing: `profile.js` is a pure fold held to 24 shared
+  fixtures, so a Swift and a Java port are checked rather than trusted — the
+  pattern `TimeBaseCases.java` and `AdBadgeCases.java` already use.

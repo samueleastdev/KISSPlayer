@@ -390,8 +390,12 @@ Two of them are worth naming:
 - **No viewport awareness.** `maxWidth`/`maxHeight` are configuration; nothing
   derives them from the element's rendered size. Correctly so by default — it
   is the wrong answer for a player about to go fullscreen.
-- **`avplayer`, `exoplayer` and `roku` do not use any of this.** Their
-  frameworks own rendition selection entirely, and
+- **`avplayer`, `exoplayer` and `roku` do not use any of this**, and
   [contracts/client-parity](../client-parity/SKILL.md) records `abr.strategy`
   and `abr.decodeCeiling` against each of them with the seam each framework
-  does or does not have.
+  does or does not have. Only **one** of those six entries is a true
+  impossibility — the strategy half on Roku, where the `Video` node owns the
+  ladder. The rest are deferred, and
+  [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
+  scopes what porting them would take. The short version: **the learning ports
+  and the strategies do not**, so the dull half is the valuable one.

@@ -2387,9 +2387,28 @@ NODE
         echo -e "${YELLOW}  no JDK; the Java port is unchecked on this machine.${NC}"
     fi
 
-    # No Roku port, for the reason in docs/architecture/portable-learning.md
-    # section 7: there is no BrightScript conformance runner here, so a hand
-    # port would be unchecked - which is the drift contracts exist to prevent.
+    echo
+    echo -e "${DIM}contracts/resilience: the same cases, BrightScript port.${NC}"
+    # Same shape as the device-profile gate, and enabled by the same thing: an
+    # off-Roku interpreter, used where present and skipped with a message where
+    # not. Never installed from the network by a test run.
+    local brs="${KISS_BRS:-}"
+    [ -n "$brs" ] || brs=$(command -v brs 2>/dev/null)
+    if [ -n "$brs" ] && [ -x "$brs" ]; then
+        local bout="$BUILD/resilience-brs"
+        rm -rf "$bout"; mkdir -p "$bout"
+        cp "$BASE_DIR/src/roku/KissRetryPolicy.brs" \
+           "$BASE_DIR/contracts/resilience/retry-cases.brs" \
+           "$BASE_DIR/contracts/resilience/cases.json" "$bout/" || return 1
+        ( cd "$bout" && "$brs" KissRetryPolicy.brs retry-cases.brs ) | tee "$bout/out.txt"
+        grep -q "The BrightScript port holds" "$bout/out.txt" || {
+            echo -e "${RED}  the BrightScript port did not pass.${NC}"
+            return 1
+        }
+    else
+        echo -e "${YELLOW}  no BrightScript interpreter; the Roku port is unchecked here.${NC}"
+        echo -e "${DIM}  npm i -g brs    (or KISS_BRS=/path/to/brs)${NC}"
+    fi
 
 }
 

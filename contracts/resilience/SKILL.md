@@ -18,13 +18,14 @@ own header said so: *"strictly sequential, no ABR, no recovery, no retry."*
 
 Three decisions, and the first is the one that matters.
 
-## Three implementations, one definition of correct
+## Four implementations, one definition of correct
 
 | | Implementation | Checked by |
 |---|---|---|
 | `mse` | [`src/web/retry.js`](../../src/web/retry.js) — **the reference, and the only one wired into a player** | the JavaScript gate |
 | `avplayer` | [`RetryPolicy.swift`](../../src/apple/KissPlayerKit/RetryPolicy.swift) | `RetryPolicyCases.swift` |
 | `exoplayer` | [`RetryPolicy.java`](../../src/exoplayer/com/kissplayer/player/RetryPolicy.java) | `RetryPolicyCases.java` |
+| `roku` | [`KissRetryPolicy.brs`](../../src/roku/KissRetryPolicy.brs) | `retry-cases.brs`, via an off-Roku interpreter |
 
 `./build.sh resilience` runs all three against **this directory's
 `cases.json`**, and skips rather than passing where a toolchain is absent — a
@@ -42,9 +43,10 @@ here, so on those stacks this is a checked definition rather than a working
 loop. [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
 is where it gets wired, and
 [contracts/client-parity](../client-parity/SKILL.md) records it as deferred
-rather than impossible. **There is no Roku port**: there is no BrightScript
-conformance runner in this repository, so a hand port would be unchecked,
-which is the drift contracts exist to prevent.
+rather than impossible. **The Roku port landed 2026-12-29**, once an off-Roku
+interpreter answered the question that had kept it out — the same external
+tool the device-profile gate uses, skipped with a message where absent and
+never installed from the network by a test run.
 
 ## 1. Classify — is this worth asking about at all
 
@@ -170,6 +172,7 @@ recover: downshift - retries spent; trying a cheaper rendition
 | 5 properties | **jitter spreads a 3000-client fleet that failed together**, every sequence terminates, fatals are never retried at any attempt, timeouts are bounded and ordered, `nextStep` always answers | same |
 | **The same 25 fixtures and 5 properties against the Swift port** | that `avplayer` classifies, backs off and degrades identically | same |
 | **The same 25 fixtures and 5 properties against the Java port** | that `exoplayer` does | same |
+| **The same 25 fixtures and 5 properties against the BrightScript port** | that `roku` does | same |
 
 The first property is the retry storm, expressed as a number: without jitter
 all 3000 clients land in one 25ms bucket; with it, no bucket holds more than

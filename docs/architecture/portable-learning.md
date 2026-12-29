@@ -10,7 +10,7 @@
 > |---|---|
 > | §4 Phase 0 — verify five SDK claims | **four of five answered from the SDKs, 2026-12-28.** Only the two Roku ones are open |
 > | §4 Phase 1 — the profile ports | **All three done and gated — Roku included, 2026-12-28** |
-> | §4 Phase 1b — the retry policy ports | **Swift and Java done and gated. Roku not ported — now unblocked, not yet done** |
+> | §4 Phase 1b — the retry policy ports | **All three done and gated — Roku included, 2026-12-29** |
 > | §4 Phase 2 — observation sources | **2A, 2B and 2C all done and gated** |
 > | §4 Phase 3 — applying the ceiling | **Apple and Media3 both done. Roku has no lever** |
 > | §4 Phase 4 — strategies | not recommended, unchanged |
@@ -241,7 +241,7 @@ made it testable.
 |---|---|---|---|
 | Swift | [`RetryPolicy.swift`](../../src/apple/KissPlayerKit/RetryPolicy.swift) | `RetryPolicyCases.swift` | **25 cases, 5 properties, green** |
 | Java | [`RetryPolicy.java`](../../src/exoplayer/com/kissplayer/player/RetryPolicy.java) | `RetryPolicyCases.java` | **25 cases, 5 properties, green** |
-| BrightScript | — | — | **held**, same reason as §7 |
+| BrightScript | [`KissRetryPolicy.brs`](../../src/roku/KissRetryPolicy.brs) | `retry-cases.brs` | **25 cases, 5 properties, green** — landed 2026-12-29 |
 
 The properties are the interesting part, because they are **fleet** properties
 rather than per-decision ones: three thousand clients that failed at the same

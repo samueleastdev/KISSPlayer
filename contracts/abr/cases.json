@@ -204,6 +204,12 @@
       "expect": 1
     },
     {
+      "name": "a comfortable climb still happens, which pins the peak factor from above",
+      "why": "The case above pins PEAK_FACTOR from BELOW - set it under about 1.34 and that climb stops being blocked. Nothing pinned it from above, so an absurd value would have passed the suite by being merely more conservative. Here 9Mbps carries a 3Mbps rung with the buffer at the floor and an 8s segment: affordable at anything up to about 3x, blocked above it. The constant now lives inside a bracket a fixture can defend rather than only inside a comment.",
+      "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 16, "bufferTarget": 30, "segmentSeconds": 8 },
+      "expect": 2
+    },
+    {
       "name": "no climb within the switch interval",
       "why": "The one-rung rule bounds how far an oscillation travels and says nothing about how often. A player changing rendition at every opportunity is visibly worse than one that sat still, even when every single decision was defensible.",
       "state": { "current": 1, "throughputBps": 9000000, "bufferedAhead": 25, "bufferTarget": 30, "sinceSwitchSeconds": 1 },

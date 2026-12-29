@@ -208,11 +208,11 @@ which is the point of a registry on a television.
    forbids a climb without forcing a drop: between visibly broken and
    perfectly clean there is a band where a set is coping and should not be
    asked to do more.
-2. **What the buffer can afford, against a segment larger than advertised.** A
-   ladder states an *average* and the segment that stalls a player is never
-   the average one. A climb must survive a segment `PEAK_FACTOR` (1.5×) the
+2. **What the buffer can afford, against a segment larger than advertised.**
+   A climb must survive a segment `PEAK_FACTOR` (**1.7×, measured**) the
    advertised size out of the buffer *above the two-segment floor*
-   [contracts/buffer](../buffer/SKILL.md) insists on.
+   [contracts/buffer](../buffer/SKILL.md) insists on. See below — the factor
+   was an assumption and is not one any more.
 3. **How recently it switched.** The one-rung rule bounds how *far* an
    oscillation travels and says nothing about how *often*. 3 seconds, from the
    proposal; Shaka's is 8. The difference is that the one-rung rule is already
@@ -399,6 +399,66 @@ preferredPeakBitRate, it will be reduced as much as possible while continuing
 to play the item"*. So a ceiling applied there is honoured where it can be and
 not guaranteed, and a client must not report it as enforced.
 
+### `PEAK_FACTOR` is measured, 2026-12-29
+
+It was **1.5 and recorded as a stated assumption**, with a note that it should
+move to whatever a measurement said. It said 1.7.
+
+[`research/2026-12-29-segment-size-variance.md`](../../research/2026-12-29-segment-size-variance.md)
+is the artefact: 19 renditions across **four distinct public DASH sources**,
+500+ segments downloaded and divided by the `@bandwidth` their manifests
+declared.
+
+> **The same attribute means different things to different packagers**, and
+> that is what makes the rule necessary rather than merely cautious.
+
+| Source | Rungs | Segments | median | **max** | over 1.0 |
+|---|---|---|---|---|---|
+| Akamai `bbb_30fps` | 10 | 500 | 0.78 | **1.00** | 3 of 500 |
+| Axinom MultiDRM | 5 | 125 | 0.99 | **1.22** | 59 of 125 |
+| nomor `5_1c` | 3 | 75 | 1.05 | **1.69** | 45 of 75 |
+| livesim2 `testpic_2s` | 1 | 25 | 0.54 | **0.55** | 0 of 25 |
+
+On Akamai `@bandwidth` is a genuine ceiling — 500 segments, three over it, all
+by under 1%. On Axinom it is roughly the mean. On nomor it is optimistic: the
+median *exceeds* it and one segment ran **69% over**. **A player cannot read
+`@bandwidth` and tell which of those it is holding**, which is precisely why a
+climb has to be checked against something larger than the number.
+
+**1.7 covers the worst segment seen anywhere in that sample**, and it covers
+the max rather than the p95 because the trade is asymmetric: a factor under
+the real peak costs a stall, a factor over it costs an upshift deferred by one
+decision. Seconds of black against a few seconds of softer picture is not a
+close call.
+
+**And the cheapest rung overshoots most** — on the nomor asset, 1.69× at
+980kbps falling monotonically to 1.29× at 3893kbps. A low bitrate target is
+the hardest for an encoder to hold, so **the rung an ABR drops to in an
+emergency is the one most likely to exceed its advertised rate**, exactly
+where the buffer is thinnest. One asset shows it and Axinom's ladder does not,
+so it is recorded rather than acted on: if it generalises it argues for a
+rung-dependent factor, which nothing measured yet supports well enough to
+build.
+
+**The Apple access log was the obvious instrument and is the wrong one.**
+`indicatedAverageBitrate` and `averageVideoBitrate` arrive in the same record —
+declared against observed — but both are *averages over an access-log event*,
+and an average cannot contain a peak. The `mse` stack is the right instrument
+because it does its own loading and knows each segment's exact byte length.
+
+#### The constant is bracketed by fixtures, not only by prose
+
+Two hybrid cases now pin it from **both** sides, which it was not before:
+
+- *"a segment larger than advertised must still fit in the buffer"* fails if the
+  factor drops below about **1.34**.
+- *"a comfortable climb still happens"* fails if it rises above about **3**.
+
+Verified by setting it to 1.2 and 4.0 and watching `./build.sh abr` fail both
+ways. Before the second fixture existed, an absurdly large value would have
+passed the suite by being merely more conservative — which is the shape of
+mistake a conservative-by-default design is least likely to notice.
+
 ### The conversion happens once
 
 An exclusive *"drops at or above here"* becomes an inclusive *"allow up to
@@ -422,10 +482,11 @@ three chances to be subtly wrong. The rule:
 ## What is NOT done
 
 - **Mid-period switching**, as above.
-- **`PEAK_FACTOR` is a stated assumption, not a measurement.** Nothing here
-  has yet measured segment-size variance against advertised bitrate on a real
-  ladder. 1.5 is a reasonable figure for VBR video and it should move to
-  whatever a measurement says.
+- ~~**`PEAK_FACTOR` is a stated assumption, not a measurement.**~~ Measured
+  2026-12-29 and moved to 1.7; see above. What remains assumed is its
+  *generality*: four public test streams are not a production encoder ladder,
+  and the figure should be re-measured against whatever a deployment actually
+  serves.
 - **The hybrid's four rules have not fired on a television.** They fire in
   fixtures, and they are exercised end to end on a desktop where none of them
   had anything to bite on. A dated report in

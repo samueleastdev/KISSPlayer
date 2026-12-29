@@ -108,11 +108,24 @@
    * and the buffer is predicted to GROW. That prediction is only ever wrong
    * in one direction, and 1.5 is what it is wrong by.
    *
-   * It is a stated assumption and not a measurement. Nothing in this
-   * repository has yet measured segment-size variance against advertised
-   * bitrate on a real ladder; when something does, this number should move
-   * to whatever it says. Recorded in contracts/abr as exactly that. */
-  var PEAK_FACTOR = 1.5;
+   * MEASURED 2026-12-29, and it moved. It was 1.5 and recorded as a stated
+   * assumption; 19 renditions across four public DASH sources, 500+ segments,
+   * say the worst single segment ran 69% over its advertised rate.
+   * research/2026-12-29-segment-size-variance.md has the table.
+   *
+   * THE SAME ATTRIBUTE MEANS DIFFERENT THINGS TO DIFFERENT PACKAGERS, which
+   * is what makes the rule necessary at all. On the Akamai ladder @bandwidth
+   * is a genuine ceiling - 500 segments, three over it, all by under 1%. On
+   * Axinom it is roughly the mean: half the segments exceed it, by up to 22%.
+   * On nomor it is optimistic: the MEDIAN exceeds it and one segment was 1.69x.
+   * A player cannot read @bandwidth and tell which of those it is holding.
+   *
+   * 1.7 covers the worst segment seen anywhere in that sample. The trade is
+   * asymmetric and that is why it covers the max rather than the p95: a factor
+   * under the real peak costs a stall, and a factor over it costs an upshift
+   * deferred by one decision. Seconds of black against a few seconds of softer
+   * picture is not a close call. */
+  var PEAK_FACTOR = 1.7;
 
   /* How far behind the live edge is far enough to stop climbing. A bigger
      rendition takes longer to fetch, and a player that is already late does

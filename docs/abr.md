@@ -214,7 +214,7 @@ exactly that much and behaves exactly as it did before.
 | # | Signal | What it does |
 |---|---|---|
 | 1 | **Dropped frames** | > 10% with a healthy network: down one rung, because this is the decoder and not the line. > 0%: no climb. |
-| 2 | **Buffer vs. a worst-case segment** | A climb must survive a segment 1.5× the advertised size out of the buffer *above the two-segment floor*. |
+| 2 | **Buffer vs. a worst-case segment** | A climb must survive a segment **1.7×** the advertised size — measured, not assumed — out of the buffer *above the two-segment floor*. |
 | 3 | **Time since the last switch** | No climb within 3s. |
 | 4 | **Playhead position** | No climb more than 1.5× the latency target behind the live edge, and none across an advert splice. |
 
@@ -237,9 +237,11 @@ to that, and the log line is worth more than a pretence.
 
 #### Why a worst-case segment, not the advertised bitrate
 
-A ladder states an **average**. The segment that stalls a player is never the
-average one: a high-motion segment in the same rendition can be half again the
-size of a static one.
+A ladder states an **average** — sometimes. Measured across four public DASH
+sources on 2026-12-29, `@bandwidth` is a hard ceiling on one packager,
+approximately the mean on another, and optimistic on a third, where the median
+segment exceeded it and one ran **69% over**. A player cannot read the
+attribute and tell which it is holding.
 
 This correction is what makes the affordability rule mean anything. Without it
 the rule cannot fire at all — a climb already requires the rendition to fit
@@ -248,7 +250,7 @@ is predicted to arrive in 0.8 of real time and the buffer is predicted to
 *grow*. That prediction is only ever wrong in one direction.
 
 ```
-predicted = bitrate * 1.5 * segmentSeconds / throughput
+predicted = bitrate * 1.7 * segmentSeconds / throughput
 slack     = max(0, bufferedAhead - 2 * segmentSeconds)
 affordable if predicted <= segmentSeconds + slack
 ```
@@ -398,7 +400,7 @@ arguable.
 | Initial estimate | 500 kbps default | **learned per device**, or the bottom rung |
 | Memory ceiling | — | a byte cliff learned from `QuotaExceededError`, applied as a bitrate ceiling |
 | Dropped frames | restrictions in recent versions | **a first-class signal: down one rung, and a remembered ceiling across sessions** |
-| Segment-size variance | — | a 1.5× worst case a climb must survive |
+| Segment-size variance | — | a **measured** 1.7× worst case a climb must survive |
 | Advert splices | — | no climb across one |
 | Replaceable | `abrFactory` | a registry of named one-function strategies, **swept by the same contract suite** |
 | Per-device choice | — | `pick(deviceFacts)` |
@@ -504,9 +506,11 @@ Three are structural rather than behavioural:
   `changeType()` or a fresh init append mid-flight, on hardware nobody has
   measured. The switch interval exists *for* that work and almost never fires
   without it.
-- **`PEAK_FACTOR = 1.5` is a stated assumption, not a measurement.** Nothing
-  here has measured segment-size variance against advertised bitrate on a real
-  ladder.
+- ~~**`PEAK_FACTOR = 1.5` is a stated assumption, not a measurement.**~~
+  Measured 2026-12-29 across four public DASH sources and moved to **1.7**:
+  [`research/2026-12-29-segment-size-variance.md`](../research/2026-12-29-segment-size-variance.md).
+  What remains assumed is its generality — four test streams are not a
+  production ladder.
 - **Resolution is not part of the ordering.** The ladder sorts on bitrate
   alone, so a 1080p rung at the same bitrate as a 720p one is
   indistinguishable to a strategy. Only the restrictions read height.

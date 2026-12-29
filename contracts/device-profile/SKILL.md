@@ -378,12 +378,12 @@ caps depending on the order somebody tested it in.
   The Java port is still a checked definition with nothing feeding it. See
   [`docs/architecture/portable-learning.md`](../../docs/architecture/portable-learning.md)
   phase 2.
-- **Nothing APPLIES what Apple learns.** The ceiling is learned, stored and
-  logged; it is not handed to `preferredPeakBitRate`, so a set that drops
-  frames is remembered and then asked the same question again next time. That
-  is phase 3, and it is the half that makes the loop worth anything -
-  **a learned number is worth nothing until something acts on it**, which this
-  file has said since the buffer cap taught it.
+- ~~**Nothing APPLIES what Apple learns.**~~ Phase 3 landed 2026-12-28: the
+  ceiling now reaches `preferredPeakBitRate` and `preferredMaximumResolution`
+  on Apple and `setMaxVideoBitrate`/`setMaxVideoSize` on Media3, converted once
+  in `facts()` and checked by six shared fixtures. **Roku is the exception and
+  always will be** - no lever has been found on the Video node, so what it
+  learns informs nothing yet.
 - ~~**The Roku port is deliberately absent.**~~ It landed 2026-12-28, with its
   gate. The blocker was that there was no way to check a BrightScript port and
   a hand port nobody checks is the one thing contracts exist to prevent; the

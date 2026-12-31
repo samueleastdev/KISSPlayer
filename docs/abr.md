@@ -501,14 +501,16 @@ Three are structural rather than behavioural:
   anything to bite on. A dated report in
   [`platforms/reports/`](../platforms/reports/) from a 2016-era set dropping
   frames is what would make them **verified** rather than **built**.
-- **Mid-period switching.** Rendition changes happen at period boundaries only,
-  because a boundary is already an init-segment boundary here. Mid-period needs
-  `changeType()` or a fresh init append mid-flight, on hardware nobody has
-  measured. The switch interval exists *for* that work and almost never fires
-  without it.
+- ~~**Mid-period switching.**~~ Landed 2026-12-31 for the same-codec case,
+  measured first:
+  [`docs/measurements/2026-12-31-mid-period-switching.md`](../docs/measurements/2026-12-31-mid-period-switching.md).
+  A fresh init append mid-`SourceBuffer` is sufficient and needs no
+  `changeType`. **A differing-codec switch is still deferred to a boundary**,
+  because that case provably needs `changeType`, which is measured absent on
+  webOS 53 and Tizen 3.0. Not verified on a television.
 - ~~**`PEAK_FACTOR = 1.5` is a stated assumption, not a measurement.**~~
   Measured 2026-12-29 across four public DASH sources and moved to **1.7**:
-  [`research/2026-12-29-segment-size-variance.md`](../research/2026-12-29-segment-size-variance.md).
+  [`docs/measurements/2026-12-29-segment-size-variance.md`](../docs/measurements/2026-12-29-segment-size-variance.md).
   What remains assumed is its generality — four test streams are not a
   production ladder.
 - **Resolution is not part of the ordering.** The ladder sorts on bitrate

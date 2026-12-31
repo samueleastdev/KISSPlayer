@@ -111,7 +111,7 @@
    * MEASURED 2026-12-29, and it moved. It was 1.5 and recorded as a stated
    * assumption; 19 renditions across four public DASH sources, 500+ segments,
    * say the worst single segment ran 69% over its advertised rate.
-   * research/2026-12-29-segment-size-variance.md has the table.
+   * docs/measurements/2026-12-29-segment-size-variance.md has the table.
    *
    * THE SAME ATTRIBUTE MEANS DIFFERENT THINGS TO DIFFERENT PACKAGERS, which
    * is what makes the rule necessary at all. On the Akamai ladder @bandwidth

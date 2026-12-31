@@ -85,4 +85,10 @@ platforms/build/roku/
 # Background reading and vendor claims kept for context, never published.
 # Someone else's marketing is not this repository's documentation, and the
 # numbers in it are unverified by anything here.
+#
+# OUR OWN measurements are the opposite case and belong in
+# docs/measurements/, which IS committed - a contract that cites evidence
+# nobody can read is a claim without an artefact. Two of them were written
+# here by mistake and moved out on 2026-12-31; the distinction is who
+# produced the number.
 /research/

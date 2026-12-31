@@ -41,7 +41,8 @@
     "abr.decodeCeiling": "Remember a rendition this set could not decode and stop offering it. Dropped frames are not a bandwidth fact: the segments arrived on time and the decoder lost the frames afterwards, so no throughput estimator contains the signal and a throughput-only ABR responds by doing nothing at all",
     "resilience.policy": "Recover from a failed request instead of abandoning playback: classify whether a failure is worth asking about again, back off with jitter, and degrade to the cheapest survivable option when retries are spent. A 404 is permanent on VOD and means 'not published yet' at the live edge, and getting that backwards either abandons a healthy live stream or hammers a server forever",
     "profile.store": "Keep what a device has taught the player between sessions, so the same television is not asked the same question twice. Storage is per-platform and belongs to the host, which is the one thing contracts/player-api permits a player to ask an application for",
-    "profile.observe": "Turn what the playback stack measured - dropped frames, stalls, sustained throughput - into observations the device profile can fold. The sources disagree per framework and the rules do not: one observation per rendition, and a denominator that is measured or derived but never guessed"
+    "profile.observe": "Turn what the playback stack measured - dropped frames, stalls, sustained throughput - into observations the device profile can fold. The sources disagree per framework and the rules do not: one observation per rendition, and a denominator that is measured or derived but never guessed",
+    "abr.midPeriodSwitch": "Change rendition WITHOUT waiting for a period boundary. A third axis from abr.strategy (which policy answers) and abr.decodeCeiling (which renditions are candidates): this is WHEN the answer may be applied. On a single-period stream a boundary never arrives, so without it a ladder is decided once and a downshift asked for by contracts/resilience can never take effect"
   },
   "clients": {
     "mse": {
@@ -80,7 +81,8 @@
         "abr.decodeCeiling",
         "resilience.policy",
         "profile.store",
-        "profile.observe"
+        "profile.observe",
+        "abr.midPeriodSwitch"
       ],
       "cannot": {
         "stream.hls": "No HLS loader. The harness hands HLS to the platform's native player, which is a different measurement.",
@@ -137,7 +139,8 @@
         "demo.trackMenu": "Not implemented. This client offers the cycle control the demo contract originally asked for, which is sufficient for subtitles alone and stops being sufficient once audio is selectable too - a cycle over two dimensions of six has no discoverable state.",
         "demo.adEvents": "Draws the ad badge but emits NOTHING at a server-stitched ad boundary - the Roku and the web harness both log break start and end and this one does not, so the claim was about a badge rather than events. The CLIENT-side path does emit a real event family (KissAdEvent: break start/end, ad start/end with pod counters, progress, failure, all-ads-completed), which is what showed up the gap on the server-stitched side.",
         "abr.strategy": "DEFERRED for want of a seam, not impossible. AVPlayer chooses the rendition and exposes no policy hook; preferredPeakBitRate is a ceiling rather than an algorithm, so the most this stack can do is constrain the ladder - which is contracts/abr's restriction half and not its strategy half. See docs/architecture/portable-learning.md: the restriction half is the one worth porting here.",
-        "resilience.policy": "DEFERRED, and the policy is already ported and gated here - RetryPolicy.swift passes the same 25 cases and 5 properties as the JavaScript. Nothing calls it: AVPlayer retries inside its own loaders on a schedule this client has never characterised, so replacing that schedule means measuring it first. docs/architecture/portable-learning.md."
+        "resilience.policy": "DEFERRED, and the policy is already ported and gated here - RetryPolicy.swift passes the same 25 cases and 5 properties as the JavaScript. Nothing calls it: AVPlayer retries inside its own loaders on a schedule this client has never characterised, so replacing that schedule means measuring it first. docs/architecture/portable-learning.md.",
+        "abr.midPeriodSwitch": "IMPOSSIBLE in the sense that matters: AVPlayer owns the ladder and the switching moment with it. There is no seam at which a client could append an init segment mid-stream - AVFoundation does its own loading. preferredPeakBitRate can constrain WHICH renditions it picks from, which is contracts/abr's restriction half and is implemented as abr.decodeCeiling, but WHEN it switches is not addressable."
       }
     },
     "exoplayer": {
@@ -185,7 +188,8 @@
         "csai.postroll": "UNVERIFIED. media3 signals content completion to IMA itself, so this may already work, and nobody has watched a postroll fire on this stack - the preroll and the 15s midroll were measured on an SM-A156E on 2026-12-08 and the postroll was not. Unmeasured is not implemented.",
         "audio.select": "WIRED BUT NEVER EXERCISED. selectAudio() is there and the picker opens, and every asset in the demo catalogue this stack can reach carries ONE audio track, so the button correctly hides and the selection path has never run on hardware. It is claimed again when a multi-audio title plays here.",
         "abr.strategy": "DEFERRED, and still the one stack with a real seam. Media3 owns rendition selection through its own AdaptiveTrackSelection and bandwidth meter, and the equivalent hook is a TrackSelection.Factory; this client sets TrackSelectionParameters only, which pins and CAPS tracks rather than choosing between them. As of 2026-12-28 it does cap them from a learned decode ceiling - see abr.decodeCeiling - which is contracts/abr's restriction half. The strategy half stays deferred: docs/architecture/portable-learning.md argues for constraining Media3's own choice rather than hand-porting a policy whose safety is a property over 15,120 states.",
-        "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here."
+        "resilience.policy": "DEFERRED, same shape as avplayer. RetryPolicy.java passes the same 25 cases and 5 properties; nothing calls it, because Media3's own loaders retry on their own schedule and that schedule is unmeasured here.",
+        "abr.midPeriodSwitch": "IMPOSSIBLE for the same reason as avplayer, and already true in practice: Media3's AdaptiveTrackSelection switches mid-period on its own schedule, which is better than this capability describes rather than worse. The capability asks whether the CLIENT can choose the moment; here the framework does, and setMaxVideoBitrate constrains what it may choose from. Nothing to implement and nothing missing."
       }
     },
     "roku": {
@@ -233,7 +237,8 @@
         "demo.rendition": "No field names the video rendition. MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08: streamInfo fires once for the stitched title and carries {measuredBitrate: 39634944, streamBitrate: 128000}. measuredBitrate agrees with ECP's own bandwidth report, so it is throughput in bits per second and is shown as such. streamBitrate is 128000 against a 1080p ladder on a 39 Mbit/s link, which makes it the audio rendition's rate or a bits-per-second value - and in NEITHER case the video rendition in kbps, which is what the meta line claimed when it printed '128000 kbps'. Resolution is not in streamInfo at all. Who chose is reported, because that part is knowable.",
         "abr.strategy": "IMPOSSIBLE, not deferred. The Video node owns the whole ladder and exposes no seam at all - not a factory, not a callback - so implementing this means reimplementing playback, which is the one thing a Roku channel cannot do. The only stack where this word is the right one.",
         "abr.decodeCeiling": "IMPOSSIBLE, and the measurement says why rather than the roadmap. This client now learns and stores a profile - stalls and throughput - but a decode ceiling has no evidence to be built from: MEASURED on a Roku Express 4K, Roku OS 16.0.4, 2026-12-08, streamInfo fires once per title carrying measuredBitrate and streamBitrate only and names no rendition. No per-rendition dropped-frame count exists on this stack, so there is nothing to attribute and nothing to cap. The fold carries the branch anyway and discards the observation for want of a denominator, by the same rule the other three obey.",
-        "resilience.policy": "DEFERRED, and the policy is now ported and gated here too - KissRetryPolicy.brs passes the same 25 cases and 5 properties as the other three, checked by an off-Roku interpreter. Nothing calls it: the Video node owns fetching entirely - it parses DASH, does Widevine and retries on its own schedule - and that schedule has never been characterised here, so replacing it means measuring it first."
+        "resilience.policy": "DEFERRED, and the policy is now ported and gated here too - KissRetryPolicy.brs passes the same 25 cases and 5 properties as the other three, checked by an off-Roku interpreter. Nothing calls it: the Video node owns fetching entirely - it parses DASH, does Widevine and retries on its own schedule - and that schedule has never been characterised here, so replacing it means measuring it first.",
+        "abr.midPeriodSwitch": "IMPOSSIBLE, not deferred. The Video node owns the whole ladder and exposes no seam at all - not a factory, not a callback - so neither the policy nor the moment is addressable. The same answer as abr.strategy and for the same reason."
       }
     }
   }

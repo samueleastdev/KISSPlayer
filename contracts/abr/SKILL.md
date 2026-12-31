@@ -277,17 +277,73 @@ viewer is actually waiting.
 
 ## Where switching happens, and where it does not
 
-**At period boundaries only.** A period boundary is already an init-segment
-boundary in this loader, so changing rendition there costs nothing extra and
-needs no `changeType()` — which the conformance panel probes precisely because
-old sets disagree about whether it exists, let alone works.
+**At period boundaries, and mid-period where the evidence allows.** A period
+boundary is already an init-segment boundary, so changing rendition there
+costs nothing extra and needs no `changeType()`.
 
-**Mid-period switching is the valuable version and is not done.** It needs
-`changeType` or a fresh init segment append mid-flight, on hardware nobody has
-measured. Recorded rather than attempted blind. The switch interval in the
-hybrid strategy is there *for* that work: on this loader it almost never
-fires, because there are not enough opportunities to switch for frequency to
-be a problem.
+**Mid-period switching landed 2026-12-31**, measured first:
+[`docs/measurements/2026-12-31-mid-period-switching.md`](../../docs/measurements/2026-12-31-mid-period-switching.md).
+Appending the new rendition's **init segment** mid-`SourceBuffer` is
+sufficient and needs no `changeType` — 471 frames across a splice, zero
+dropped, resolution switching cleanly, including across an H.264 level change.
+
+> **The init segment is not optional, and append-time success proves
+> nothing.**
+
+Skip it and Chrome *accepts* the new rendition's media: `appendBuffer`
+resolves, no error fires, the buffered range extends. Then the decoder dies at
+the first frame past the splice — `PIPELINE_ERROR_DECODE`, VideoToolbox
+−12909, frozen at exactly the splice point. A fragmented-MP4 media segment
+carries no SPS/PPS of its own. **This is the third time this repository has
+learned that append-time success is not evidence of anything**, after a
+decoder running ahead of the clock and a `readyState` of `HAVE_ENOUGH_DATA`
+over an unreachable hole.
+
+### Two gates, and both are the evidence rather than caution
+
+**The codec strings must match.** Where they differ the switch is a codec
+change, which per spec needs `changeType` — and `changeType` is **measured
+absent** on webOS Chrome 53 and Tizen 3.0, the two sets that need a working
+ABR most. Chrome tolerated a level change without it; that is one browser on a
+desktop and is not evidence about a television. A differing-codec switch stays
+at the period boundary, where it already works everywhere.
+
+**The template must be interchangeable** — same `startNumber`, `timescale`,
+`duration` and timeline length, because `c.segs` is expanded once per
+representation and the segment index has to keep meaning the same thing.
+
+> That gate compared the template *strings* first and was wrong. The
+> reasoning — that a media template differs per rendition only through
+> `$RepresentationID$` or `$Bandwidth$`, which `subst()` resolves — ignores
+> that a packager may write the rendition into the path literally. **The
+> repository's own advert test stream does exactly that**
+> (`BBB_720_1M_video_$Number$.mp4` … `_2M_` … `_4M_`), with identical
+> numbering. Every switch on that ladder was deferred for a difference that
+> cannot affect a segment index, so the feature shipped and never fired.
+> Found by running it. **A gate that never opens is worse than an absent
+> feature, because it reads as implemented.**
+
+### One switch per segment, at worst
+
+A switch ends by re-entering the loader's tick, which asks the scheduler
+again, which may name the same track again — and the only thing that changed
+is the rung. So ABR, asked a second time on identical evidence, climbs again.
+**Measured: 980 → 1950 → 3893 kbps at one segment index, two init appends and
+two rungs with no media segment in between.**
+
+The hysteresis does not save this, and that is not a defect in the hysteresis:
+`SWITCH_INTERVAL` lives in the hybrid strategy and **the conservative one
+deliberately has no clock**. So the floor belongs in the loader, where it is a
+fact about having spent an init append rather than a policy preference. The
+one-rung rule bounds how far a climb travels; this bounds how often, for a
+strategy that cannot.
+
+### What it enables beyond quality
+
+[contracts/resilience](../resilience/SKILL.md) asks for a `downshift` when
+retries are spent, and until now that could not take effect until the next
+period boundary — **which on a single-period stream never came**. The penalty
+is now spent where it is set.
 
 ## Measured in a browser, 2026-12-28
 
@@ -404,7 +460,7 @@ not guaranteed, and a client must not report it as enforced.
 It was **1.5 and recorded as a stated assumption**, with a note that it should
 move to whatever a measurement said. It said 1.7.
 
-[`research/2026-12-29-segment-size-variance.md`](../../research/2026-12-29-segment-size-variance.md)
+[`docs/measurements/2026-12-29-segment-size-variance.md`](../../docs/measurements/2026-12-29-segment-size-variance.md)
 is the artefact: 19 renditions across **four distinct public DASH sources**,
 500+ segments downloaded and divided by the `@bandwidth` their manifests
 declared.
@@ -481,7 +537,18 @@ three chances to be subtly wrong. The rule:
 
 ## What is NOT done
 
-- **Mid-period switching**, as above.
+- **Mid-period switching across a codec change.** The same-codec case is
+  built and measured; a differing-codec switch needs `changeType`, which is
+  absent on webOS and Tizen, and the existing probe is not strong enough to
+  say which of the remaining sets could be trusted with it — it calls
+  `changeType` with the mime the buffer already has, on an empty buffer,
+  before any append. That is "does this method tolerate its own argument",
+  not "can this decoder be reconfigured mid-stream".
+- **Mid-period switching is not verified on a television.** It is measured in
+  Chrome and gated on what the committed device reports already say. The sets
+  it matters for have not run it.
+- **Audio never switches mid-period either.** The gate is track-agnostic but
+  the loader only offers video a ladder.
 - ~~**`PEAK_FACTOR` is a stated assumption, not a measurement.**~~ Measured
   2026-12-29 and moved to 1.7; see above. What remains assumed is its
   *generality*: four public test streams are not a production encoder ladder,

@@ -81,7 +81,10 @@ Verified/Theoretical split for devices.
 
 - Document what is **built and measured**. A proposal is labelled a proposal.
 - Every performance or compatibility claim cites the committed artefact that
-  backs it: a benchmark report, or a dated report in `platforms/reports/`.
+  backs it: a benchmark report, a dated report in `platforms/reports/`, or a
+  measurement in [`docs/measurements/`](docs/measurements/README.md).
+  **`research/` is gitignored and is for vendor material only** — a first-party
+  measurement filed there is a citation nobody else can follow.
 - Nothing is published that a reader could mistake for a working player while
   the player does not exist.
 

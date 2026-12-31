@@ -240,7 +240,35 @@
       error: null
     };
 
-    if (typeof w.MediaSource !== 'function') { cb(result); return; }
+    /* NO MediaSource MEANS THE QUESTIONS ARE MEANINGLESS, NOT ANSWERED NO.
+     *
+     * This returned the zeroed struct, so a device without MediaSource
+     * reported `changeTypePresent: false` and `addSourceBufferWorks: false` -
+     * measurements nobody took. The committed iOS simulator report carries
+     * exactly that: `mse: false`, `managedMediaSource: true`, and a tier-3
+     * block full of falses produced by this line rather than by a probe.
+     *
+     * contracts/probe-contract is unambiguous about it and uses this very
+     * field as its worked example: "An Apple TV has no SourceBuffer, so
+     * changeType: false would be a measurement nobody took. It is null." The
+     * rule was being honoured by the clients that OMIT the block and broken
+     * by the one stack that reaches this line.
+     *
+     * Found 2026-12-31 while auditing changeType evidence for mid-period
+     * switching - where believing a false would have meant believing a
+     * capability was absent on a device that was never asked. */
+    if (typeof w.MediaSource !== 'function') {
+      result.mediaSourceConstructs = false;   /* asked, and the answer is no */
+      result.sourceOpenFires = null;
+      result.addSourceBufferWorks = null;
+      result.twoSourceBuffers = null;
+      result.changeTypePresent = null;
+      result.removePresent = null;
+      result.setLiveSeekableRangePresent = null;
+      result.error = 'no MediaSource: every SourceBuffer question below is ' +
+                     'unanswerable here rather than answered no';
+      cb(result); return;
+    }
 
     var probeMime = 'video/mp4; codecs="avc1.42E01E"';
     var audioMime = 'audio/mp4; codecs="mp4a.40.2"';

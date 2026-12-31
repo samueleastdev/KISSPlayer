@@ -1387,7 +1387,7 @@
            deliberately to reproduce a specific buffer state. */
         var segSeconds = 0;        /* filled in once a period's segments exist */
         /* Set when a failure says the network cannot carry this rendition.
-           Mid-period switching is not supported here, so it is spent at the
+           Spent mid-period now where the gates allow, and at the
            next period boundary. contracts/abr, contracts/resilience. */
         var abrPenalty = false;
         var streamBitrate = 0;     /* of the rendition actually being played */
@@ -1706,15 +1706,17 @@
             var tr = tracks[k];
             var rep = tr.kind === 'video' ? period.video : period.audio;
 
-            /* ABR, AT THE PERIOD BOUNDARY AND ONLY THERE.
+            /* ABR AT THE PERIOD BOUNDARY, which is no longer the only place.
              *
              * A period boundary is already an init-segment boundary here, so
              * changing rendition costs nothing extra and needs no
-             * changeType() - which the conformance panel probes precisely
-             * because old sets disagree about whether it exists, let alone
-             * works. Switching mid-period is the valuable version and is
-             * recorded as not done rather than attempted blind on hardware
-             * nobody has measured. contracts/abr. */
+             * changeType() - which is why this path has always worked on
+             * every stack, including the sets where changeType is absent.
+             *
+             * It is still the ONLY path for a switch whose codec string
+             * differs, because that genuinely needs changeType. The
+             * same-codec case is handled mid-period now, by
+             * midPeriodSwitch() below. contracts/abr. */
             if (rep && rep.ladder && rep.ladder.length > 1) {
               var hz = w.KissAbr.horizons(estimate);
               var tp = hz.plan;
@@ -2041,6 +2043,18 @@
             /* Index 0 of each track was appended by firstSegments(), which is
                where timestampOffset gets decided and is deliberately not the
                scheduler's business. */
+            /* RESET, because this is per-period and the sum is not.
+             *
+             * streamBitrate was accumulated across every period of the load
+             * and never cleared, so a three-period stream reported roughly
+             * three times the real figure. It is not cosmetic: it is the
+             * bitrate contracts/device-profile scales a BYTE ceiling against,
+             * so an inflated value makes a learned memory cliff look like
+             * more seconds of buffer than the set can really hold - and the
+             * quota and held observations were both recorded against it.
+             * Found 2026-12-31 while giving mid-period switching something
+             * correct to subtract from. */
+            streamBitrate = 0;
             for (n = 0; n < ctx.length; n++) {
               ctx[n].next = 1;
               /* The LONGEST segment across the tracks sets the floor: the
@@ -2125,6 +2139,15 @@
               }
 
               var c = ctx[+id];
+
+              /* MID-PERIOD ABR, HERE AND NOWHERE ELSE. The only point in this
+                 loader where a specific track is about to fetch a specific
+                 next segment, with nothing in flight - concurrency is 1 and
+                 tick() is re-entered only from the append callback. Anywhere
+                 earlier races a request; anywhere later has already committed
+                 to a url built from the old representation. */
+              if (midPeriodSwitch(c, session.guard(tick))) return;
+
               var seg = c.segs[c.next++];
               room(session.guard(function () {
                 var su = resolve(c.rep.base, c.tmpl.subst(c.tmpl.mediaTpl, seg.number, seg.time));
@@ -2152,6 +2175,253 @@
                   appendSeg(c, seg, sd2, function () { evict(session.guard(tick)); });
                 }));
               }));
+            }
+
+            /* ---- MID-PERIOD ABR ------------------------------------------
+             *
+             * The switch that used to wait for a period boundary. Measured
+             * 2026-12-31, docs/measurements/2026-12-31-mid-period-switching.md:
+             * appending the new rendition's INIT SEGMENT mid-SourceBuffer is
+             * sufficient and needs no changeType(), including across an H.264
+             * level change. 471 frames, zero dropped, resolution switching at
+             * the splice.
+             *
+             * TWO GATES, and both are the evidence rather than caution.
+             *
+             * CODEC STRINGS MUST MATCH. Where they differ the switch is a
+             * codec change, which per spec needs changeType - and changeType
+             * is MEASURED ABSENT on webOS Chrome 53 and Tizen 3.0, the two
+             * sets that need a working ABR most. Chrome tolerated a level
+             * change without it; that is one browser on a desktop and is not
+             * evidence about a television. So a differing-codec switch stays
+             * at the period boundary, where it already works on every stack.
+             *
+             * THE TEMPLATE MUST BE INTERCHANGEABLE. c.segs is expanded once
+             * per representation and c.next indexes into it, so a rung that
+             * restates SegmentTemplate with its own startNumber or timescale
+             * would make that index mean something different. Most ladders
+             * carry one template on the AdaptationSet and share it; the ones
+             * that do not are deferred rather than re-expanded mid-flight.
+             *
+             * Returns true if it has taken over - the caller must return, and
+             * `then` re-enters tick() once the init segment is appended.
+             */
+            function midPeriodSwitch(c, then) {
+              if (c.track.kind !== 'video') return false;
+              var rep = c.rep;
+              if (!rep || !rep.ladder || rep.ladder.length < 2) return false;
+              if (c.next >= c.segs.length) return false;
+
+              /* ONE SWITCH PER SEGMENT, AT WORST.
+               *
+               * A switch ends by re-entering tick(), which asks the scheduler
+               * again, which may well name this same track again - and the
+               * only thing that changed is the rung. So ABR, asked a second
+               * time on identical evidence, climbs again. MEASURED: it went
+               * 980 -> 1950 -> 3893kbps at segment 3, two init appends and
+               * two rungs without a single media segment in between.
+               *
+               * The hysteresis does not save this, and that is not a bug in
+               * the hysteresis: SWITCH_INTERVAL lives in the hybrid strategy
+               * and the CONSERVATIVE one deliberately has no clock at all. So
+               * the floor belongs here, in the loader, where it is a fact
+               * about having spent an init append rather than a policy
+               * preference. The one-rung rule bounds how far a climb travels;
+               * this bounds how often, for a strategy that cannot.
+               *
+               * It is also why a cascade is not merely untidy: each hop costs
+               * an init segment fetched and appended, and the buffer gains
+               * nothing until a media segment follows. */
+              if (c.switchedAtIndex === c.next) return false;
+
+              var hz = w.KissAbr.horizons(estimate);
+              var facts = w.KissProfile.facts(profile, platform,
+                                              { bitrateBps: streamBitrate });
+              var cur = -1, li;
+              for (li = 0; li < rep.ladder.length; li++) {
+                if (rep.ladder[li] === rep) { cur = li; break; }
+              }
+              if (cur < 0) return false;
+
+              var dq = decodeSince();
+              var out = w.KissAbr.decide({
+                strategy: abrStrategy || w.KissAbr.pick(facts).strategy,
+                renditions: rep.ladder,
+                current: cur,
+                throughputBps: hz.plan,
+                fastBps: hz.fast,
+                slowBps: hz.slow,
+                bufferedAhead: bufferedAhead(),
+                bufferTarget: aheadTarget(),
+                segmentSeconds: segSeconds,
+                deviceByteCap: (profile && profile.quotaBytes) || 0,
+                decodeDropBitrateBps: facts.decodeDropBitrateBps,
+                decodeDropHeight: facts.decodeDropHeight,
+                droppedRatio: dq ? dq.ratio : 0,
+                /* THE HYSTERESIS FINALLY HAS SOMETHING TO BIND. It was built
+                   for this work and almost never fired, because a period
+                   boundary is too rare an opportunity for frequency to be a
+                   problem. Mid-period it is the rule standing between a
+                   viewer and a player that changes rendition every few
+                   seconds. contracts/abr. */
+                sinceSwitchSeconds: abrSwitchedAt
+                  ? (Date.now() - abrSwitchedAt) / 1000 : undefined,
+                /* A mid-period switch is never at a splice by construction:
+                   a splice IS a period boundary in this loader. */
+                atSplice: false,
+                startupBps: facts.startupBps
+              });
+
+              var pick = out.index;
+              if (abrPenalty && out.rung > 0) {
+                /* THE PENALTY CAN FINALLY BE SPENT WHERE IT IS SET.
+                   contracts/resilience asks for a downshift when retries are
+                   spent, and until now it waited for the next period
+                   boundary - which on a single-period stream never came. */
+                log('abr: taking one rung lower after a failed segment');
+                pick = out.candidates[out.rung - 1].at;
+                abrPenalty = false;
+              }
+
+              if (pick < 0 || !rep.ladder[pick] || rep.ladder[pick] === rep) return false;
+              var to = rep.ladder[pick];
+
+              /* GATE 1: the codec string. */
+              if (String(to.codecs || '') !== String(rep.codecs || '')) {
+                if (!c.codecDeferred) {
+                  c.codecDeferred = true;
+                  log('abr: ' + Math.round(rep.bandwidth / 1000) + ' -> ' +
+                      Math.round(to.bandwidth / 1000) + 'kbps deferred to the period ' +
+                      'boundary: codecs differ (' + rep.codecs + ' -> ' + to.codecs +
+                      '), which needs changeType - absent on webOS 53 and Tizen 3.0');
+                }
+                return false;
+              }
+
+              /* GATE 2: the template has to be the same one. */
+              if (!sameTemplate(c.tmpl, to.tmpl)) {
+                if (!c.tmplDeferred) {
+                  c.tmplDeferred = true;
+                  log('abr: switch deferred to the period boundary: this rung ' +
+                      'restates SegmentTemplate, so the segment index would change meaning');
+                }
+                return false;
+              }
+
+              /* WHAT THE DECODER DID AT THE RENDITION BEING LEFT, recorded
+                 against this device before the baseline is reset - the same
+                 ordering the period-boundary path uses, and for the same
+                 reason. contracts/device-profile. */
+              if (dq) {
+                observe({ kind: 'decode', droppedFrames: dq.dropped,
+                          totalFrames: dq.total, bitrateBps: rep.bandwidth || 0,
+                          height: rep.height || 0 });
+              }
+
+              var was = rep;
+              log('abr: ' + c.track.kind + ' ' + Math.round(was.bandwidth / 1000) +
+                  'kbps -> ' + Math.round(to.bandwidth / 1000) + 'kbps' +
+                  ' MID-PERIOD at segment ' + c.segs[c.next].number +
+                  ' [rung ' + out.fromRung + '->' + out.rung + ' of ' + out.of +
+                  ', measured ' + (hz.plan ? Math.round(hz.plan / 1000) + 'kbps' : 'nothing') +
+                  ', buffer ' + bufferedAhead().toFixed(1) + '/' + aheadTarget() + 's' +
+                  (dq ? ', dropped ' + Math.round(dq.ratio * 100) + '%' : '') +
+                  '] ' + (abrStrategy || '?') + ': ' + out.reason);
+
+              /* THE INIT SEGMENT IS NOT OPTIONAL, and the measurement is the
+               * reason this is not a shortcut anybody can take later.
+               *
+               * Chrome ACCEPTS the new rendition's media against the old
+               * init: appendBuffer resolves, no error fires, and the buffered
+               * range extends. Then the decoder dies at the first frame past
+               * the splice - PIPELINE_ERROR_DECODE, VideoToolbox -12909,
+               * frozen at exactly the splice point. A fragmented-MP4 media
+               * segment carries no SPS/PPS of its own.
+               *
+               * APPEND-TIME SUCCESS IS NOT EVIDENCE OF ANYTHING, which is the
+               * third time this repository has learned that. */
+              var iu = resolve(to.base, to.tmpl.subst(to.tmpl.initTpl, 0, 0));
+              fetchRetry(iu, 'arraybuffer', { what: 'segment', live: isLive,
+                                              segmentSeconds: segSeconds },
+                         session.guard(function (ie, idata, attempts, verdict) {
+                if (ie) {
+                  /* The old rendition is still appendable and still playing,
+                     so a failed init for the NEW one costs nothing but the
+                     switch. Staying put is the cheap, correct answer -
+                     unlike a period-boundary init failure, which
+                     contracts/resilience has to treat as fatal for the
+                     track. */
+                  log('WARN mid-period init for ' + Math.round(to.bandwidth / 1000) +
+                      'kbps failed (' + ie + '); staying on ' +
+                      Math.round(was.bandwidth / 1000) + 'kbps');
+                  then();
+                  return;
+                }
+                appendOne(c.track.sb, idata, session.guard(function (ae) {
+                  if (ae) {
+                    log('WARN mid-period init append failed (' + ae + '); staying on ' +
+                        Math.round(was.bandwidth / 1000) + 'kbps');
+                    then();
+                    return;
+                  }
+                  /* ATOMIC WITH THE APPEND, not before it. Until the init is
+                     in the buffer the old rendition is what the decoder is
+                     configured for, so every one of these must move together
+                     or a segment gets fetched against the wrong description. */
+                  c.rep = to;
+                  c.tmpl = to.tmpl;
+                  to.ladder = was.ladder;
+                  /* Summed across tracks and already accumulated for this
+                     period, so a switch is a subtract-then-add rather than an
+                     add. contracts/device-profile reads it as the bitrate a
+                     byte ceiling is scaled against. */
+                  streamBitrate += (to.bandwidth || 0) - (was.bandwidth || 0);
+                  abrSwitchedAt = Date.now();
+                  c.switchedAtIndex = c.next;
+                  decodeBase = null;
+                  stat.rendition = {
+                    id: to.id, width: to.width || null, height: to.height || null,
+                    bandwidth: to.bandwidth || null, codecs: to.codecs || null,
+                    of: was.ladder.length
+                  };
+                  onStat(stat);
+                  then();
+                }));
+              }));
+              return true;
+            }
+
+            /* Two templates are interchangeable when A SEGMENT INDEX MEANS
+             * THE SAME THING IN BOTH. That is a question about NUMBERING and
+             * TIMING, and about nothing else.
+             *
+             * THIS COMPARED THE TEMPLATE STRINGS FIRST AND WAS WRONG. The
+             * reasoning was that a media template differs per representation
+             * only through $RepresentationID$ or $Bandwidth$, which subst()
+             * resolves - so comparing the raw strings looked equivalent to
+             * comparing the numbering. A packager is under no obligation to
+             * use those variables: the repository's own advert test stream
+             * writes the rendition into the path literally,
+             *
+             *     BBB_720_1M_video_$Number$.mp4
+             *     BBB_720_2M_video_$Number$.mp4
+             *     BBB_720_4M_video_$Number$.mp4
+             *
+             * with startNumber, timescale and duration IDENTICAL across all
+             * three. Every switch on that ladder was deferred to the period
+             * boundary for a difference that does not affect a segment index
+             * at all - so the feature was built, shipped and never fired.
+             *
+             * Found by running it, 2026-12-31. A gate that never opens is
+             * worse than an absent feature, because it reads as implemented.
+             * The path is resolved from the new rep's own template anyway,
+             * since c.tmpl is swapped with c.rep. */
+            function sameTemplate(a, b) {
+              if (!a || !b) return false;
+              return (a.startNumber || 0) === (b.startNumber || 0) &&
+                     (a.timescale || 0) === (b.timescale || 0) &&
+                     (a.duration || 0) === (b.duration || 0) &&
+                     (a.timeline ? a.timeline.length : 0) === (b.timeline ? b.timeline.length : 0);
             }
 
             /* What is left when retries are spent. contracts/resilience

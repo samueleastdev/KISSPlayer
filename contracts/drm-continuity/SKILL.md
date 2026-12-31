@@ -71,6 +71,43 @@ failures the honest answer is to stop paying for an answer that is not coming.
 situation, never a key — the same rule as a licence payload in
 [CLAUDE.md](../../CLAUDE.md#non-negotiables).
 
+## A rendition switch is not a splice, and now it happens mid-period
+
+Every rule above is framed around a **splice**. As of 2026-12-31
+[contracts/abr](../abr/SKILL.md) also switches rendition **mid-period**, which
+appends a fresh init segment into a live `SourceBuffer` — so the question
+"does this cost a licence?" now has a second occasion to be asked, at
+arbitrary times rather than four times an hour.
+
+**On the licence axis it is already safe, by inheritance rather than by
+design.** The fingerprint is *the sorted key ids*, not anything
+rendition-shaped, and a rendition switch within one AdaptationSet normally
+reuses the same `default_KID`. So the two headline rows answer it:
+
+| Every id already `usable` | **no licence** |
+| Same keys, different init-data bytes | **no licence** |
+
+That is a lucky inheritance and it is worth saying out loud, because nothing
+above was *written* for it and no fixture exercises a rendition change. The
+rule that makes it work — fingerprint the keys, not the bytes — happens to be
+exactly the right rule for a case it was not designed for.
+
+**On the decoder axis the risk is real and the mitigation is in the other
+contract.** [What would reset the decoder anyway](#what-would-reset-the-decoder-anyway)
+lists *"a codec **profile** change within one family"* as the commonest real
+mismatch, and a climb up a ladder is frequently exactly that. So
+`contracts/abr` gates a mid-period switch on **codec-string identity** — which
+is a stricter test than key continuity and happens to make this section's
+worry moot for the cases it allows. A differing-codec switch, which is the one
+that would reconfigure a decoder, is still deferred to a period boundary.
+
+**What is NOT established:** that a rendition switch is cheap on a constrained
+set. The cost sentence this contract opens with — *"on constrained Tizen and
+webOS sets a mid-break renegotiation stalls the hardware decoder"* — assumes
+renegotiations are rare. Mid-period switching makes init-segment appends
+common. No encrypted stream has been switched mid-period on any hardware, and
+`spliceRisk()` is still not called by the loader.
+
 ## What would reset the decoder anyway
 
 Key continuity is not the only thing that stalls a set at a splice. A creative
